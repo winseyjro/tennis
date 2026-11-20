@@ -1,0 +1,279 @@
+# Tennis Court Availability Notifier — Architecture
+
+> **Status:** In progress  
+> **Last updated:** November 2026  
+> This document is a living reference. Update it as the system evolves.
+
+---
+
+## Overview
+
+A serverless TypeScript application that polls the Better.org.uk booking API for
+available tennis courts at Islington Tennis Centre, then sends personalised email
+notifications to subscribed users based on their individual preferences.
+
+No automatic booking is performed — the system is notification-only. Users receive
+a direct link and book themselves.
+
+---
+
+## High-Level Flow
+
+```
+EventBridge Scheduler (every 15 min)
+        │
+        ▼
+  AWS Lambda (Node.js)
+        │
+        ├─── 1. Fetch available dates
+        │         better-admin.org.uk/api/activities/venue/.../dates
+        │
+        ├─── 2. Fetch time slots per court per date
+        │         better-admin.org.uk/api/activities/venue/.../v2/times?date=
+        │
+        ├─── 3. Load all active users from DynamoDB
+        │         Table: tennis-court-users
+        │
+        ├─── 4. Match slots to each user's preferences
+        │         (courts, days of week, time window)
+        │
+        └─── 5. Send personalised email via AWS SES
+                  One email per user if they have matching slots
+```
+
+---
+
+## AWS Services
+
+| Service | Purpose | Notes |
+|---|---|---|
+| **Lambda** | Runs the checker + notifier | Node.js 22, ~128MB memory |
+| **EventBridge Scheduler** | Triggers Lambda every 15 minutes | Extra poll at 22:00 for new day release |
+| **DynamoDB** | Stores user preferences | On-demand billing, single table |
+| **SES** | Sends personalised emails | Must verify sender domain/address |
+| **CloudWatch Logs** | Lambda execution logs | Auto-created by Lambda |
+
+---
+
+## Data Model
+
+### DynamoDB Table: `tennis-court-users`
+
+**Partition key:** `userId` (string, UUID)
+
+| Attribute | Type | Description |
+|---|---|---|
+| `userId` | String | UUID, partition key |
+| `email` | String | Recipient email address |
+| `name` | String | Display name for email greeting |
+| `courts` | List\<String\> | Activity slugs to watch. Empty = all courts |
+| `days` | List\<String\> | Days to notify: `"monday"` … `"sunday"`. Empty = all days |
+| `hourStart` | Number | Earliest slot start hour (0–23), e.g. `7` |
+| `hourEnd` | Number | Latest slot start hour (0–23), e.g. `22` |
+| `active` | Boolean | Set to `false` to pause without deleting |
+| `createdAt` | String | ISO 8601 timestamp |
+
+**Example item:**
+```json
+{
+  "userId": "a1b2c3d4-...",
+  "email": "alice@example.com",
+  "name": "Alice",
+  "courts": ["highbury-tennis", "tufnell-park-tennis"],
+  "days": ["saturday", "sunday"],
+  "hourStart": 8,
+  "hourEnd": 14,
+  "active": true,
+  "createdAt": "2026-11-12T00:00:00.000Z"
+}
+```
+
+**Adding a user (for now):** Manually via AWS Console or CLI:
+```bash
+aws dynamodb put-item \
+  --table-name tennis-court-users \
+  --item '{
+    "userId": {"S": "a1b2c3d4-e5f6-..."},
+    "email": {"S": "alice@example.com"},
+    "name": {"S": "Alice"},
+    "courts": {"L": [{"S": "highbury-tennis"}]},
+    "days": {"L": [{"S": "saturday"}, {"S": "sunday"}]},
+    "hourStart": {"N": "8"},
+    "hourEnd": {"N": "14"},
+    "active": {"B": "true"},
+    "createdAt": {"S": "2026-11-12T00:00:00.000Z"}
+  }'
+```
+
+---
+
+## Source Code Structure
+
+```
+tennis_app/
+├── src/
+│   ├── index.ts          # Lambda handler + local entrypoint
+│   ├── config.ts         # Environment config (AWS region, table name, etc.)
+│   ├── betterClient.ts   # HTTP client for better-admin.org.uk API
+│   ├── checker.ts        # Fetches + filters available slots
+│   ├── userStore.ts      # DynamoDB read/write for user preferences
+│   └── notifier.ts       # Sends personalised SES emails
+├── types/
+│   └── better-api.ts     # TypeScript types for Better API + User model
+├── ARCHITECTURE.md       # This document
+├── .env.example          # Environment variable reference
+├── package.json
+└── tsconfig.json
+```
+
+---
+
+## Notification Logic
+
+For each active user in DynamoDB:
+
+1. Filter available slots to only the courts in their `courts` list (empty = all)
+2. Filter to only the days of week in their `days` list (empty = all days)
+3. Filter to slots whose start hour falls within `hourStart`–`hourEnd`
+4. If any slots remain → send one email listing all matching slots with booking links
+5. If no slots → no email sent (no spam)
+
+---
+
+## Email Design
+
+- **From:** configured `SES_FROM_EMAIL` (must be verified in SES)
+- **To:** user's `email` address
+- **Subject:** `🎾 Tennis courts available — [Day Date]`
+- **Body (plain text):**
+  ```
+  Hi Alice,
+
+  Courts you're watching have availability right now:
+
+  🎾 Highbury Fields Tennis
+  📅 Sat 14 Nov
+    • 09:00am–10:00am  (3 spaces)  £12.85
+    • 10:00am–11:00am  (1 space)   £12.85
+  🔗 https://bookings.better.org.uk/location/...
+
+  Book quickly — these go fast.
+
+  ---
+  To unsubscribe or change your preferences, reply to this email.
+  ```
+
+---
+
+## Better.org.uk API Reference
+
+Base URL: `https://better-admin.org.uk/api`  
+No authentication required. Required headers: `Accept: application/json`, `Origin: https://bookings.better.org.uk`
+
+| Endpoint | Description |
+|---|---|
+| `GET /activities/venue/{venue}/activity-category/{activity}/dates` | Available booking dates (up to 6 days) |
+| `GET /activities/venue/{venue}/activity/{activity}/v2/times?date=YYYY-MM-DD` | All time slots for a date |
+| `GET /activities/venue/{venue}/categories/{activity}` | Individual court resources |
+
+**Court slugs (Islington Tennis Centre):**
+
+| Display Name | `venueSlug` | `activitySlug` |
+|---|---|---|
+| Highbury Fields Tennis | `islington-tennis-centre` | `highbury-tennis` |
+| Islington Outdoor Tennis | `islington-tennis-centre` | `tennis-court-outdoor` |
+| Tufnell Park Tennis | `islington-tennis-centre` | `tufnell-park-tennis` |
+
+---
+
+## Slot availability rules
+
+- Slots with `action_to_show.status === "BOOK"` and `spaces > 0` are bookable
+- Members can book 7 days ahead; non-members 5 days ahead
+- New slots for the following day are released at **22:00 London time**
+- The EventBridge schedule should include a run at 22:00 and 22:05 to catch fresh availability
+
+---
+
+## Deployment
+
+### Prerequisites
+
+1. **AWS CLI configured** with credentials for your account
+2. **Node.js 22+** installed
+3. **AWS CDK CLI** installed: `npm install -g aws-cdk`
+4. **SES email verified**: Go to AWS Console → SES → Verified identities → Create identity → Verify your sender email
+
+### Deploy the stack
+
+```bash
+# 1. Install infrastructure dependencies
+cd infrastructure
+npm install
+
+# 2. Bootstrap CDK (first time only)
+cdk bootstrap
+
+# 3. Deploy with your verified email address
+cdk deploy --context sesFromEmail=your-verified@email.com
+
+# Or set it permanently in cdk.json:
+# "context": {
+#   "sesFromEmail": "your-verified@email.com"
+# }
+```
+
+### Add a test user
+
+```bash
+aws dynamodb put-item \
+  --table-name tennis-court-users \
+  --item '{
+    "userId": {"S": "test-user-1"},
+    "email": {"S": "your-email@example.com"},
+    "name": {"S": "Test User"},
+    "courts": {"L": [{"S": "highbury-tennis"}]},
+    "days": {"L": []},
+    "hourStart": {"N": "7"},
+    "hourEnd": {"N": "22"},
+    "active": {"B": true},
+    "createdAt": {"S": "'$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")'"}
+  }'
+```
+
+### Test manually
+
+```bash
+# Invoke the Lambda function directly
+aws lambda invoke \
+  --function-name tennis-court-notifier \
+  --payload '{}' \
+  response.json
+
+cat response.json
+```
+
+### Check logs
+
+```bash
+aws logs tail /aws/lambda/tennis-court-notifier --follow
+```
+
+### Tear down
+
+```bash
+cd infrastructure
+cdk destroy
+```
+
+Note: DynamoDB table has `RETAIN` policy — manually delete it via Console if needed.
+
+---
+
+## Future work
+
+- [ ] Self-service registration form (simple HTML form → Lambda → DynamoDB)
+- [ ] Unsubscribe link in emails
+- [ ] State diffing (DynamoDB) — only notify when a slot is *newly* available vs last check
+- [ ] CloudWatch alarm on Lambda errors
+- [ ] Support other venues / court types

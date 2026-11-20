@@ -1,0 +1,52 @@
+# Dependencies
+node_modules/
+package-lock.json
+
+# Build outputs
+dist/
+*.js
+*.d.ts
+*.js.map
+
+# CDK
+cdk.out/
+.cdk.staging/
+cdk.context.json
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Testing
+coverage/
+.nyc_output/
+
+# Temporary files
+*.tmp
+tmp/
+temp/
+
+# AWS
+.aws-sam/
+
+# HAR files (contain API responses with tokens)
+har/
+*.har
+
+# Keep example files
+!.env.example
