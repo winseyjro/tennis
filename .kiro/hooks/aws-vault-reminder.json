@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "AWS Vault Profile Reminder",
+      "trigger": "PreToolUse",
+      "description": "Ensures AWS commands use the correct profile",
+      "matcher": "execute_bash",
+      "action": {
+        "type": "agent",
+        "prompt": "When running AWS CLI commands or CDK commands, verify that:\n1. The command uses `aws-vault exec tennis --` (NOT `personal`)\n2. If the command doesn't use aws-vault, remind the user to prefix it with `aws-vault exec tennis --`\n\nOnly check if the command contains 'aws', 'cdk', 'sam', or 'terraform'."
+      },
+      "enabled": false
+    }
+  ]
+}

@@ -50,3 +50,9 @@ har/
 
 # Keep example files
 !.env.example
+
+# Amplify Gen 3
+amplify/outputs/
+amplify_outputs.json
+.amplify/
+ampx-*.log

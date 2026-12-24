@@ -1,0 +1,31 @@
+{
+  "name": "tennis-court-notifier",
+  "version": "2.0.0",
+  "description": "Tennis court availability notification system - Amplify Gen 3",
+  "type": "module",
+  "scripts": {
+    "dev": "ampx sandbox",
+    "build": "ampx build",
+    "deploy": "ampx deploy",
+    "deploy:dev": "ampx deploy --branch dev",
+    "deploy:prod": "ampx deploy --branch main"
+  },
+  "keywords": [
+    "tennis",
+    "notifications",
+    "amplify",
+    "serverless"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@aws-amplify/backend": "^1.0.0",
+    "@aws-amplify/backend-cli": "^1.0.0",
+    "aws-cdk-lib": "^2.149.0",
+    "constructs": "^10.3.0",
+    "typescript": "^5.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Run Tests After Code Changes",
+      "trigger": "PostFileSave",
+      "description": "Suggests running tests after Lambda code changes",
+      "matcher": "lambda/src/.*\\\\.ts$",
+      "action": {
+        "type": "agent",
+        "prompt": "A Lambda source file was modified. Suggest running tests:\ncd lambda && npm test\n\nOnly suggest this occasionally, not on every save."
+      },
+      "enabled": false
+    }
+  ]
+}

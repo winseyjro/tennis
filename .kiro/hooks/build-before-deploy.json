@@ -1,0 +1,16 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Build Lambda Before CDK Deploy",
+      "trigger": "PreToolUse",
+      "description": "Reminds to build Lambda code before CDK operations",
+      "matcher": "execute_bash",
+      "action": {
+        "type": "agent",
+        "prompt": "Before running any `cdk deploy` or `cdk diff` commands, remind the user to build the Lambda code first:\n1. cd lambda && npm run build\n2. cd ../infrastructure && npm run build\n\nOnly remind if the command contains 'cdk deploy' or 'cdk diff'."
+      },
+      "enabled": false
+    }
+  ]
+}
