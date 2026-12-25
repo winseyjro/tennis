@@ -6,6 +6,30 @@
 
 ---
 
+## Target architecture (proposed, not yet built)
+
+The component diagram is in
+[`docs/architecture/component-architecture.drawio`](./docs/architecture/component-architecture.drawio).
+Open it in draw.io (desktop, app.diagrams.net, or a draw.io editor extension).
+
+Decisions behind it:
+- **Plain AWS CDK, no Amplify.** Every resource is written by hand, so how it all connects is visible in code.
+- **Two stacks.** `StatefulStack` holds the Cognito user pool and DynamoDB tables, with termination protection. `AppStack` holds everything else and can be redeployed freely.
+- **Subscription rows instead of a user scan.** `UserPreferences` is the source of truth. A stream-triggered Lambda turns each user's
+  preferences into `CourtSubscription` rows keyed `court#day#hour`, so when a slot becomes available the stream handler runs
+  one Query rather than scanning every user.
+- **Per-user API access.** Each API Lambda takes `userId` from the JWT `sub` claim, never from the request body. Clients have no access to
+  `CourtSubscription` or `CourtAvailability`.
+
+Open decisions: region (eu-west-1 Ireland vs eu-west-2 London), and whether the frontend is in scope now
+(SPEC.md currently lists a web UI as a non-goal).
+
+> The sections below describe the original single-Lambda design and are out of date. The current code
+> already runs the event-driven version (orchestrator → SQS → worker → stream → notifier). Rewrite them once
+> the target architecture is built.
+
+---
+
 ## Overview
 
 A serverless TypeScript application that polls the Better.org.uk booking API for

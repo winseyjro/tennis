@@ -214,7 +214,7 @@ aws-vault exec tennis -- aws dynamodb scan \
 ### Issue: Slots never go unavailable
 **Cause:** Better.org.uk API only returns available slots, not unavailable ones.
 
-**Solution:** Diff-based detection in worker Lambda. See [AVAILABILITY_STATE_BUG.md](./AVAILABILITY_STATE_BUG.md)
+**Solution:** Diff-based detection in worker Lambda: slots stored in the state table but missing from the latest API response are marked `available: false` (`lambda/src/worker.ts`).
 
 ### Issue: Time window includes 6pm-7pm slot when set to 10am-6pm
 **Cause:** Off-by-one error in time comparison (`<=` instead of `<`)
@@ -224,10 +224,8 @@ aws-vault exec tennis -- aws dynamodb scan \
 ## Documentation
 
 - [ARCHITECTURE.md](./ARCHITECTURE.md) - Detailed system architecture
-- [AVAILABILITY_STATE_BUG.md](./AVAILABILITY_STATE_BUG.md) - Better API bug documentation
-- [WHATSAPP_INTEGRATION.md](./WHATSAPP_INTEGRATION.md) - WhatsApp notification options (not implemented)
-- [SCALABLE_ARCHITECTURE.md](./SCALABLE_ARCHITECTURE.md) - Future scaling considerations
-- [lambda/CLUBSPARK_VENUES.md](./lambda/CLUBSPARK_VENUES.md) - ClubSpark court configuration
+- [docs/architecture/component-architecture.drawio](./docs/architecture/component-architecture.drawio) - Component diagram of the target design
+- [docs/reference/](./docs/reference/) - Research notes: Better ToS, ClubSpark API, court configuration, WhatsApp options, booking automation (out of scope)
 
 ## Contributing
 
