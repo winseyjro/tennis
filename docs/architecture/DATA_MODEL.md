@@ -100,8 +100,8 @@ erDiagram
 
 ## 2. Access patterns
 
-Frequencies assume today's scale: 3 Better courts polled (orchestrator Phase 0), 10 users, 68 runs a day
-(every 15 minutes, 07:00–23:45 UTC), about 15 slots per court per day. All figures are rough guesses, used for ranking,
+Frequencies assume today's scale: 3 Better courts polled (orchestrator Phase 0), 10 users, about 69 runs a day
+(every 15 minutes, 07:00–23:45 London time, plus 22:05), and about 15 slots per court per day. All figures are rough guesses, used for ranking,
 not for cost. The busiest pattern is a few per second at peak, so every table uses on-demand capacity.
 
 | Rank | ID | Pattern | Caller | API → target | Est. per day | Items × size | Consistency | Authorization scope |
@@ -151,7 +151,7 @@ What each user asked to be notified about. This is the only table holding data a
 | Attribute | Type | Bytes | Source | Notes |
 |---|---|---|---|---|
 | `userId` | S | 36 | code | Cognito `sub` (UUID) |
-| `email` | S | 30 | guess | Copied from the JWT `email` claim on save. Can't change (Cognito `mutable: false`). |
+| `email` | S | 30 | guess | Copied from the JWT `email` claim on every save, so it follows any verified change in Cognito (`INFRASTRUCTURE.md` §6.2) |
 | `name` | S | 20 | guess | Copied from the JWT `name` claim on save |
 | `courts` | L of S | 70 | guess | 1 to N court IDs, checked against `config.ts`. "Empty = all courts" is dropped (see §8). |
 | `dayTimeWindows` | L of M | 140 | guess | `{ day, hourStart, hourEnd }` × up to 7 |

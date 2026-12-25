@@ -542,34 +542,20 @@ tennis_app/
 ├── packages/
 │   └── api-contracts/                     # Zod request/response schemas shared with the frontend
 │
-├── infrastructure/
+├── infrastructure/                        # CDK app; full layout in INFRASTRUCTURE.md §4
 │   ├── bin/app.ts
-│   ├── lib/
-│   │   ├── stacks/
-│   │   │   ├── StatefulStack.ts           # user pool + tables, termination protection
-│   │   │   └── AppStack.ts
-│   │   ├── constructs/
-│   │   │   ├── TennisFunction.ts          # NodejsFunction defaults (below)
-│   │   │   ├── DataTables.ts              # four tables, streams, TTL, PITR, GSI
-│   │   │   ├── UserAuth.ts                # Cognito user pool + app client
-│   │   │   ├── NotificationEngine.ts      # schedule, queues, DLQs, engine functions, mappings
-│   │   │   ├── PreferencesApi.ts          # HTTP API, JWT authorizer, API functions
-│   │   │   ├── WebHosting.ts              # S3 + CloudFront
-│   │   │   └── Monitoring.ts              # alarms on errors and DLQ depth
-│   │   └── config.ts                      # region, sender address, per-environment settings
-│   └── test/                              # aws-cdk-lib/assertions tests per construct
+│   ├── lib/{config.ts, stacks/, constructs/, aspects/}
+│   └── test/
 │
 └── frontend/                              # later
 ```
 
-**`TennisFunction` construct.** Every Lambda gets the same defaults from one place:
-- `NodejsFunction` with esbuild, bundled per entry file, ESM, minified, with source maps.
-- ARM64 (Graviton), which costs about 20% less than x86 for the same duration.
-- Node.js 22 runtime, as in SPEC.md.
-- Powertools environment variables, X-Ray tracing on, and log retention set.
-- Only the environment variables that function needs.
-
-Each function gets only the `grant*` calls its use case needs, so permissions mirror the use-case table in §5.1.
+Infrastructure is planned in [`INFRASTRUCTURE.md`](./INFRASTRUCTURE.md):
+- stacks and stages;
+- the shared `TennisFunction` Lambda construct;
+- settings for each component;
+- least-privilege IAM for each function, matching the use cases in §5.1;
+- cdk-nag, infrastructure tests, the deploy workflow and cost.
 
 **Layer rules enforced in CI** with [dependency-cruiser](https://github.com/sverweij/dependency-cruiser):
 - `domain` may not import `application`, `adapters`, `entrypoints`, `composition`, `config`, `@aws-sdk/*`, or `@aws-lambda-powertools/*`.
@@ -630,7 +616,9 @@ Each step ends with green tests, and the existing deployed stack keeps running u
    integration tests.
 5. **Other adapters.** Move the booking providers in, plus the SES sender and SQS publishers.
 6. **Entrypoints and composition.** Thin handlers with Powertools, `api-contracts`, and fixture-event tests.
-7. **Infrastructure.** Two stacks, the constructs and `TennisFunction`, with CDK assertion tests.
+7. **Infrastructure.** Follow [`INFRASTRUCTURE.md`](./INFRASTRUCTURE.md): bump CDK first, then add the stacks, constructs
+   and `TennisFunction`, with cdk-nag and assertion tests for each construct. Infrastructure work can run alongside
+   steps 2–6, as long as each construct is built after the handlers it deploys.
 8. **Cut over.** Deploy, run end to end, then remove `lambda/` and the old stack.
 
 ---
