@@ -16,6 +16,9 @@ Code layers, DynamoDB repositories, folder structure and testing are in
 [`docs/architecture/SOFTWARE_ARCHITECTURE.md`](./docs/architecture/SOFTWARE_ARCHITECTURE.md).
 CDK stacks, settings for each component, IAM, cdk-nag, deployment and cost are in
 [`docs/architecture/INFRASTRUCTURE.md`](./docs/architecture/INFRASTRUCTURE.md).
+How it gets built is in [`docs/development/AGENTIC_WORKFLOW.md`](./docs/development/AGENTIC_WORKFLOW.md) (agent workflow,
+approval gates, Kiro configuration) and
+[`docs/development/SPEC_IMPLEMENTATION_PLAN.md`](./docs/development/SPEC_IMPLEMENTATION_PLAN.md) (Kiro specs S00–S11).
 
 Decisions behind it:
 - **Plain AWS CDK, no Amplify.** Every resource is written by hand, so how it all connects is visible in code.
@@ -26,7 +29,7 @@ Decisions behind it:
 - **Per-user API access.** Each API Lambda takes `userId` from the JWT `sub` claim, never from the request body. Clients have no access to
   `CourtSubscription` or `CourtAvailability`.
 
-Open decisions: region (eu-west-1 Ireland vs eu-west-2 London), and whether the frontend is in scope now
+Decided: region eu-west-2 (London), Node.js 26, CloudFront Free plan. Open: whether the frontend is in scope now
 (SPEC.md currently lists a web UI as a non-goal).
 
 > The sections below describe the original single-Lambda design and are out of date. The current code

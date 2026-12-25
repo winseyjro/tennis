@@ -31,6 +31,7 @@ when the code is written.
 | Auth | Cognito user pool on the Essentials plan (10,000 monthly active users free), email sign-in, an SPA client with no secret using SRP, token rotation and revocation |
 | API | `HttpApi` L2, Cognito user-pool authorizer tied to the SPA client, explicit `$default` stage with throttling and access logs, CORS limited to the site |
 | Email | Import the existing SES identity, one configuration set, bounce and complaint events to the ops topic, `ses:SendEmail` scoped to the identity, configuration set and sender address |
+| Region and hosting plan | `eu-west-2` (London) for everything except the CloudFront web ACL (us-east-1). CloudFront on the Free flat-rate plan. |
 | Hosting | Private S3 bucket + CloudFront with origin access control (OAC), a CloudFront Function for SPA routes, `config.json` written at deploy time |
 | Monitoring | 12 alarm metrics, 10 of them in the free tier, sent to one SNS email topic. The orchestrator gets a heartbeat alarm. |
 | Cost guardrails | AWS Budget ($6/month, three alerts), API stage throttling, SQS `maxConcurrency`. No reserved concurrency. |
@@ -417,21 +418,29 @@ this as a planned gate before increasing the court list (§11).
 |---|---|
 | `Bucket` | `blockPublicAccess: BLOCK_ALL`, `enforceSSL: true`, `minimumTLSVersion: 1.2`, `encryption: S3_MANAGED`, `versioned: false`, `removalPolicy: DESTROY`, `autoDeleteObjects: true`. **No** `websiteIndexDocument`, because a website-endpoint origin can't use OAC. |
 | Origin | `S3BucketOrigin.withOriginAccessControl(bucket)`. CDK writes a bucket policy limited to this distribution's ARN. OAI is legacy. |
-| `Distribution` | `defaultRootObject: 'index.html'`, `viewerProtocolPolicy: REDIRECT_TO_HTTPS`, `httpVersion: HTTP2_AND_3`, `priceClass: PRICE_CLASS_100` (Europe and North America is enough for UK users) |
-| SPA routing | A CloudFront Function (`FunctionRuntime.JS_2_0`, viewer request) rewrites paths with no file extension to `/index.html`. Missing assets and `config.json` still return a real 404, which custom error responses mapping 403/404 to `index.html` would hide. |
-| Headers | A custom `ResponseHeadersPolicy`: HSTS, nosniff, `frame-ancestors 'none'`, referrer policy, and a CSP whose `connect-src` allows only the API and `cognito-idp.<region>.amazonaws.com`. The managed `SECURITY_HEADERS` policy has no CSP. |
+| `Distribution` | `defaultRootObject: 'index.html'`, `viewerProtocolPolicy: REDIRECT_TO_HTTPS`, `httpVersion: HTTP2_AND_3`. Leave `priceClass` unset unless the Free plan accepts one **(verify)**. On pay-as-you-go, `PRICE_CLASS_100` would be the choice. |
+| SPA routing | A CloudFront Function (`FunctionRuntime.JS_2_0`, viewer request) rewrites paths with no file extension to `/index.html`. Missing assets and `config.json` still return a real 404, which custom error responses mapping 403/404 to `index.html` would hide. The Free plan includes CloudFront Functions. |
+| Headers | The managed `ResponseHeadersPolicy.SECURITY_HEADERS` policy (HSTS, nosniff, `X-Frame-Options: SAMEORIGIN`, referrer policy). The Free plan only allows custom response-headers policies on Business tier and above, so this assumes managed policies are allowed on Free **(verify)**. The CSP goes in a `<meta http-equiv="Content-Security-Policy">` tag in `index.html`, with `connect-src` limited to the API and `cognito-idp.eu-west-2.amazonaws.com`. A meta-tag CSP can't set `frame-ancestors`, so clickjacking protection relies on `X-Frame-Options`. |
+| WAF | The Free plan includes a web ACL with up to 5 rules, and **the distribution must have one associated**. A CloudFront web ACL lives in us-east-1. Decide while building whether the plan subscription creates and manages it, or whether CDK does through a small us-east-1 stack and `webAclId` **(verify)**. |
 | Deploy | Two `BucketDeployment`s, both with `prune: false`; with pruning on, each would delete the other's files. (1) Hashed assets with `max-age=31536000, immutable`. (2) `index.html` plus `Source.jsonData('config.json', { apiUrl, userPoolId, userPoolClientId, region })` with `no-cache`, invalidating only `/index.html` and `/config.json`. Each deployment gets an explicit `logGroup`, since its custom-resource Lambda otherwise keeps logs forever. |
 | Domain | Start on `*.cloudfront.net`. A custom domain later needs an ACM certificate **in us-east-1**: a small certificate stack with `crossRegionReferences: true` and bootstrapping in us-east-1. A Route 53 hosted zone costs about $0.50 a month. |
 
 `config.json` holds only public values: the API URL, the user pool ID and the client ID. The SPA reads it at start-up,
 so the frontend build doesn't depend on stack outputs.
 
-**Pricing-plan choice (open, §14).** CloudFront now offers flat-rate plans. The **Free plan** costs $0 a month with no
-overage charges, and includes a WAF with 5 rules and DDoS protection. But it requires a WAF web ACL, doesn't allow
-custom response-headers policies (so the CSP above would have to move into a `<meta>` tag, which can't carry
-`frame-ancestors`), isn't available to accounts on the AWS Free Tier account plan, and is subscribed to outside
-CloudFormation. Pay-as-you-go costs pennies at this traffic and supports the CSP policy above. WAF on pay-as-you-go
-(about $5 per web ACL plus $1 per rule a month) would **break the budget**, so WAF only makes sense through the flat-rate plan.
+**Pricing plan: CloudFront Free flat-rate plan (decided).**
+- **What it gives:** $0 a month with no overage charges. It includes 1 million requests, 100 GB of transfer, WAF
+  (5 rules), DDoS protection, CloudFront Functions and a TLS certificate.
+- **Constraints to handle:**
+  - The subscription is made through the console, CLI or PricingPlanManager API, so it's outside CloudFormation. It
+    becomes a one-off manual step in the deploy runbook, done after the first deploy of `WebHosting`.
+  - Accounts on the AWS *Free Tier account plan* aren't eligible, so check this account's plan first **(verify)**.
+  - The account is limited to 3 Free plans: prod uses one, and a dev distribution would use a second.
+- **If the account isn't eligible:** fall back to pay-as-you-go without WAF (pennies a month). Switch to a custom
+  response-headers policy with a full CSP, and suppress cdk-nag CFR2.
+
+WAF on pay-as-you-go (about $5 per web ACL plus $1 per rule a month) would break the budget, so WAF is used only
+through the Free plan.
 
 ### 6.7 Monitoring (AppStack)
 
@@ -534,7 +543,8 @@ per event after its 30-day trial, so its cost is unpredictable against a £5 cap
 | SQS3 / SQS4 | DLQ / TLS enforced | **Comply** |
 | S1 | S3 access logs | Suppress: the bucket holds public assets, and the CloudFront access logs are also skipped |
 | S2 / S10 | Public access block / TLS enforced | **Comply** |
-| CFR1 / CFR2 | Geo restriction / WAF | Suppress: WAF breaks the budget on pay-as-you-go (§6.6) |
+| CFR1 | Geo restriction | Suppress: users are in the UK, and blocking by country adds nothing here |
+| CFR2 | WAF | **Comply** through the Free plan's included web ACL (§6.6). If the web ACL is managed by the plan rather than CDK, suppress with that reason. |
 | CFR3 | CloudFront access logs | Suppress for cost and noise |
 | CFR4 | Outdated TLS with the default certificate | Suppress until there's a custom domain |
 | CFR7 | OAC | **Comply** |
@@ -603,7 +613,8 @@ prices weren't checked separately.
 | EventBridge Scheduler | $0 | 14 million free |
 | SQS | $0 | 1 million requests free |
 | SES | ~$0.10 | $0.10 per 1,000 emails |
-| CloudFront + S3 | ~$0 | Small traffic. Invalidations: first 1,000 paths a month free. |
+| CloudFront + WAF | $0 | Free flat-rate plan, no overage charges (§6.6) |
+| S3 | ~$0 | A few MB of SPA assets. Invalidations: first 1,000 paths a month free. |
 | CloudWatch | ~$0.20 | 12 alarm metrics (10 free). Logs within 5 GB. X-Ray within 100,000 traces. |
 | Budgets | $0 | No actions |
 | **Total** | **≈ $1 a month** | |
@@ -639,6 +650,12 @@ These came up during research but couldn't be confirmed in documentation:
 10. `TableV2` synthesises `AWS::DynamoDB::GlobalTable`, which the logical-ID tests depend on.
 11. Whether refresh-token rotation works with the Amplify JS refresh flow.
 12. Whether `table.grant()` on a table with a GSI adds `index/*` resources. If it does, use hand-written statements for CourtSubscription.
+13. CloudFront Free plan details:
+    - whether this account is eligible (it must not be on the AWS Free Tier account plan);
+    - whether managed response-headers policies and `priceClass` are allowed on the plan;
+    - how the required web ACL is created and associated (by the plan subscription, or by CDK in us-east-1);
+    - whether the subscription has a CloudFormation resource yet.
+14. Whether `winseyjro.uk` is verified in SES in eu-west-2, and what the account's SES sandbox status is there.
 
 ---
 
@@ -687,14 +704,19 @@ These came up during research but couldn't be confirmed in documentation:
 
 ---
 
-## 14. Open infrastructure decisions
+## 14. Infrastructure decisions
 
-These need an answer before or during the build. None of them change the structure above.
+**Decided (December 2026):**
 
-1. **Region.** SPEC.md and the project rules say "eu-west-1 (London)", but eu-west-1 is Ireland and London is
-   eu-west-2. SES sandbox status and identity verification are per region, so pick the region where `winseyjro.uk` is
-   verified, then fix SPEC.md and the rules.
-2. **Node runtime.** This plan uses Node 26, while SPEC.md says Node 22 (deprecated May 2027). Update SPEC.md, or keep 22 and suppress cdk-nag L1.
-3. **CloudFront pricing.** Pay-as-you-go with a custom CSP header, or the Free flat-rate plan with WAF but a
-   `<meta>`-tag CSP (§6.6).
-4. **Dev stage.** Whether to run one at all. It doubles resource count and needs alarms off to stay in budget.
+1. **Region: `eu-west-2` (London)** for every stage. SES sandbox status and identity verification are per region, so
+   check that `winseyjro.uk` is verified in eu-west-2, and request SES production access there. The only exception is
+   the CloudFront web ACL, which AWS requires in us-east-1 (§6.6).
+2. **Runtime: Node.js 26** (`Runtime.NODEJS_26_X`), which satisfies cdk-nag L1.
+3. **CloudFront: Free flat-rate plan,** with the managed security-headers policy and a CSP `<meta>` tag (§6.6).
+
+**Still open:**
+
+4. **Dev stage.** The implementation plan
+   ([`docs/development/SPEC_IMPLEMENTATION_PLAN.md`](../development/SPEC_IMPLEMENTATION_PLAN.md)) assumes a dev stage
+   exists, because it's where the agent is allowed to deploy. Keep alarms off in dev to stay in budget. A dev
+   distribution uses one of the account's 3 Free plans.

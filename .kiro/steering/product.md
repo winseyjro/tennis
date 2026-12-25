@@ -24,7 +24,7 @@ inclusion: always
 
 ## AWS Deployment
 - All AWS CLI and CDK commands must use `aws-vault exec tennis --` prefix
-- Region: eu-west-1 (London) for all resources
+- Region: eu-west-2 (London) for all resources (the CloudFront web ACL is the one exception: AWS requires us-east-1)
 - Cost awareness: flag any changes that could increase monthly costs beyond £5
 - Never deploy directly without building first
 

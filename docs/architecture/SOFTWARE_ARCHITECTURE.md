@@ -606,6 +606,11 @@ hexagonal architecture is what makes test-driven development practical: you can 
 
 ## 11. Build order
 
+> **Superseded by** [`docs/development/SPEC_IMPLEMENTATION_PLAN.md`](../development/SPEC_IMPLEMENTATION_PLAN.md).
+> That plan builds the same steps as Kiro specs (S00–S11). It adds a walking skeleton first, and builds each feature's
+> infrastructure in the same spec as its code, instead of saving all the infrastructure for step 7. The list below is
+> kept as the logical layer order.
+
 Each step ends with green tests, and the existing deployed stack keeps running until the final step.
 
 1. **Workspace and tooling.** Root `package.json` with workspaces, `tsconfig.base.json`, ESLint, dependency-cruiser,
