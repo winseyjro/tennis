@@ -12,6 +12,8 @@ The component diagram is in
 [`docs/architecture/component-architecture.drawio`](./docs/architecture/component-architecture.drawio).
 Open it in draw.io (desktop, app.diagrams.net, or a draw.io editor extension).
 Tables, keys and every query pattern are in [`docs/architecture/DATA_MODEL.md`](./docs/architecture/DATA_MODEL.md).
+Code layers, DynamoDB repositories, folder structure and testing are in
+[`docs/architecture/SOFTWARE_ARCHITECTURE.md`](./docs/architecture/SOFTWARE_ARCHITECTURE.md).
 
 Decisions behind it:
 - **Plain AWS CDK, no Amplify.** Every resource is written by hand, so how it all connects is visible in code.
