@@ -1,0 +1,6 @@
+{
+  "name": "@tennis/backend",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Lambda handlers and business logic (hexagonal layers, SOFTWARE_ARCHITECTURE.md §8)"
+}

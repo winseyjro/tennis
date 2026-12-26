@@ -1,6 +1,7 @@
 # Infrastructure plan (AWS CDK)
 
-> **Status:** proposed plan, not yet built.
+> **Status:** partly built. S01 (`01-foundation`) built the project setup (§3), the empty stacks (§2), `TennisFunction`
+> (§5), cdk-nag and `RequireRetention` (§8). Everything else is still the proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where),
 > [`DATA_MODEL.md`](./DATA_MODEL.md) (tables, access patterns `AP-xx`) and
@@ -53,7 +54,7 @@ flowchart TB
             AP["TennisProd-App<br/>NotificationEngine, PreferencesApi,<br/>EmailSending, WebHosting, Monitoring"]
             SP -- "typed props<br/>(tables, userPool, client)" --> AP
         end
-        subgraph DEV["Stage: dev (optional)"]
+        subgraph DEV["Stage: dev"]
             SD["TennisDev-Stateful"]
             AD["TennisDev-App<br/>alarms off, DESTROY policies"]
             SD --> AD
@@ -75,11 +76,16 @@ StatefulStack covers that gap.
 
 **Environments.** Each stage has `env: { account, region }` written explicitly in `infrastructure/lib/config.ts`.
 Using `CDK_DEFAULT_*` makes the synthesised template depend on whoever runs it, which CDK guidance says not to do for
-production. Only `bin/app.ts` reads config; constructs never read `process.env`.
+production. Only `bin/app.ts` imports config values and passes them to `buildApp()` in `lib/app.ts`; files under
+`lib/` may only `import type` from `config.ts`, and nothing under `lib/` reads `process.env`. `infrastructure/test/app.test.ts`
+checks both rules.
 
 **Stages.** Stack IDs carry a stage prefix (`TennisProd-…`), and the construct IDs inside them are the same across
-stages. A dev stage is optional. It doubles alarm cost, so `StageConfig.alarms` is false for dev, and its tables use
-`DESTROY`.
+stages. The stacks are plain `Stack`s, not `cdk.Stage`s, so CLI commands name them directly. The dev stage exists
+(§14 item 4): same account and region as prod, `alarms: false` (alarms would double their cost), `retainData: false`, so
+its tables use `DESTROY` and `TennisDev-Stateful` has no termination protection. `TennisAccount` uses the prod env.
+Every stack is tagged `Project=tennis-notifier`, `ManagedBy=cdk` and `Stage=prod|dev|account` through its `tags` prop
+(with `@aws-cdk/core:explicitStackTags`, `Tags.of(stack)` doesn't produce stack-level tags).
 
 ```ts
 // infrastructure/lib/config.ts (illustrative)
@@ -94,6 +100,9 @@ export interface StageConfig {
   readonly siteOrigins: readonly string[]; // CORS allow-list (CloudFront URL, localhost in dev)
 }
 ```
+
+The built `StageConfig` holds only `stage`, `env`, `alarms` and `retainData`. Each later field is added by the spec
+that first uses it.
 
 **Physical names.** Nothing is hard-coded (`tableName`, `queueName`, `functionName`, `ruleName`). A fixed name stops a
 stack being deployed twice in one account, and stops CloudFormation replacing a resource when an immutable property
@@ -128,15 +137,15 @@ In the dev stage (`retainData: false`), every row uses DESTROY with no deletion 
 | Item | Setting | Why |
 |---|---|---|
 | Workspaces | The repo root `package.json` declares `backend`, `infrastructure` and `packages/*` | One lockfile. `NodejsFunction` bundles from it. |
-| CDK CLI | `aws-cdk` exact pin in `infrastructure` devDependencies; always `npx cdk` | The CLI and library release separately. A newer CLI reads older library output, but not the reverse. |
-| Library | `aws-cdk-lib ^2.279`, `constructs ^10` | Needed for `featurePlan`, `refreshTokenRotationGracePeriod`, `pointInTimeRecoverySpecification`, `HttpStage.accessLogSettings` |
+| CDK CLI | `aws-cdk` exact pin (`2.1152.0`) in `infrastructure` devDependencies; always `npx cdk` | The CLI and library release separately. A newer CLI reads older library output, but not the reverse. |
+| Library | `aws-cdk-lib ^2.279`, `constructs ^10.5.1` | Needed for `featurePlan`, `refreshTokenRotationGracePeriod`, `pointInTimeRecoverySpecification`, `HttpStage.accessLogSettings`. `constructs ^10.5.1` is cdk-nag 3's peer minimum. |
 | Node | Node 22 or later locally and in CI | Required by the current CLI |
 | TS runner | `"app": "npx tsc --noEmit && npx tsx bin/app.ts"` | `tsx` runs TypeScript directly but doesn't type-check, so `tsc` does that first |
-| esbuild | A devDependency of `infrastructure` | `NodejsFunction` uses local esbuild and only falls back to Docker without it **(verify)** |
-| `cdk.json` | Start from the recommended feature flags for new projects, and review with `cdk flags --unstable=flags` | New-project defaults. Includes `defaultCrossStackReferences: "weak"`, `aws-lambda:useCdkManagedLogGroup`, `core:explicitStackTags`, CloudFront redirect-to-HTTPS. |
-| `cdk.context.json` | Committed | Keeps synthesis deterministic |
-| Lint | ESLint with `eslint-plugin-awscdk` (community-maintained) | Catches common CDK mistakes: non-readonly props, a construct that passes `scope` instead of `this` |
-| Bootstrap | `aws-vault exec tennis -- npx cdk bootstrap aws://ACCOUNT/REGION`, then turn on termination protection for `CDKToolkit` | Default qualifier. No permissions boundary needed for a single-person account. |
+| esbuild | A devDependency of `infrastructure` (exact pin) | `NodejsFunction` bundles with local esbuild. It builds a Docker image only when `forceDockerBundling` is set or no local esbuild is found (§12 item 2). |
+| `cdk.json` | Every feature flag from the pinned CLI's `cdk init app --language typescript` template, kept in `infrastructure/test/fixtures/cdk-init-context.json`; review with `cdk flags --unstable=flags` | New-project defaults. The template already sets `@aws-cdk/core:defaultCrossStackReferences: "weak"` (confirmed in aws-cdk-lib 2.279.0, flag added in 2.254.0), `aws-lambda:useCdkManagedLogGroup`, `core:explicitStackTags`, CloudFront redirect-to-HTTPS. `toolchain.test.ts` fails if a CLI bump changes the template and the fixture isn't regenerated. |
+| `cdk.context.json` | Committed whenever it exists. There is none yet, because no construct does a context lookup. | Keeps synthesis deterministic |
+| Lint | ESLint with `eslint-plugin-awscdk` (community-maintained) recommended rules on `infrastructure/**` | Catches common CDK mistakes: non-readonly props, a construct that passes `scope` instead of `this`. The plugin's rules need type information, so `projectService` is on for `infrastructure/**` only, and `infrastructure/tsconfig.json` must include every linted file (`bin`, `lib`, `test`). |
+| Bootstrap | eu-west-2 was already bootstrapped by the legacy app, so S01 upgraded it with `aws-vault exec tennis -- npx cdk bootstrap aws://711801599713/eu-west-2 --termination-protection`, run from `infrastructure/` with the pinned CLI | Default qualifier (`hnb659fds`). `CDKToolkit` is at bootstrap version 34 with termination protection on, and `FileAssetsBucketKmsKeyId` is `AWS_MANAGED_KEY` (no customer KMS key). Don't pass `--bootstrap-customer-key`, which adds a KMS key (~$1 a month). No permissions boundary needed for a single-person account. |
 
 ---
 
@@ -144,8 +153,9 @@ In the dev stage (`retainData: false`), every row uses DESTROY with no deletion 
 
 ```
 infrastructure/
-├── bin/app.ts                         # reads config, creates stages, applies tags, aspects and cdk-nag
+├── bin/app.ts                         # the only importer of config values; calls buildApp(new App(), stages)
 ├── lib/
+│   ├── app.ts                         # buildApp(): creates the stacks, applies tags, RequireRetention and cdk-nag
 │   ├── config.ts                      # StageConfig per stage (§2)
 │   ├── stacks/
 │   │   ├── StatefulStack.ts           # UserAuth + DataTables
@@ -166,6 +176,10 @@ infrastructure/
 └── test/                              # one test file per construct (§9)
 ```
 
+The wiring sits in `lib/app.ts` rather than in `bin/app.ts`, so the tests build exactly the app that `cdk synth`
+produces. S01 built `config.ts`, `app.ts`, the three stacks (still empty), `TennisFunction` and `RequireRetention`.
+The other constructs arrive with the specs that use them.
+
 Each construct takes its dependencies as typed, readonly props and exposes only what other constructs need, for
 example `DataTables.userPreferences: ITableV2` and `EmailSending.grantSend(fn)`. Function permissions are granted
 inside the construct that creates the function. That way the permissions in §7 sit next to the code they cover.
@@ -185,8 +199,8 @@ injection feature can do the same job, but for eight functions a plain wrapper i
 | `timeout` | Set per function, always explicit | The default is 3 s. Worker 180 s; notifier 30 s; others 10 s. |
 | `entry` | `backend/src/entrypoints/<area>/<name>.ts` | One bundle per function, nothing else included |
 | `projectRoot`, `depsLockFilePath` | Repo root and root `package-lock.json` | Workspace layout |
-| `bundling` | `format: OutputFormat.ESM`, `minify: true`, `sourceMap: true`, `mainFields: ['module','main']`, `bundleAwsSDK: true` | Small bundles. Bundling the SDK follows Lambda's advice to ship the SDK version you tested with. ESM may need a `createRequire` banner for CommonJS dependencies **(verify)**. |
-| `environment` | Only what that function uses, plus `POWERTOOLS_SERVICE_NAME`, `NODE_OPTIONS=--enable-source-maps` | Least knowledge. Stack traces map to TypeScript. |
+| `bundling` | `format: OutputFormat.ESM`, `minify: true`, `sourceMap: true`, `mainFields: ['module','main']`, `bundleAwsSDK: true` | Small bundles. Bundling the SDK follows Lambda's advice to ship the SDK version you tested with. No `createRequire` banner yet, because no CommonJS dependency is bundled (§12 item 2). |
+| `environment` | Only what that function uses, plus `POWERTOOLS_SERVICE_NAME`, `NODE_OPTIONS=--enable-source-maps` | Least knowledge. Stack traces map to TypeScript. `sourceMap: true` doesn't set `NODE_OPTIONS`, so the construct sets it (§12 item 3). |
 | `loggingFormat` | `LoggingFormat.JSON` | Powertools logs are JSON already, and Lambda doesn't double-encode them |
 | `applicationLogLevelV2` / `systemLogLevelV2` | `INFO` / `WARN` | DEBUG logging is the main risk to the 5 GB free log tier |
 | `logGroup` | `new LogGroup(this, 'Logs', { retention: RetentionDays.ONE_MONTH, removalPolicy: DESTROY })` | Lambda logs are kept forever by default. `logRetention` is deprecated. |
@@ -231,6 +245,12 @@ export class TennisFunction extends Construct {
   }
 }
 ```
+
+The built construct (`infrastructure/lib/constructs/TennisFunction.ts`) differs from the sketch in three ways. It
+creates the `Logs` group first and exposes it as `logGroup` next to `fn`. Both properties carry an
+`eslint-disable-next-line awscdk/no-construct-in-public-property-of-construct` with a reason: callers need the concrete
+types, and the rule protects jsii-published libraries, which this isn't. It also acknowledges its two cdk-nag findings
+(§8).
 
 ---
 
@@ -521,13 +541,17 @@ per event after its 30-day trial, so its cost is unpredictable against a £5 cap
 
 ## 8. Compliance: cdk-nag
 
-- **Setup:** register `AwsSolutionsChecks` once in `bin/app.ts`. cdk-nag v3 (3.1.0) changed the API:
-  `Validations.of(app).addPlugins(new AwsSolutionsChecks(app, { verbose: true }))`, with per-finding
-  `Validations.of(construct).acknowledge({ id, reason })`. v2 used `Aspects` and `NagSuppressions` **(verify against
-  the version installed)**.
-- **Strict mode:** `cdk synth --strict` runs in the test script and in CI, so warnings fail the build.
-- **Suppression policy:** one suppression per finding ID, on the narrowest construct, each with a written reason. No
-  blanket suppressions at stack level.
+- **Setup:** `buildApp()` in `lib/app.ts` registers `AwsSolutionsChecks` once on the app (§4). cdk-nag v3 (3.1.0,
+  installed) uses `Validations.of(app).addPlugins(new AwsSolutionsChecks(app, { verbose: true }))`, with per-finding
+  `Validations.of(construct).acknowledge({ id, reason })`. v2 used `Aspects` and `NagSuppressions`.
+- **How a finding fails synthesis:** `app.synth()` throws `ValidationFailed`, whose message only names the report.
+  The findings are in `validation-report.json` in the output folder (`pluginReports[].violations[]` with the rule name
+  and construct paths). `RequireRetention` errors appear in the same report, because of
+  `@aws-cdk/core:annotationsInValidationReport`.
+- **Strict mode:** `cdk synth --strict` runs in `npm run synth` and in the `synth` step of `npm run verify` (later
+  also in CI), so warnings fail the build.
+- **Suppression policy:** one acknowledgement per finding-level ID (for example `AwsSolutions-IAM5[Resource::*]`), on
+  the narrowest construct, each with a written reason. No blanket suppressions at stack level.
 
 | Rule | What it checks | Plan |
 |---|---|---|
@@ -537,8 +561,8 @@ per event after its 30-day trial, so its cost is unpredictable against a £5 cap
 | APIG1 | API access logging | **Comply** (§6.3) |
 | APIG4 / COG4 | Authorization on routes | **Comply** (default authorizer). Check how HTTP API JWT routes are evaluated **(verify)**. |
 | DDB3 | PITR | Comply on UserPreferences. Suppress on the other three, which can be rebuilt or are short-lived logs. |
-| IAM4 | AWS-managed policy (`AWSLambdaBasicExecutionRole`) | Suppress with a reason, or replace with an inline logs policy |
-| IAM5 | Wildcard permissions | Mostly avoided by §7's narrow grants. Suppress only X-Ray `*` and log-stream wildcards, naming each one. |
+| IAM4 | AWS-managed policy (`AWSLambdaBasicExecutionRole`) | Suppress (decided). `TennisFunction` acknowledges `AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]` on its role: the policy is AWS-maintained and only grants the log actions. |
+| IAM5 | Wildcard permissions | Mostly avoided by §7's narrow grants. Suppress only X-Ray `*` and log-stream wildcards, naming each one. `TennisFunction` acknowledges `AwsSolutions-IAM5[Resource::*]` on its role's `DefaultPolicy` for the X-Ray actions. |
 | L1 | Latest Lambda runtime | **Comply** (Node 26) |
 | SQS3 / SQS4 | DLQ / TLS enforced | **Comply** |
 | S1 | S3 access logs | Suppress: the bucket holds public assets, and the CloudFront access logs are also skipped |
@@ -550,7 +574,10 @@ per event after its 30-day trial, so its cost is unpredictable against a £5 cap
 | CFR7 | OAC | **Comply** |
 
 **Aspect.** `RequireRetention` makes synthesis fail if any `CfnLogGroup` has no retention, or any prod
-`CfnTable`/`CfnGlobalTable` isn't set to Retain. That's a project rule cdk-nag doesn't check.
+`CfnTable`/`CfnGlobalTable` isn't set to Retain for both deletion and update-replace. That's a project rule cdk-nag
+doesn't check. `buildApp()` adds it to every stack at `AspectPriority.READONLY`, so it sees the tree after mutating
+aspects have run, with `requireRetainedTables` equal to the stage's `retainData` (`true` for `TennisAccount`). It only
+adds error annotations and never changes the tree.
 
 ---
 
@@ -578,16 +605,36 @@ Tests live in `infrastructure/test/`, one file per construct, using `aws-cdk-lib
 
 ## 10. Deployment workflow
 
-Every AWS command uses the `aws-vault exec tennis --` prefix (project rule). The scripts live in the root `package.json`:
+Every command that talks to AWS uses the `aws-vault exec tennis --` prefix (project rule). Synthesis doesn't talk to
+AWS: every env is explicit and there are no context lookups, so `npm run synth` runs without credentials. The root
+`package.json` scripts are:
+
+| Script | Runs |
+|---|---|
+| `build` | `tsc --noEmit -p <project>` for `backend`, `packages/api-contracts`, `scripts` and `infrastructure`. A type check only, because nothing is compiled ahead of time. |
+| `test` | `jest --selectProjects unit`, then `npm test -w infrastructure` |
+| `test:unit`, `test:integration` | One Jest project each (`integration` with `--passWithNoTests` while it has no tests) |
+| `lint` | `eslint .` |
+| `synth` | `cdk synth --strict` in `infrastructure/` with AWS credentials removed (`scripts/synth.ts`); extra arguments are passed on, e.g. `npm run synth -- TennisDev-App` |
+| `verify` | The eight checks in [AGENTIC_WORKFLOW.md §3](../development/AGENTIC_WORKFLOW.md#3-verification) (`scripts/verify.ts`) |
+
+The npm scripts run from the repo root, and the `npx cdk` commands from `infrastructure/`:
 
 | Step | Command | Notes |
 |---|---|---|
-| Test | `npm test` | Backend and infrastructure tests, including cdk-nag |
-| Synth | `aws-vault exec tennis -- npx cdk synth --strict` | Warnings fail the build |
+| Verify | `npm run verify` | Must pass before every deploy (project rule: build before deploying). Includes the tests, cdk-nag and `synth --strict`. |
+| Synth | `npm run synth` | Credential-free. Warnings fail the build. |
 | Diff | `aws-vault exec tennis -- npx cdk diff TennisProd-Stateful TennisProd-App` | Stop if a stateful resource shows `[-]` or "requires replacement" |
-| Deploy | `aws-vault exec tennis -- npx cdk deploy TennisProd-Stateful TennisProd-App` | The project rule says to build before deploying; `npm test` covers that |
+| Deploy (dev) | `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App` | First run in S01 with the empty stacks: both reached `CREATE_COMPLETE` |
+| Deploy | `aws-vault exec tennis -- npx cdk deploy TennisProd-Stateful TennisProd-App` | Run by the user only |
 | Dev loop | `aws-vault exec tennis -- npx cdk watch TennisDev-App` or `deploy --hotswap-fallback` | **Dev stage only.** Hotswap creates drift on purpose, and `cdk deploy --revert-drift` fixes it. Never use hotswap or `--express` against prod. |
 | Drift check | `aws-vault exec tennis -- npx cdk drift TennisProd-Stateful --fail` | After any console change |
+
+**Empty stacks.** A stack whose only resource is `AWS::CDK::Metadata` deploys normally; the pinned CLI skips a stack
+only when its `Resources` section is empty. Keep version reporting on (don't pass `--no-version-reporting` or set
+`analyticsReporting: false`) while a stack has no other resource: without the metadata resource, the
+`@aws-cdk/core:validateAgainstDefaultRules` check fails synthesis with CloudFormation Validate `F0001` ("Resources
+section must exist and be non-empty").
 
 **CI (later):** GitHub Actions with OIDC (`aws-actions/configure-aws-credentials`, `role-to-assume`). Use no stored
 keys, and a trust policy limited to this repo and branch. Pull requests run tests, `synth --strict` and `diff`. A push
@@ -636,11 +683,24 @@ prices weren't checked separately.
 
 ## 12. Items to verify while building
 
-These came up during research but couldn't be confirmed in documentation:
+These came up during research but couldn't be confirmed in documentation. Items settled while building say what was
+found.
 
 1. cdk-nag v3 API names (`Validations.of(...).addPlugins`, `acknowledge`), and how APIG4/COG4 treat HTTP API JWT routes.
+   **API names confirmed (S01)** against cdk-nag 3.1.0; acknowledgement IDs are finding-level, e.g.
+   `AwsSolutions-IAM5[Resource::*]`, and an unacknowledged finding makes `app.synth()` throw `ValidationFailed` (§8).
+   cdk-nag `AwsSolutions-L1` reports nothing for `Runtime.NODEJS_26_X` (`nodejs26.x`, present in aws-cdk-lib 2.279.0).
+   APIG4/COG4 on JWT routes is still open (S07).
 2. `NodejsFunction` falls back to Docker only when local esbuild is missing. Whether ESM output needs a `createRequire` banner.
-3. Whether `NODE_OPTIONS=--enable-source-maps` is set automatically when `sourceMap: true`.
+   **Docker fallback confirmed (S01):** aws-cdk-lib's bundling uses Docker only when `forceDockerBundling` is set or no
+   local esbuild is found; with the `esbuild` devDependency the `TennisFunction` tests bundle with `CDK_DOCKER`
+   pointing at a missing binary. **Banner still open:** S01 bundles no CommonJS dependency, so `TennisFunction` has no
+   banner. Without one, a bundled CommonJS dependency that calls `require()` on a Node built-in fails at runtime with
+   esbuild's "Dynamic require of … is not supported". The first spec that adds a runtime dependency checks its bundle
+   and, if needed, adds
+   `banner: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);"`.
+3. Whether `NODE_OPTIONS=--enable-source-maps` is set automatically when `sourceMap: true`. **No (S01):**
+   `sourceMap: true` only adds `--sourcemap` to esbuild, so `TennisFunction` sets `NODE_OPTIONS` itself.
 4. Whether EventBridge Scheduler invokes Lambda asynchronously, which means the orchestrator's async retries should be 0.
 5. Whether the Scheduler execution role's trust policy includes `aws:SourceAccount`.
 6. The CDK class for an S3 on-failure destination on stream event sources.
@@ -713,10 +773,8 @@ These came up during research but couldn't be confirmed in documentation:
    the CloudFront web ACL, which AWS requires in us-east-1 (§6.6).
 2. **Runtime: Node.js 26** (`Runtime.NODEJS_26_X`), which satisfies cdk-nag L1.
 3. **CloudFront: Free flat-rate plan,** with the managed security-headers policy and a CSP `<meta>` tag (§6.6).
-
-**Still open:**
-
-4. **Dev stage.** The implementation plan
-   ([`docs/development/SPEC_IMPLEMENTATION_PLAN.md`](../development/SPEC_IMPLEMENTATION_PLAN.md)) assumes a dev stage
-   exists, because it's where the agent is allowed to deploy. Keep alarms off in dev to stay in budget. A dev
-   distribution uses one of the account's 3 Free plans.
+4. **Dev stage: exists (S01).** `TennisDev-Stateful` and `TennisDev-App` use the same account and region as prod, with
+   `alarms: false` to stay in budget and `retainData: false` (DESTROY, no termination protection). Both were deployed
+   empty in S01. The implementation plan
+   ([`docs/development/SPEC_IMPLEMENTATION_PLAN.md`](../development/SPEC_IMPLEMENTATION_PLAN.md)) relies on it, because
+   it's the stage that later specs deploy to first. A dev distribution will use one of the account's 3 Free plans.

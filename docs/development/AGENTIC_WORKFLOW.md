@@ -104,18 +104,22 @@ gates on reading files, running tests or local synth.
 
 ## 3. Verification
 
-`npm run verify` at the repo root is the single command that decides whether something is done:
+`npm run verify` at the repo root is the single command that decides whether something is done. It is implemented in
+`scripts/verify.ts` and runs these steps in order:
 
-| Step | Command (illustrative) | Checks |
-|---|---|---|
-| 1 | `tsc -b` | Types across every workspace |
-| 2 | `eslint .` | Lint, including `eslint-plugin-awscdk` in `infrastructure/` |
-| 3 | `depcruise backend/src` | The layer rules in SOFTWARE_ARCHITECTURE.md §8 |
-| 4 | `jest --selectProjects unit` | Domain, use cases, entrypoints, contract tests against fakes |
-| 5 | `jest --selectProjects integration` | Repositories against DynamoDB Local. **Fails, rather than skips, if Docker isn't running.** |
-| 6 | `npm test -w infrastructure` | CDK assertion tests and cdk-nag |
-| 7 | `cdk synth --strict` | Synthesis with warnings treated as errors. No AWS credentials needed, because env is explicit and there are no lookups. |
-| 8 | `npm audit --audit-level=high` | Known-vulnerable dependencies (the agent can introduce packages that turn out unsafe) |
+| Step | Name | Command | Checks |
+|---|---|---|---|
+| 1 | `typecheck` | `npm run build`: `tsc --noEmit -p <project>` for `backend`, `packages/api-contracts`, `scripts` and `infrastructure` | Types across every workspace. No project references, because `cdk.json` runs `tsc --noEmit`, which `composite` projects can't use. |
+| 2 | `lint` | `eslint .` | Lint, including `eslint-plugin-awscdk` in `infrastructure/` |
+| 3 | `layer-rules` | `depcruise backend/src --config .dependency-cruiser.cjs` | The layer rules in SOFTWARE_ARCHITECTURE.md §8 |
+| 4 | `unit` | `jest --selectProjects unit` | Domain, use cases, entrypoints, contract tests against fakes |
+| 5 | `integration` | `docker info` precheck, then `jest --selectProjects integration --passWithNoTests` | Repositories against DynamoDB Local. **Fails with "Docker is not available", rather than skips, if Docker isn't running**, even while there are no integration tests. |
+| 6 | `infrastructure-tests` | `npm test -w infrastructure` | CDK assertion tests and cdk-nag |
+| 7 | `synth` | `npm exec -w infrastructure -- cdk synth --strict --quiet` | Synthesis with warnings treated as errors. Runs with AWS credentials removed (`AWS_PROFILE`, access keys, `AWS_VAULT` unset; config and credentials files pointed at a missing path; instance metadata off), which proves the env is explicit and there are no lookups. |
+| 8 | `audit` | `npm audit --audit-level=high` | Known-vulnerable dependencies (the agent can introduce packages that turn out unsafe) |
+
+A failed step doesn't stop the run: every step runs, the summary lists each step as `PASS` or `FAIL` with the reason
+(for example `exit code 2`), and the command exits 1 if any step failed.
 
 Not part of `verify`, but still deterministic:
 - **A git pre-commit hook** runs a secrets scan (for example gitleaks) and lint on staged files. It runs on your

@@ -1,0 +1,230 @@
+// Lint configuration checks for Requirement 3 (design D5).
+// Expected rules are read from the rule-set packages themselves, so a version bump that changes a recommended set
+// doesn't need a test edit. A few representative rules are also pinned by name, so the checks can't pass vacuously if a
+// package's export shape changes and the derived set comes back empty.
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
+
+const REPO_ROOT: string = path.resolve(__dirname, "..", "..");
+
+type Severity = 0 | 1 | 2;
+type RuleSeverities = Readonly<Record<string, Severity>>;
+
+// Synthetic paths are fine: ESLint resolves config and ignores from the path alone.
+const LINTED_FILES: readonly string[] = [
+  "backend/src/domain/example.ts",
+  "backend/test/unit/example.test.ts",
+  "infrastructure/lib/example.ts",
+  "infrastructure/bin/app.ts",
+  "packages/api-contracts/src/index.ts",
+  "scripts/verify.ts",
+  "scripts/test/lint.test.ts",
+];
+
+const INFRASTRUCTURE_FILES: readonly string[] = [
+  "infrastructure/lib/example.ts",
+  "infrastructure/bin/app.ts",
+  "infrastructure/test/example.test.ts",
+];
+
+const NON_INFRASTRUCTURE_FILES: readonly string[] = LINTED_FILES.filter((f) => !f.startsWith("infrastructure/"));
+
+// One or more paths per ignore pattern in D5.
+const IGNORED_FILES: readonly string[] = [
+  "legacy/infrastructure/lib/tennis-notifier-stack.ts",
+  "legacy/lambda/src/index.ts",
+  "cdk.out/example.ts",
+  "infrastructure/cdk.out/asset.example/src/index.ts",
+  "backend/dist/index.ts",
+  "packages/api-contracts/dist/index.ts",
+  "node_modules/example/index.ts",
+  "backend/node_modules/example/index.ts",
+  "coverage/lcov-report/example.ts",
+  "docs/architecture/example.ts",
+  "har/example.ts",
+  "scripts/investigate-clubspark.ts",
+  "scripts/investigate-example.ts",
+  "backend/test/fixtures/layers/src/domain/example.ts",
+];
+
+// Stable members of the recommended sets as they apply to .ts files: typescript-eslint turns off the core rules that
+// TypeScript already checks (no-undef, no-unused-vars) and replaces them with its own.
+const REPRESENTATIVE_TS_RULES: RuleSeverities = {
+  "no-debugger": 2,
+  "no-undef": 0,
+  "no-unused-vars": 0,
+  "prefer-const": 2,
+  "@typescript-eslint/no-unused-vars": 2,
+  "@typescript-eslint/no-explicit-any": 2,
+};
+
+const REPRESENTATIVE_AWSCDK_RULES: RuleSeverities = {
+  "awscdk/no-construct-stack-suffix": 2,
+  "awscdk/require-passing-this": 2,
+};
+
+interface DerivedRules {
+  readonly rules?: RuleSeverities;
+  readonly error?: string;
+}
+
+interface FileResult {
+  readonly ignored?: boolean;
+  readonly rules?: RuleSeverities | null; // null: no config object matches the file
+  readonly error?: string;
+}
+
+interface ProbeOutput {
+  readonly expected: {
+    readonly eslintJs: DerivedRules;
+    readonly typescriptEslint: DerivedRules;
+    readonly awscdk: DerivedRules;
+  };
+  readonly results: Readonly<Record<string, FileResult>>;
+}
+
+// ESLint loads eslint.config.mjs (and these packages) with a native dynamic import(), which Jest's CommonJS module
+// system can't run without --experimental-vm-modules. So the ESLint Node API runs in a child Node process and
+// reports back as JSON. Severities are normalised to 0/1/2 so "error", 2 and ["error", {...}] compare equal.
+const PROBE = `
+import { ESLint } from "eslint";
+const input = await new Promise((resolve) => {
+  let text = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => { text += chunk; });
+  process.stdin.on("end", () => resolve(text));
+});
+const files = JSON.parse(input);
+const message = (e) => (e && e.message) || String(e);
+const severity = (value) => {
+  const s = Array.isArray(value) ? value[0] : value;
+  return s === "error" ? 2 : s === "warn" ? 1 : s === "off" ? 0 : Number(s);
+};
+const normalise = (rules) => Object.fromEntries(Object.entries(rules || {}).map(([k, v]) => [k, severity(v)]));
+const derive = async (name, pick) => {
+  try {
+    const mod = await import(name);
+    return { rules: pick(mod.default || mod) };
+  } catch (e) {
+    return { error: name + ": " + message(e) };
+  }
+};
+const expected = {
+  eslintJs: await derive("@eslint/js", (m) => normalise(m.configs.recommended.rules)),
+  typescriptEslint: await derive("typescript-eslint", (m) =>
+    Object.assign({}, ...m.configs.recommended.map((c) => normalise(c.rules)))),
+  awscdk: await derive("eslint-plugin-awscdk", (m) => normalise(m.configs.recommended.rules)),
+};
+const eslint = new ESLint({ cwd: process.cwd() });
+const results = {};
+for (const file of files) {
+  try {
+    const ignored = await eslint.isPathIgnored(file);
+    const config = await eslint.calculateConfigForFile(file);
+    results[file] = { ignored, rules: config ? normalise(config.rules) : null };
+  } catch (e) {
+    results[file] = { error: message(e) };
+  }
+}
+process.stdout.write(JSON.stringify({ expected, results }));
+`;
+
+function runProbe(relativeFiles: readonly string[]): ProbeOutput {
+  const absolute = relativeFiles.map((f) => path.join(REPO_ROOT, f));
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", PROBE], {
+    cwd: REPO_ROOT,
+    input: JSON.stringify(absolute),
+    encoding: "utf8",
+  });
+  if (child.status !== 0) {
+    throw new Error(`ESLint probe exited with ${String(child.status)}:\n${child.stderr}`);
+  }
+  const raw = JSON.parse(child.stdout) as ProbeOutput;
+  const results: Record<string, FileResult> = {};
+  for (const [file, result] of Object.entries(raw.results)) {
+    results[path.relative(REPO_ROOT, file).split(path.sep).join("/")] = result;
+  }
+  return { expected: raw.expected, results };
+}
+
+let probe: ProbeOutput;
+
+beforeAll(() => {
+  probe = runProbe([...new Set([...LINTED_FILES, ...INFRASTRUCTURE_FILES, ...IGNORED_FILES])]);
+}, 60_000);
+
+function resultFor(file: string): FileResult {
+  const result = probe.results[file];
+  if (result === undefined) throw new Error(`${file} was not probed`);
+  if (result.error !== undefined) throw new Error(`ESLint failed for ${file}: ${result.error}`);
+  return result;
+}
+
+function rulesFor(file: string): RuleSeverities {
+  const rules = resultFor(file).rules;
+  if (rules === undefined || rules === null) throw new Error(`no ESLint config applies to ${file}`);
+  return rules;
+}
+
+function derived(set: DerivedRules, name: string): RuleSeverities {
+  if (set.error !== undefined) throw new Error(`cannot read the ${name} recommended rules: ${set.error}`);
+  const rules = set.rules ?? {};
+  if (Object.keys(rules).length === 0) throw new Error(`the ${name} recommended rule set is empty`);
+  return rules;
+}
+
+function pick(rules: RuleSeverities, names: readonly string[]): Record<string, Severity | undefined> {
+  return Object.fromEntries(names.map((name) => [name, rules[name]]));
+}
+
+describe("R3.1 recommended rules for backend, infrastructure, packages and scripts", () => {
+  it("has a root eslint.config.mjs", () => {
+    expect(existsSync(path.join(REPO_ROOT, "eslint.config.mjs"))).toBe(true);
+  });
+
+  describe.each(LINTED_FILES)("%s", (file: string) => {
+    it("is not ignored", () => {
+      expect(resultFor(file).ignored).toBe(false);
+    });
+
+    it("gets every @eslint/js and typescript-eslint recommended rule", () => {
+      // Later sets override earlier ones, as in the flat config: typescript-eslint turns some core rules off for .ts.
+      const expected: RuleSeverities = {
+        ...derived(probe.expected.eslintJs, "@eslint/js"),
+        ...derived(probe.expected.typescriptEslint, "typescript-eslint"),
+      };
+      expect(pick(rulesFor(file), Object.keys(expected))).toEqual(expected);
+    });
+
+    it("gets the representative recommended rules", () => {
+      expect(pick(rulesFor(file), Object.keys(REPRESENTATIVE_TS_RULES))).toEqual(REPRESENTATIVE_TS_RULES);
+    });
+  });
+});
+
+describe("R3.2 eslint-plugin-awscdk only under infrastructure/", () => {
+  describe.each(INFRASTRUCTURE_FILES)("%s", (file: string) => {
+    it("gets every eslint-plugin-awscdk recommended rule", () => {
+      const expected = derived(probe.expected.awscdk, "eslint-plugin-awscdk");
+      expect(pick(rulesFor(file), Object.keys(expected))).toEqual(expected);
+    });
+
+    it("gets the representative awscdk rules", () => {
+      expect(pick(rulesFor(file), Object.keys(REPRESENTATIVE_AWSCDK_RULES))).toEqual(REPRESENTATIVE_AWSCDK_RULES);
+    });
+  });
+
+  it.each(NON_INFRASTRUCTURE_FILES)("enables no awscdk/* rule for %s", (file: string) => {
+    const enabled = Object.entries(rulesFor(file))
+      .filter(([name, severity]) => name.startsWith("awscdk/") && severity > 0)
+      .map(([name]) => name);
+    expect(enabled).toEqual([]);
+  });
+});
+
+describe("R3.3 ignored paths", () => {
+  it.each(IGNORED_FILES)("ignores %s", (file: string) => {
+    expect(resultFor(file).ignored).toBe(true);
+  });
+});

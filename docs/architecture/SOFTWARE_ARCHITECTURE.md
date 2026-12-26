@@ -1,6 +1,7 @@
 # Software architecture and code structure
 
-> **Status:** proposed plan, not yet built.
+> **Status:** partly built. S01 (`01-foundation`) built the workspace, tooling, layer rules and empty `backend/`
+> folders (§8). The layers' code is still the proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where) and
 > [`DATA_MODEL.md`](./DATA_MODEL.md) (tables and access patterns `AP-01`…`AP-13`).
@@ -488,9 +489,16 @@ npm workspaces in one repository: application code and infrastructure together, 
 
 ```
 tennis_app/
-├── package.json                  # workspaces + root scripts (build, test, lint, synth)
-├── tsconfig.base.json            # strict, ES2022, shared by every workspace
+├── package.json                  # workspaces + root scripts (build, test, test:unit, test:integration, lint, synth, verify)
+├── package-lock.json             # the one committed lockfile; NodejsFunction bundles from it
+├── tsconfig.base.json            # strict, ES2022, NodeNext, shared by every workspace
+├── eslint.config.mjs             # typescript-eslint everywhere, eslint-plugin-awscdk in infrastructure/
+├── jest.config.mjs               # Jest projects: unit, integration
 ├── .dependency-cruiser.cjs       # enforces the layer dependency rule
+├── scripts/
+│   ├── verify.ts                 # npm run verify (AGENTIC_WORKFLOW.md §3)
+│   ├── synth.ts                  # npm run synth: credential-free cdk synth --strict
+│   └── test/
 ├── docs/
 │   ├── architecture/             # this file, DATA_MODEL.md, component diagram
 │   └── reference/                # research notes
@@ -547,8 +555,27 @@ tennis_app/
 │   ├── lib/{config.ts, stacks/, constructs/, aspects/}
 │   └── test/
 │
+├── legacy/                                # the live TennisNotifierStack until cut-over (S11); not a workspace
+│   ├── infrastructure/                    # old CDK app (CDK 2.172, own node_modules)
+│   └── lambda/                            # old Lambda code
+│
 └── frontend/                              # later
 ```
+
+Root scripts (none of them touch `legacy/`):
+
+| Script | Runs |
+|---|---|
+| `build` | `tsc --noEmit -p <project>` for `backend`, `packages/api-contracts`, `scripts` and `infrastructure`. Nothing is compiled ahead of time: esbuild and ts-jest read the TypeScript source, and internal packages point `main`/`types` at `src/index.ts`. |
+| `test` | `jest --selectProjects unit`, then `npm test -w infrastructure` |
+| `test:unit` | Jest `unit` project: `backend/test/{unit,contract}`, `packages/*/test`, `scripts/test` |
+| `test:integration` | Jest `integration` project: `backend/test/integration` |
+| `lint` | `eslint .` |
+| `synth` | `cdk synth --strict` in `infrastructure/` with AWS credentials removed |
+| `verify` | Every check, in order ([AGENTIC_WORKFLOW.md §3](../development/AGENTIC_WORKFLOW.md#3-verification)) |
+
+`legacy/` keeps its own toolchain until its code has moved (§10); run its tests with `npm test` inside
+`legacy/lambda/` or `legacy/infrastructure/`.
 
 Infrastructure is planned in [`INFRASTRUCTURE.md`](./INFRASTRUCTURE.md):
 - stacks and stages;
@@ -557,11 +584,22 @@ Infrastructure is planned in [`INFRASTRUCTURE.md`](./INFRASTRUCTURE.md):
 - least-privilege IAM for each function, matching the use cases in §5.1;
 - cdk-nag, infrastructure tests, the deploy workflow and cost.
 
-**Layer rules enforced in CI** with [dependency-cruiser](https://github.com/sverweij/dependency-cruiser):
-- `domain` may not import `application`, `adapters`, `entrypoints`, `composition`, `config`, `@aws-sdk/*`, or `@aws-lambda-powertools/*`.
-- `application` may not import `adapters`, `entrypoints`, `composition`, or `@aws-sdk/*`.
-- `adapters` may not import `entrypoints` or `composition`.
-- Only `composition` may construct adapters.
+**Layer rules** are enforced with [dependency-cruiser](https://github.com/sverweij/dependency-cruiser) by the
+`layer-rules` step of `npm run verify` (and later in CI). Every rule has severity `error`:
+- `domain-is-pure`: `domain` may not import `application`, `adapters`, `entrypoints`, `composition`, `config`, `@aws-sdk/*`, or `@aws-lambda-powertools/*`.
+- `application-no-infra`: `application` may not import `adapters`, `entrypoints`, `composition`, or `@aws-sdk/*`.
+- `adapters-no-inbound`: `adapters` may not import `entrypoints` or `composition`.
+- `adapters-only-via-composition`: only `composition` may construct adapters. dependency-cruiser sees imports, not
+  constructor calls, so this is enforced as "`entrypoints` may not import `adapters`", with one exception:
+  `entrypoints` may import the stream decoders in `adapters/dynamodb/streams/` (§6.3).
+- `no-circular`: no circular imports anywhere in `backend/src`.
+
+Package rules match both the bare specifier and the resolved `node_modules/` path, so they fire even before the
+package is installed. `.dependency-cruiser.cjs` also exports `layerRules(srcRoot)`, which the tests in
+`backend/test/unit/architecture/` run against deliberate violations in `backend/test/fixtures/layers/` (excluded from
+`tsc` and ESLint). The export is non-enumerable, because the `depcruise` CLI clones its config and can't clone a
+function. dependency-cruiser is ESM-only, so the tests run it in a child process through `tsx`
+(`cruise-layers.mts`) rather than inside Jest.
 
 ---
 
@@ -583,6 +621,9 @@ hexagonal architecture is what makes test-driven development practical: you can 
 ---
 
 ## 10. Where the current code goes
+
+Since S01 the current code lives under `legacy/`: the `lambda/` paths below are `legacy/lambda/`, and
+`infrastructure/lib/tennis-notifier-stack.ts` is `legacy/infrastructure/lib/tennis-notifier-stack.ts`.
 
 | Current (`lambda/`) | New location | Notes |
 |---|---|---|
@@ -624,7 +665,7 @@ Each step ends with green tests, and the existing deployed stack keeps running u
 7. **Infrastructure.** Follow [`INFRASTRUCTURE.md`](./INFRASTRUCTURE.md): bump CDK first, then add the stacks, constructs
    and `TennisFunction`, with cdk-nag and assertion tests for each construct. Infrastructure work can run alongside
    steps 2–6, as long as each construct is built after the handlers it deploys.
-8. **Cut over.** Deploy, run end to end, then remove `lambda/` and the old stack.
+8. **Cut over.** Deploy, run end to end, then remove `legacy/` and the old stack.
 
 ---
 

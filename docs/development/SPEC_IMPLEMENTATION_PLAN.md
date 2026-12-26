@@ -22,7 +22,8 @@
   every spec ends in a working, deployable state instead of finishing with "all the CDK at the end". This changes the
   order in SOFTWARE_ARCHITECTURE.md §11, which put infrastructure as step 7.
 - **The current system stays live.** `TennisNotifierStack` keeps running until `S11`. No spec before `S11` changes
-  `lambda/` or `infrastructure/lib/tennis-notifier-stack.ts`, apart from moving files into the new layout.
+  the old code, which S01 moved to `legacy/lambda/` and `legacy/infrastructure/` (`lib/tennis-notifier-stack.ts`),
+  apart from moving files into the new layout.
 
 ```mermaid
 flowchart LR
@@ -119,12 +120,14 @@ Order the tasks test-first:
 
 | | |
 |---|---|
+| Status | **Done** (December 2026). `npm run verify` passes; empty `TennisDev-Stateful` and `TennisDev-App` deployed (`CREATE_COMPLETE`). Evidence is in `.kiro/specs/01-foundation/tasks.md`. |
 | Implements | SOFTWARE_ARCHITECTURE.md §8 (folder layout, dependency-cruiser), §11 step 1. INFRASTRUCTURE.md §2–§4 (stages, config, setup, construct layout), §5 (`TennisFunction`), §8 (cdk-nag, `RequireRetention`), §10 (scripts). |
 | Scope | Root npm workspaces, `tsconfig.base.json`, ESLint, Jest projects (unit, integration), dependency-cruiser rules. Empty `backend/` and `packages/api-contracts/` folders. A new `infrastructure` app: upgrade CDK (`aws-cdk-lib ^2.279`, exact CLI pin), tsx, the recommended `cdk.json`, `config.ts` for `prod` and `dev` in eu-west-2, empty `StatefulStack`/`AppStack`/`AccountStack`, `TennisFunction`, cdk-nag v3, the `RequireRetention` aspect, tags. The full `npm run verify`. Bootstrap eu-west-2 (you run it). |
-| Must not change | The old stack's code. **Move** it to `legacy/infrastructure/` and `legacy/lambda/`, so the new `infrastructure/` workspace can be created while the old app still deploys from its new path. Confirm the old stack's logical IDs are unchanged with `cdk diff` against the live stack. |
+| Must not change | The old stack's code. **Move** it to `legacy/infrastructure/` and `legacy/lambda/`, so the new `infrastructure/` workspace can be created while the old app still deploys from its new path. The move is checked by 100% renames in git, unchanged legacy test counts and a successful legacy `cdk synth` (no `cdk diff` against the live stack; see Scope changes). |
 | Key criteria | WHEN any log group lacks retention THE synthesis SHALL fail. WHEN a layer rule is broken THE `verify` command SHALL fail. WHEN `cdk synth --strict` runs with no AWS credentials THE SYSTEM SHALL succeed. |
 | Verification | `verify` passes. Construct tests for `TennisFunction` defaults (ARM64, Node 26, JSON logs, log retention, tracing). |
 | Deploy | Bootstrap, then deploy the empty dev stacks (gate 5). This proves the deploy path works. |
+| Scope changes | Recorded at close-out (decision IDs from `.kiro/specs/01-foundation/design.md`):<br/>• **No legacy `cdk diff`** (D17, your decision). S01 edits no legacy file and never deploys the old app, so its logical IDs can't change; the rename, test-count and synth checks above replace the diff.<br/>• **Ran without S00** (Q2, D21). No hooks, custom agents or permission rules: you approved every command, the normal task agent wrote the tests, and S01 built `verify` from scratch rather than filling in a stub.<br/>• **Root `SPEC.md` and `ARCHITECTURE.md` untouched** (Q1). They stay out of date until S00 (or a later docs spec) rewrites them; README.md now points to `docs/architecture/`.<br/>• **Bootstrap was an upgrade**, not a first bootstrap (D18): eu-west-2 was already bootstrapped, and the upgrade also turned on termination protection.<br/>• **`createRequire` banner deferred** (Q6). S01 bundles no CommonJS dependency, so the first spec that adds a runtime dependency (S02) checks its bundle and adds the banner if needed. |
 
 ### S02 · `02-walking-skeleton`: thinnest end-to-end slice
 
@@ -234,8 +237,10 @@ Order the tasks test-first:
 | Verification | Prod smoke test. One day of monitoring with no alarms. Cost Explorer check after the first full day. |
 | Deploy | Prod, by you |
 
-Find out which region the old stack is deployed in. It took its region from the AWS profile, which may not be
-eu-west-2. Everything new goes to eu-west-2.
+**Region (confirmed in S01).** The old stack, `TennisNotifierStack`, is deployed in eu-west-2 (London), account
+`711801599713`, with the aws-vault profile `tennis`. Everything new goes there too; the one exception is the CloudFront
+web ACL, which AWS requires in us-east-1 (S09). The CDK bootstrap in eu-west-2 is version 34, with termination
+protection on.
 
 ---
 

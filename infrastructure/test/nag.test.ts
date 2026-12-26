@@ -1,0 +1,77 @@
+// cdk-nag checks for Requirement 9.5 (design D15, INFRASTRUCTURE.md §8).
+//
+// cdk-nag v3 runs as a CDK policy validation plugin. A finding that isn't acknowledged makes `app.synth()` throw a
+// `ValidationFailed` error whose message only names the report file, so the tests read rule names and construct
+// paths from `validation-report.json` in the app's output directory.
+//
+// The control test registers the plugin directly, with the API the design names, to pin down how cdk-nag 3 reports a
+// failure. The buildApp tests then prove that buildApp registers it on the app: a non-compliant queue added to a
+// stack that buildApp created must fail the same way, and buildApp's own output must pass.
+import { type App, Stack, Validations } from "aws-cdk-lib";
+import { Queue } from "aws-cdk-lib/aws-sqs";
+import { AwsSolutionsChecks } from "cdk-nag";
+import { buildApp } from "../lib/app";
+import { stages } from "../lib/config";
+import { newCliLikeApp, type ReportedViolation, synthViolations } from "./helpers/cdkApp";
+
+const NAG_PLUGIN = "AwsSolutions";
+const SSL_RULE = "AwsSolutions-SQS4";
+
+function nagErrors(violations: readonly ReportedViolation[]): ReportedViolation[] {
+  return violations.filter((v: ReportedViolation) => v.pluginName === NAG_PLUGIN && v.severity === "error");
+}
+
+/** A queue without enforceSSL, which AwsSolutions-SQS4 reports. */
+function addQueueWithoutSsl(stack: Stack): void {
+  new Queue(stack, "Queue");
+}
+
+describe("R9.5 cdk-nag fails synthesis on an unacknowledged finding", () => {
+  it("control: a queue without SSL enforcement fails AwsSolutions-SQS4 with the plugin registered directly", () => {
+    const app: App = newCliLikeApp();
+    Validations.of(app).addPlugins(new AwsSolutionsChecks(app, { verbose: true }));
+    const stack = new Stack(app, "NagControl", { env: { account: "111111111111", region: "eu-west-2" } });
+    addQueueWithoutSsl(stack);
+
+    const { threw, violations } = synthViolations(app);
+    expect(threw).toBe(true);
+    expect(nagErrors(violations)).toContainEqual(
+      expect.objectContaining({ ruleName: SSL_RULE, constructPaths: ["NagControl/Queue/Resource"] }),
+    );
+  });
+
+  it("buildApp registers cdk-nag on the app: the same queue in TennisDev-App fails synthesis", () => {
+    const app: App = newCliLikeApp();
+    const built = buildApp(app, stages);
+    addQueueWithoutSsl(built.stages.dev.app);
+
+    const { threw, violations } = synthViolations(app);
+    expect(threw).toBe(true);
+    expect(nagErrors(violations)).toContainEqual(
+      expect.objectContaining({ ruleName: SSL_RULE, constructPaths: ["TennisDev-App/Queue/Resource"] }),
+    );
+  });
+
+  it("buildApp registers cdk-nag on every stage, including prod and TennisAccount", () => {
+    const app: App = newCliLikeApp();
+    const built = buildApp(app, stages);
+    addQueueWithoutSsl(built.stages.prod.stateful);
+    addQueueWithoutSsl(built.account);
+
+    const { violations } = synthViolations(app);
+    const flagged = nagErrors(violations)
+      .filter((v: ReportedViolation) => v.ruleName === SSL_RULE)
+      .flatMap((v: ReportedViolation) => v.constructPaths)
+      .sort();
+    expect(flagged).toEqual(["TennisAccount/Queue/Resource", "TennisProd-Stateful/Queue/Resource"]);
+  });
+
+  it("the real buildApp output passes cdk-nag and every other validation", () => {
+    const app: App = newCliLikeApp();
+    buildApp(app, stages);
+
+    const { threw, violations } = synthViolations(app);
+    expect(violations.filter((v: ReportedViolation) => v.severity === "error")).toEqual([]);
+    expect(threw).toBe(false);
+  });
+});

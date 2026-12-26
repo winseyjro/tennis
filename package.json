@@ -1,0 +1,36 @@
+{
+  "name": "tennis-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Tennis court availability notifier (npm workspaces root)",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "backend",
+    "infrastructure",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "tsc --noEmit -p backend && tsc --noEmit -p packages/api-contracts && tsc --noEmit -p scripts && tsc --noEmit -p infrastructure",
+    "test": "jest --selectProjects unit && npm test -w infrastructure",
+    "test:unit": "jest --selectProjects unit",
+    "test:integration": "jest --selectProjects integration --passWithNoTests",
+    "lint": "eslint .",
+    "synth": "tsx scripts/synth.ts",
+    "verify": "tsx scripts/verify.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/jest": "30.0.0",
+    "@types/node": "26.6.12",
+    "dependency-cruiser": "18.9.1",
+    "eslint": "10.17.0",
+    "eslint-plugin-awscdk": "4.4.7",
+    "jest": "30.5.2",
+    "ts-jest": "29.4.16",
+    "tsx": "4.23.16",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.77.0"
+  }
+}

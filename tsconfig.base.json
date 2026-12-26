@@ -1,0 +1,19 @@
+{
+  // Shared by every workspace and by scripts/ (design D4). Type checking only: esbuild and ts-jest read the
+  // TypeScript source, so nothing is emitted and no project references are used.
+  // No "types" here: TypeScript 6 includes no @types packages by default, so each project lists what it needs.
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    // Packages stay CommonJS (no "type": "module"); NodeNext still enforces Node's real resolution rules.
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    // esbuild and ts-jest compile one file at a time, so reject code that needs whole-program information.
+    "isolatedModules": true,
+    "skipLibCheck": true
+  }
+}
