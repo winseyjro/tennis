@@ -6,6 +6,38 @@
 
 ---
 
+## Target architecture (proposed, not yet built)
+
+The component diagram is in
+[`docs/architecture/component-architecture.drawio`](./docs/architecture/component-architecture.drawio).
+Open it in draw.io (desktop, app.diagrams.net, or a draw.io editor extension).
+Tables, keys and every query pattern are in [`docs/architecture/DATA_MODEL.md`](./docs/architecture/DATA_MODEL.md).
+Code layers, DynamoDB repositories, folder structure and testing are in
+[`docs/architecture/SOFTWARE_ARCHITECTURE.md`](./docs/architecture/SOFTWARE_ARCHITECTURE.md).
+CDK stacks, settings for each component, IAM, cdk-nag, deployment and cost are in
+[`docs/architecture/INFRASTRUCTURE.md`](./docs/architecture/INFRASTRUCTURE.md).
+How it gets built is in [`docs/development/AGENTIC_WORKFLOW.md`](./docs/development/AGENTIC_WORKFLOW.md) (agent workflow,
+approval gates, Kiro configuration) and
+[`docs/development/SPEC_IMPLEMENTATION_PLAN.md`](./docs/development/SPEC_IMPLEMENTATION_PLAN.md) (Kiro specs S00–S11).
+
+Decisions behind it:
+- **Plain AWS CDK, no Amplify.** Every resource is written by hand, so how it all connects is visible in code.
+- **Two stacks.** `StatefulStack` holds the Cognito user pool and DynamoDB tables, with termination protection. `AppStack` holds everything else and can be redeployed freely.
+- **Subscription rows instead of a user scan.** `UserPreferences` is the source of truth. A stream-triggered Lambda turns each user's
+  preferences into `CourtSubscription` rows keyed `court#day#hour`, so when a slot becomes available the stream handler runs
+  one Query rather than scanning every user.
+- **Per-user API access.** Each API Lambda takes `userId` from the JWT `sub` claim, never from the request body. Clients have no access to
+  `CourtSubscription` or `CourtAvailability`.
+
+Decided: region eu-west-2 (London), Node.js 26, CloudFront Free plan. Open: whether the frontend is in scope now
+(SPEC.md currently lists a web UI as a non-goal).
+
+> The sections below describe the original single-Lambda design and are out of date. The current code
+> already runs the event-driven version (orchestrator → SQS → worker → stream → notifier). Rewrite them once
+> the target architecture is built.
+
+---
+
 ## Overview
 
 A serverless TypeScript application that polls the Better.org.uk booking API for

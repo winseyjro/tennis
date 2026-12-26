@@ -14,7 +14,23 @@ Monitors 137 tennis courts across London (3 Better.org.uk + 134 ClubSpark) and s
 - ✅ Serverless architecture (Lambda + DynamoDB + SQS + EventBridge)
 - ✅ Runs every 15 minutes (7am-11pm)
 
-## Architecture
+## Repository status
+
+The repository is being rebuilt to a new design, one Kiro spec at a time
+([SPEC_IMPLEMENTATION_PLAN.md](./docs/development/SPEC_IMPLEMENTATION_PLAN.md)).
+
+- **Live system:** the CDK app and Lambda code that deploy the running `TennisNotifierStack` (eu-west-2, aws-vault
+  profile `tennis`) live in `legacy/infrastructure/` and `legacy/lambda/`. They were moved there unchanged, keep their
+  own `npm install`, and are not part of the npm workspaces. See [Legacy app](#legacy-app).
+- **New design:** npm workspaces (`backend`, `infrastructure`, `packages/*`) with shared TypeScript, ESLint, Jest and
+  dependency-cruiser settings. The new CDK app has empty stacks so far; features move across in later specs. See
+  [Workspaces](#workspaces).
+
+The target design is the [component diagram](./docs/architecture/component-architecture.drawio) together with
+[docs/architecture/](./docs/architecture/). The root `SPEC.md` and `ARCHITECTURE.md` are out of date and describe the
+legacy system.
+
+## Architecture (live system)
 
 ```
 EventBridge (every 15 min)
@@ -32,44 +48,119 @@ SQS (user-notification-queue)
 Notifier Lambda → SES (sends emails)
 ```
 
-See [ARCHITECTURE.md](./ARCHITECTURE.md) for detailed architecture.
-
 ## Project Structure
 
 ```
 tennis_app/
-├── infrastructure/          # CDK infrastructure code
-│   ├── lib/
-│   │   └── tennis-notifier-stack.ts
-│   └── bin/
-│       └── tennis-notifier.ts
-├── lambda/                  # Lambda function code
-│   ├── src/
-│   │   ├── orchestrator.ts  # Sends court IDs to queue
-│   │   ├── worker.ts        # Fetches availability, stores state
-│   │   ├── stream-handler.ts # Detects availability changes
-│   │   └── notifier.ts      # Sends email notifications
-│   ├── types/
-│   │   ├── better-api.ts    # Better.org.uk API types
-│   │   ├── clubspark-api.ts # ClubSpark API types
-│   │   └── court-ids.ts     # Court configuration
-│   └── tests/               # Jest tests
+├── package.json             # npm workspaces and root scripts
+├── package-lock.json        # the one lockfile for all workspaces
+├── tsconfig.base.json       # strict TypeScript settings every workspace extends
+├── eslint.config.mjs
+├── jest.config.mjs          # Jest projects: unit, integration
+├── .dependency-cruiser.cjs  # backend layer rules
+├── scripts/
+│   ├── verify.ts            # npm run verify
+│   └── synth.ts             # npm run synth
+├── backend/                 # hexagonal layout, no source code yet
+│   ├── src/{domain,application,adapters,entrypoints,composition,config}/
+│   └── test/{unit,integration,contract,fakes,fixtures}/
+├── packages/
+│   └── api-contracts/       # shared API types (empty entry module for now)
+├── infrastructure/          # new CDK app
+│   ├── bin/app.ts           # reads lib/config.ts, calls buildApp
+│   └── lib/
+│       ├── app.ts           # buildApp: stacks, tags, aspects, cdk-nag
+│       ├── config.ts        # stages: prod and dev, account 711801599713, eu-west-2
+│       ├── stacks/          # StatefulStack, AppStack, AccountStack
+│       ├── constructs/TennisFunction.ts  # shared Lambda defaults
+│       └── aspects/RequireRetention.ts   # fails synth on unretained logs or prod tables
+├── legacy/
+│   ├── infrastructure/      # live CDK app (TennisNotifierStack)
+│   │   ├── lib/tennis-notifier-stack.ts
+│   │   ├── bin/app.ts
+│   │   └── config.ts
+│   └── lambda/              # live Lambda code
+│       ├── src/
+│       │   ├── orchestrator.ts   # Sends court IDs to queue
+│       │   ├── worker.ts         # Fetches availability, stores state
+│       │   ├── stream-handler.ts # Detects availability changes
+│       │   └── notifier.ts       # Sends email notifications
+│       ├── types/
+│       │   ├── better-api.ts     # Better.org.uk API types
+│       │   ├── clubspark-api.ts  # ClubSpark API types
+│       │   └── court-ids.ts      # Court configuration
+│       └── tests/                # Jest tests
 └── docs/                    # Documentation
 ```
 
 ## Prerequisites
 
-- Node.js 22.x
-- AWS CLI configured with credentials
-- AWS Vault (for credential management)
-- SES verified sender email address
+- Node.js 22 or later
+- Docker (the `integration` step of `npm run verify` fails without it)
+- AWS CLI and AWS Vault, with the `tennis` profile (needed only for deploys and AWS commands)
+- SES verified sender email address (legacy app)
 
-## Setup
+## Workspaces
+
+### Setup
+
+```bash
+npm install    # at the repository root; installs every workspace from the root lockfile
+```
+
+### Root scripts
+
+| Script | What it does |
+|---|---|
+| `npm run build` | Type-checks `backend`, `packages/api-contracts`, `scripts` and `infrastructure` with `tsc --noEmit` (nothing is compiled ahead of time) |
+| `npm test` | Unit tests, then the `infrastructure` tests |
+| `npm run test:unit` | Jest `unit` project (`backend/test/{unit,contract}`, `packages/*/test`, `scripts/test`) |
+| `npm run test:integration` | Jest `integration` project (`backend/test/integration`; empty for now) |
+| `npm run lint` | `eslint .` |
+| `npm run synth` | `cdk synth --strict` in `infrastructure/` with AWS credentials removed. Extra arguments are passed on, e.g. `npm run synth -- TennisDev-App` |
+| `npm run verify` | Every check below; the definition of done |
+
+### `npm run verify`
+
+Runs eight steps in order: `typecheck`, `lint`, `layer-rules` (dependency-cruiser on `backend/src`), `unit`,
+`integration`, `infrastructure-tests`, `synth` and `audit` (`npm audit --audit-level=high`). Every step runs even
+after an earlier one fails. It ends with a summary that names each failed step and its reason, and exits 1 if any step
+failed.
+
+- `integration` checks `docker info` first and fails with "Docker is not available" if Docker isn't running.
+- `synth` runs without AWS credentials, so synthesis never depends on who runs it. Stack accounts and regions come
+  from `infrastructure/lib/config.ts`.
+
+### Bootstrap and deploy (user-run)
+
+These commands use the `tennis` profile, so the project owner runs them. Run `npm run verify` first and only continue
+if it passes. Run both commands from `infrastructure/` (not from `infrastructure/cdk.out/`), so they use the pinned
+CDK CLI and the app's `cdk.json`.
+
+```bash
+cd infrastructure
+
+# Upgrade the CDK bootstrap in eu-west-2 (already done once in S01)
+aws-vault exec tennis -- npx cdk bootstrap aws://711801599713/eu-west-2 --termination-protection
+
+# Deploy the dev stacks
+aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App
+```
+
+Don't add `--bootstrap-customer-key` to the bootstrap command: it creates a KMS key at about $1 a month. The prod
+stacks (`TennisProd-Stateful`, `TennisProd-App`) and `TennisAccount` are not deployed yet.
+
+## Legacy app
+
+The live system. Its commands run inside `legacy/lambda/` and `legacy/infrastructure/`, each with its own
+`node_modules` and lockfile (CDK 2.172).
+
+### Setup
 
 1. **Install dependencies:**
    ```bash
    # Lambda dependencies
-   cd lambda
+   cd legacy/lambda
    npm install
    
    # Infrastructure dependencies
@@ -79,32 +170,29 @@ tennis_app/
 
 2. **Configure:**
    ```bash
-   # Copy example config
+   # Copy example config (at the repository root)
    cp .env.example .env
    
-   # Edit infrastructure/config.ts
+   # Edit legacy/infrastructure/config.ts
    # Set your SES verified email address
    ```
 
 3. **Build:**
    ```bash
-   cd lambda
+   cd legacy/lambda
    npm run build
    
    cd ../infrastructure
    npm run build
    ```
 
-## Deployment
+### Deployment
 
 ```bash
-cd infrastructure
+cd legacy/infrastructure
 
-# Deploy to AWS
-aws-vault exec tennis -- cdk deploy
-
-# Or without aws-vault
-cdk deploy
+# Deploy to AWS with the app's own CDK CLI
+aws-vault exec tennis -- npx cdk deploy
 ```
 
 ## User Management
@@ -139,9 +227,17 @@ aws-vault exec tennis -- aws dynamodb put-item \
 
 ### Run tests:
 ```bash
-cd lambda
+# New workspaces
+npm test
+
+# Legacy app
+cd legacy/lambda
 npm test
 ```
+
+Some legacy tests already failed before the move to `legacy/` (two `userStore` tests, two ClubSpark tests that call the
+live API, and four `legacy/infrastructure` stack tests). The baseline is recorded in
+[the S01 tasks](./.kiro/specs/01-foundation/tasks.md).
 
 ### Manual test notification:
 ```bash
@@ -209,12 +305,14 @@ aws-vault exec tennis -- aws dynamodb scan \
 
 **Total: < $1/month**
 
+The new empty dev stacks add nothing: they contain only CDK metadata.
+
 ## Known Issues & Solutions
 
 ### Issue: Slots never go unavailable
 **Cause:** Better.org.uk API only returns available slots, not unavailable ones.
 
-**Solution:** Diff-based detection in worker Lambda. See [AVAILABILITY_STATE_BUG.md](./AVAILABILITY_STATE_BUG.md)
+**Solution:** Diff-based detection in worker Lambda: slots stored in the state table but missing from the latest API response are marked `available: false` (`legacy/lambda/src/worker.ts`).
 
 ### Issue: Time window includes 6pm-7pm slot when set to 10am-6pm
 **Cause:** Off-by-one error in time comparison (`<=` instead of `<`)
@@ -223,19 +321,24 @@ aws-vault exec tennis -- aws dynamodb scan \
 
 ## Documentation
 
-- [ARCHITECTURE.md](./ARCHITECTURE.md) - Detailed system architecture
-- [AVAILABILITY_STATE_BUG.md](./AVAILABILITY_STATE_BUG.md) - Better API bug documentation
-- [WHATSAPP_INTEGRATION.md](./WHATSAPP_INTEGRATION.md) - WhatsApp notification options (not implemented)
-- [SCALABLE_ARCHITECTURE.md](./SCALABLE_ARCHITECTURE.md) - Future scaling considerations
-- [lambda/CLUBSPARK_VENUES.md](./lambda/CLUBSPARK_VENUES.md) - ClubSpark court configuration
+- [docs/architecture/component-architecture.drawio](./docs/architecture/component-architecture.drawio) - Component diagram of the target design
+- [docs/architecture/DATA_MODEL.md](./docs/architecture/DATA_MODEL.md) - DynamoDB tables, access patterns and query plans
+- [docs/architecture/SOFTWARE_ARCHITECTURE.md](./docs/architecture/SOFTWARE_ARCHITECTURE.md) - Code layers, repositories, folder structure, testing, build order
+- [docs/architecture/INFRASTRUCTURE.md](./docs/architecture/INFRASTRUCTURE.md) - CDK stacks and constructs, settings for each component, IAM, cdk-nag, deployment, cost
+- [docs/development/AGENTIC_WORKFLOW.md](./docs/development/AGENTIC_WORKFLOW.md) - How the project is built with Kiro agents: lifecycle, approval gates, verification, steering, hooks, agents, skills, permissions
+- [docs/development/SPEC_IMPLEMENTATION_PLAN.md](./docs/development/SPEC_IMPLEMENTATION_PLAN.md) - The Kiro specs (S00–S11) that implement the architecture
+- [docs/reference/](./docs/reference/) - Research notes: Better ToS, ClubSpark API, court configuration, WhatsApp options, booking automation (out of scope)
+- [ARCHITECTURE.md](./ARCHITECTURE.md) - The legacy system's architecture (out of date; the target design is in `docs/architecture/`)
 
 ## Contributing
 
-When adding new courts:
-1. Add court ID to `lambda/types/court-ids.ts`
-2. Add configuration to `lambda/src/config.ts`
-3. Run tests: `npm test`
-4. Deploy: `cdk deploy`
+When adding new courts to the legacy app:
+1. Add court ID to `legacy/lambda/types/court-ids.ts`
+2. Add configuration to `legacy/lambda/src/config.ts`
+3. Run tests: `npm test` in `legacy/lambda/`
+4. Deploy: `aws-vault exec tennis -- npx cdk deploy` in `legacy/infrastructure/`
+
+For work on the new workspaces, run `npm run verify` before every commit.
 
 ## License
 

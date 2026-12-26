@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // No Node types: the frontend imports this package too, so its source must not depend on Node APIs.
+    "types": ["jest"]
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"]
+}

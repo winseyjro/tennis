@@ -1,6 +1,8 @@
 # Dependencies
 node_modules/
 package-lock.json
+# The root lockfile is tracked (NodejsFunction bundling needs it); legacy lockfiles stay ignored.
+!/package-lock.json
 
 # Build outputs
 dist/
@@ -11,7 +13,6 @@ dist/
 # CDK
 cdk.out/
 .cdk.staging/
-cdk.context.json
 
 # Environment variables
 .env

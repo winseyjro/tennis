@@ -80,9 +80,9 @@ Build a serverless notification system that:
 - Single AWS account deployment
 - All resources defined in CDK (TypeScript)
 - DynamoDB table for user preferences
-- Lambda function (Node.js 22) triggered by EventBridge Scheduler
+- Lambda functions (Node.js 26) triggered by EventBridge Scheduler
 - No API Gateway or public endpoints
-- Environment: `eu-west-1` (London)
+- Environment: `eu-west-2` (London)
 
 ---
 

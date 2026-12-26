@@ -1,0 +1,701 @@
+# Data model and access patterns
+
+> **Status:** proposed, not yet built. Goes with
+> [`component-architecture.drawio`](./component-architecture.drawio).
+> **Last updated:** December 2026
+
+This document describes the four DynamoDB tables, every query the system runs against them, and why each one has its
+shape. If code and this document disagree, one of them is wrong: fix it, don't work around it.
+
+---
+
+## How this document is organised
+
+DynamoDB tables are designed from the questions the application asks, not from the entities it stores. A relational
+schema can be normalised first and queried any way later. A DynamoDB key schema only serves the queries it was built for.
+So the order here is:
+
+1. [Entities](#1-entities): what we store, as an ER overview.
+2. [Access patterns](#2-access-patterns): every read and write, ranked by frequency. Every key, index and table in
+   section 3 has to trace back to a pattern here. If it can't, it shouldn't exist.
+3. [Table schemas](#3-table-schemas): keys, indexes, attributes with estimated sizes, example items, table settings, and
+   which components may read or write.
+4. [Query plans](#4-query-plans): for each pattern, the exact API call, key condition, filter and write guard, with a
+   sequence diagram.
+5. [Stream fan-out](#5-stream-fan-out): what consumes each table's stream, and how failures are handled.
+6. [Decisions and deviations](#6-decisions-and-deviations): where the design departs from the guidance, and why.
+7. [Changes from current code](#7-changes-from-current-code), then [open questions](#8-open-questions).
+
+The structure follows AWS's DynamoDB data-modelling guidance:
+[First steps for modelling data in DynamoDB](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-modeling-nosql.html)
+and the AWS `amazon-dynamodb` design skill (access-pattern list, per-table schema, per-pattern plan, fan-out topology,
+deviations).
+
+**Conventions**
+- Keys are named for what they hold (`userId`, `courtDayHour`), not `PK`/`SK`.
+- Timestamps are ISO 8601 strings in UTC. TTL attributes are Unix epoch **seconds**, because DynamoDB TTL ignores anything else.
+- Day of week and hour in subscription keys use **venue local time (Europe/London)**, because that's the time on the
+  booking site. `day` is 0 = Sunday … 6 = Saturday. `hourEnd` is exclusive.
+- Byte sizes marked *guess* are estimates. Correct them as real data comes in.
+- Mermaid diagrams render on GitHub. In Kiro or VS Code, the markdown preview needs a Mermaid extension.
+
+---
+
+## 1. Entities
+
+```mermaid
+erDiagram
+    COGNITO_USER ||--|| USER_PREFERENCES : "owns (userId = sub)"
+    USER_PREFERENCES ||--o{ COURT_SUBSCRIPTION : "expands into one row per court, day, hour"
+    COGNITO_USER ||--o{ NOTIFICATION_HISTORY : "receives"
+    COURT_CONFIG ||--o{ COURT_AVAILABILITY : "has slots"
+    COURT_SUBSCRIPTION }o--o{ COURT_AVAILABILITY : "matched on court, day, hour"
+
+    COGNITO_USER {
+        string sub PK "Cognito, not DynamoDB"
+        string email
+        string name
+    }
+    USER_PREFERENCES {
+        string userId PK
+        string email
+        string name
+        list courts
+        list dayTimeWindows
+        boolean active
+    }
+    COURT_SUBSCRIPTION {
+        string courtDayHour PK "court#day#hour"
+        string userId "sort key"
+    }
+    NOTIFICATION_HISTORY {
+        string userId PK
+        string sentAt "sort key"
+        list slotIds
+        number ttl
+    }
+    COURT_AVAILABILITY {
+        string courtDate PK "court#YYYY-MM-DD"
+        string startTime "sort key, HH:mm"
+        boolean available
+        number spaces
+        number cost
+        number ttl
+    }
+    COURT_CONFIG {
+        string id "lambda/src/config.ts, not DynamoDB"
+    }
+```
+
+| Entity | Stored in | Source of truth? |
+|---|---|---|
+| User identity | Cognito user pool | Yes |
+| Preferences | `UserPreferences` | Yes. The only data a user enters. |
+| Subscriptions | `CourtSubscription` | No. Derived from preferences and can be rebuilt. |
+| Slot availability | `CourtAvailability` | No. A cache of the booking APIs, rebuilt every poll. |
+| Notification log | `NotificationHistory` | Yes, for 90 days. Also used to avoid sending the same email twice. |
+| Courts | `lambda/src/config.ts` | Yes. Code, not data. |
+
+---
+
+## 2. Access patterns
+
+Frequencies assume today's scale: 3 Better courts polled (orchestrator Phase 0), 10 users, about 69 runs a day
+(every 15 minutes, 07:00–23:45 London time, plus 22:05), and about 15 slots per court per day. All figures are rough guesses, used for ranking,
+not for cost. The busiest pattern is a few per second at peak, so every table uses on-demand capacity.
+
+| Rank | ID | Pattern | Caller | API → target | Est. per day | Items × size | Consistency | Authorization scope |
+|---|---|---|---|---|---|---|---|---|
+| 1 | AP-06 | Get available slots on a court for one date | notifier λ | `Query` → CourtAvailability | ~2,100 | ≤ 30 × 0.3 KB | Eventual | Lambda IAM role |
+| 2 | AP-02 | Write a new or changed slot | worker λ | `PutItem` → CourtAvailability | ~2,000 *(guess)* | 1 × 0.3 KB | n/a | Lambda IAM role |
+| 3 | AP-01 | Get stored slot state for a court and date | worker λ | `Query` → CourtAvailability | ~1,430 | ≤ 30 × 0.3 KB | Eventual | Lambda IAM role |
+| 4 | AP-04 | Find users subscribed to a court, day and hour | stream-handler λ | `Query` → CourtSubscription | ~500 *(guess)* | ≤ users × 0.1 KB | Eventual | Lambda IAM role |
+| 5 | AP-03 | Mark a slot unavailable | worker λ | `UpdateItem` → CourtAvailability | ~300 *(guess)* | 1 × 0.3 KB | n/a | Lambda IAM role |
+| 6 | AP-05 | Get one user's preferences (engine) | notifier λ | `GetItem` → UserPreferences | ~100 | 1 × 0.5 KB | Eventual | Lambda IAM role |
+| 7 | AP-07 | Get a user's most recent notification | notifier λ | `Query` → NotificationHistory | ~100 | 1 × 0.6 KB | Eventual | Lambda IAM role |
+| 8 | AP-08 | Record a sent notification | notifier λ | `PutItem` → NotificationHistory | ~100 | 1 × 0.6 KB | n/a | Lambda IAM role |
+| 9 | AP-09 | Get my preferences | get-preferences λ | `GetItem` → UserPreferences | ~10 | 1 × 0.5 KB | Eventual | JWT `sub` = `userId` |
+| 10 | AP-11 | List my notifications, newest first | list-notifications λ | `Query` → NotificationHistory | ~10 | ≤ 20 × 0.6 KB per page | Eventual | JWT `sub` = `userId` |
+| 11 | AP-10 | Save my preferences | put-preferences λ | `UpdateItem` → UserPreferences | ~5 | 1 × 0.5 KB | n/a | JWT `sub` = `userId` |
+| 12 | AP-12 | List a user's subscription rows | subscription-sync λ | `Query` → GSI `SubscriptionsByUser` | ~5 | ≤ row cap × keys only | Eventual (GSI) | Lambda IAM role |
+| 13 | AP-13 | Add or remove subscription rows | subscription-sync λ | `BatchWriteItem` → CourtSubscription | ~5 calls | ≤ 25 per batch | n/a | Lambda IAM role |
+
+No application path uses `Scan`. Today the stream handler scans the whole users table on every change. AP-04 replaces that scan.
+
+---
+
+## 3. Table schemas
+
+All four tables share these settings unless stated otherwise:
+- On-demand capacity (`PAY_PER_REQUEST`).
+- Encryption at rest with the AWS-owned key. That is the DynamoDB default, it costs nothing, and it meets the project's encryption rule.
+- They live in `StatefulStack`.
+- Access is granted per Lambda with CDK `grant*()` calls. No client reaches DynamoDB directly.
+
+### 3.1 UserPreferences
+
+What each user asked to be notified about. This is the only table holding data a user typed in.
+
+| | |
+|---|---|
+| Partition key | `userId` (S): the Cognito `sub`, taken from the JWT, never from the request body |
+| Sort key | none |
+| GSIs | none |
+| Stream | `NEW_AND_OLD_IMAGES` → subscription-sync λ |
+| TTL | off |
+| PITR | **on**. This is the only table that can't be rebuilt. It costs pennies at this size. |
+| Removal policy | `RETAIN` |
+| Read by | get-preferences λ (AP-09), notifier λ (AP-05) |
+| Written by | put-preferences λ only (AP-10) |
+
+| Attribute | Type | Bytes | Source | Notes |
+|---|---|---|---|---|
+| `userId` | S | 36 | code | Cognito `sub` (UUID) |
+| `email` | S | 30 | guess | Copied from the JWT `email` claim on every save, so it follows any verified change in Cognito (`INFRASTRUCTURE.md` §6.2) |
+| `name` | S | 20 | guess | Copied from the JWT `name` claim on save |
+| `courts` | L of S | 70 | guess | 1 to N court IDs, checked against `config.ts`. "Empty = all courts" is dropped (see §8). |
+| `dayTimeWindows` | L of M | 140 | guess | `{ day, hourStart, hourEnd }` × up to 7 |
+| `active` | BOOL | 1 | code | `false` pauses notifications and removes subscription rows. Preferences are kept. |
+| `createdAt` | S | 24 | code | Set once, with `if_not_exists` |
+| `updatedAt` | S | 24 | code | |
+| **Total** | | **~0.5 KB** with attribute names | | 1 write unit per save, 1 read unit per read |
+
+```json
+{
+  "userId": "8c1f2e9a-3b4d-4a6e-9f10-2d7c5b8e1a23",
+  "email": "alice@example.com",
+  "name": "Alice",
+  "courts": ["highbury-tennis", "tufnell-park-tennis"],
+  "dayTimeWindows": [
+    { "day": 6, "hourStart": 10, "hourEnd": 14 },
+    { "day": 0, "hourStart": 10, "hourEnd": 14 }
+  ],
+  "active": true,
+  "createdAt": "2026-12-24T10:00:00.000Z",
+  "updatedAt": "2026-12-24T10:00:00.000Z"
+}
+```
+
+### 3.2 CourtSubscription
+
+An inverted index of preferences: one row for each (court, day of week, hour) a user wants. When a slot opens, the
+stream handler builds the key from the slot and reads exactly the users who want it, without touching anyone else.
+
+| | |
+|---|---|
+| Partition key | `courtDayHour` (S): `{courtId}#{day}#{hour}`, e.g. `highbury-tennis#6#10` |
+| Sort key | `userId` (S) |
+| GSI | `SubscriptionsByUser`: PK `userId`, SK `courtDayHour`, projection **KEYS_ONLY** (AP-12 only needs keys) |
+| Stream | off |
+| TTL | off |
+| PITR | off. It can be rebuilt from UserPreferences. |
+| Removal policy | `RETAIN` (lives in StatefulStack, but losing it is recoverable) |
+| Read by | stream-handler λ (AP-04), subscription-sync λ (AP-12) |
+| Written by | subscription-sync λ only (AP-13) |
+
+| Attribute | Type | Bytes | Source | Notes |
+|---|---|---|---|---|
+| `courtDayHour` | S | 25 | code | |
+| `userId` | S | 36 | code | |
+| **Total** | | **~80 B** with attribute names | | Each write costs 1 unit on the table plus 1 on the GSI |
+
+Rows per user = courts × hours per week. The example in 3.1 is 2 courts × 2 days × 4 hours = **16 rows**. The upper
+bound is set by the validation cap in AP-10 (see §8).
+
+```json
+{ "courtDayHour": "highbury-tennis#6#10", "userId": "8c1f2e9a-3b4d-4a6e-9f10-2d7c5b8e1a23" }
+```
+
+The partition key is not the user ID. That would break the "partition by the authorization boundary" rule for a
+user-facing table. It's acceptable here because this table has no client path at all (see §6).
+
+### 3.3 CourtAvailability
+
+The last known state of every slot, so the worker can detect changes and the notifier can list what's open.
+
+| | |
+|---|---|
+| Partition key | `courtDate` (S): `{courtId}#{YYYY-MM-DD}` (venue local date) |
+| Sort key | `startTime` (S): `HH:mm` |
+| GSIs | none. Every read already knows the court and date. |
+| Stream | `NEW_AND_OLD_IMAGES` → stream-handler λ |
+| TTL | `ttl` = slot date + 7 days (code currently uses 30) |
+| PITR | off. The next poll rebuilds it. |
+| Removal policy | `RETAIN`. Recreating the table would change the stream ARN and orphan the event source mapping. |
+| Read by | worker λ (AP-01), notifier λ (AP-06) |
+| Written by | worker λ only (AP-02, AP-03) |
+
+| Attribute | Type | Bytes | Source | Notes |
+|---|---|---|---|---|
+| `courtDate` | S | 30 | code | |
+| `startTime` | S | 5 | code | |
+| `courtId` | S | 20 | code | Also in the key. Kept because the stream handler and notifier read it without parsing. |
+| `date` | S | 10 | code | Same reason |
+| `available` | BOOL | 1 | code | |
+| `spaces` | N | 3 | code | |
+| `cost` | N | 4 | code | Pounds, for example `12.85` |
+| `bookingUrl` | S | 120 | guess | Used in the email |
+| `ttl` | N | 8 | code | Epoch seconds |
+| `updatedAt` | S | 24 | code | |
+| **Total** | | **~0.3 KB** with attribute names | | Legacy fields `endTime`, `costPence`, `lastSeen`, `checkRunId` are dropped (§7) |
+
+A partition holds one court-day: about 15–30 items, about 9 KB at most. One Query reads the whole day for about 1–3 read units.
+
+```json
+{
+  "courtDate": "highbury-tennis#2026-12-27",
+  "startTime": "10:00",
+  "courtId": "highbury-tennis",
+  "date": "2026-12-27",
+  "available": true,
+  "spaces": 2,
+  "cost": 12.85,
+  "bookingUrl": "https://bookings.better.org.uk/location/islington-tennis-centre/highbury-tennis/2026-12-27/by-time",
+  "ttl": 1798934400,
+  "updatedAt": "2026-12-24T10:15:03.000Z"
+}
+```
+
+### 3.4 NotificationHistory
+
+A per-user log of sent emails. It has two real read patterns: the user's history page (AP-11), and the notifier's
+"did I already send this exact set?" check (AP-07). Without a read pattern, a notification table wouldn't be worth its write cost.
+
+| | |
+|---|---|
+| Partition key | `userId` (S) |
+| Sort key | `sentAt` (S): ISO 8601, so sorting by string sorts by time |
+| GSIs | none |
+| Stream | off |
+| TTL | `ttl` = `sentAt` + 90 days |
+| PITR | off (confirm in §8) |
+| Removal policy | `RETAIN` |
+| Read by | list-notifications λ (AP-11), notifier λ (AP-07) |
+| Written by | notifier λ only (AP-08) |
+
+| Attribute | Type | Bytes | Source | Notes |
+|---|---|---|---|---|
+| `userId` | S | 36 | code | |
+| `sentAt` | S | 24 | code | |
+| `slotIds` | L of S | 350 | guess | Sorted `{courtId}#{date}#{startTime}` values, about 10 per email. Replaces `lastNotifiedSlots` on the user record. |
+| `slotCount` | N | 2 | code | |
+| `deliveryStatus` | S | 6 | code | `sent` \| `failed` \| `bounced` |
+| `sesMessageId` | S | 60 | code | |
+| `ttl` | N | 8 | code | |
+| **Total** | | **~0.6 KB** with attribute names | | |
+
+```json
+{
+  "userId": "8c1f2e9a-3b4d-4a6e-9f10-2d7c5b8e1a23",
+  "sentAt": "2026-12-24T10:15:09.412Z",
+  "slotIds": ["highbury-tennis#2026-12-27#10:00", "highbury-tennis#2026-12-27#11:00"],
+  "slotCount": 2,
+  "deliveryStatus": "sent",
+  "sesMessageId": "0102018d-example",
+  "ttl": 1805883309
+}
+```
+
+---
+
+## 4. Query plans
+
+The patterns follow the order the system runs them: polling, matching, notifying, then the API. The diagrams show
+only the DynamoDB calls plus the step either side of them.
+
+### Polling: worker λ
+
+The worker handles one SQS message per court and loops over 7 dates. For each date, it runs AP-01, compares the result
+with the API response, then runs AP-02 or AP-03 for each slot that differs.
+
+#### AP-01 Get stored slot state for a court and date
+
+```
+Query  CourtAvailability
+  KeyConditionExpression  courtDate = :courtDate          :courtDate = "highbury-tennis#2026-12-27"
+```
+Bounded by design: one court-day, at most about 30 items, never more than one page.
+
+```mermaid
+sequenceDiagram
+    participant Q as court-check queue
+    participant W as worker λ
+    participant API as Better / ClubSpark API
+    participant CA as CourtAvailability
+    Q->>W: message { courtId }
+    loop each of the next 7 dates
+        W->>API: GET slots for court and date
+        API-->>W: currently available slots
+        W->>CA: Query courtDate = highbury-tennis#2026-12-27
+        CA-->>W: stored slots for that court-day
+        Note over W: compare API vs stored<br/>new or changed → AP-02<br/>stored and available but missing from API → AP-03<br/>unchanged → no write
+    end
+```
+
+#### AP-02 Write a new or changed slot
+
+```
+PutItem  CourtAvailability
+  Item  { courtDate, startTime, courtId, date, available: true, spaces, cost, bookingUrl, ttl, updatedAt }
+```
+Only called when the slot is new or `available`, `spaces` or `cost` differ from AP-01. Skipping unchanged slots matters:
+an unchanged slot written with a fresh `updatedAt` still produces a stream record, so the current code invokes the
+stream handler for every slot on every run. A new slot creates an INSERT record. A slot that reopens creates a MODIFY
+from `false` to `true`. Both trigger AP-04.
+
+```mermaid
+sequenceDiagram
+    participant W as worker λ
+    participant CA as CourtAvailability
+    participant S as CourtAvailability stream
+    W->>CA: PutItem slot, available = true
+    CA-->>W: OK
+    CA--)S: INSERT (new slot) or MODIFY (changed)
+    Note over S: delivered to stream-handler λ (AP-04)
+```
+
+#### AP-03 Mark a slot unavailable
+
+```
+UpdateItem  CourtAvailability
+  Key                  { courtDate, startTime }
+  UpdateExpression     SET available = :false, updatedAt = :now
+  ConditionExpression  attribute_exists(courtDate) AND available = :true
+```
+The condition stops two things. Without `attribute_exists`, an update to a slot that TTL has just deleted would
+silently create a new item. Without `available = :true`, a slot that's already unavailable would get a pointless write.
+Treat `ConditionalCheckFailedException` as "nothing to do", not as an error. A failed condition still consumes a write unit.
+
+```mermaid
+sequenceDiagram
+    participant W as worker λ
+    participant CA as CourtAvailability
+    W->>CA: UpdateItem SET available = false<br/>IF exists AND available = true
+    alt slot was available
+        CA-->>W: OK (MODIFY true → false, filtered out at the stream source)
+    else already unavailable or expired
+        CA-->>W: ConditionalCheckFailed, ignore
+    end
+```
+
+### Matching: stream-handler λ
+
+#### AP-04 Find users subscribed to a court, day and hour
+
+```
+Query  CourtSubscription
+  KeyConditionExpression  courtDayHour = :key             :key = "highbury-tennis#6#10"
+  ProjectionExpression    userId
+  (paginate on LastEvaluatedKey)
+```
+The key comes from the slot: `courtId`, the day of week of `date` (0 = Sunday), and the hour of `startTime`. A slot at
+`10:30` maps to hour `10`. One Query per opened slot replaces today's full scan of the users table. Its cost grows with
+the number of users who want that hour, not with the total number of users. The handler collects unique user IDs across
+the batch and sends one SQS message per user.
+
+```mermaid
+sequenceDiagram
+    participant S as CourtAvailability stream
+    participant H as stream-handler λ
+    participant CS as CourtSubscription
+    participant UQ as user-notification queue
+    S->>H: batch of records<br/>pre-filtered at source: INSERT/MODIFY with NewImage.available = true
+    loop each record where the slot is new, or OldImage.available = false
+        Note over H: key = courtId # dayOfWeek(date) # hour(startTime)
+        H->>CS: Query courtDayHour = highbury-tennis#6#10
+        CS-->>H: userIds subscribed to that hour
+    end
+    Note over H: de-duplicate userIds across the batch
+    H->>UQ: SendMessageBatch { userId } × N
+```
+
+### Notifying: notifier λ
+
+For each `{ userId }` message, the notifier runs AP-05, then AP-06 for each of the user's courts, then AP-07. It sends
+an email only if the set of matching slots differs from the last email, and then runs AP-08. The notifier treats the
+user's **current preferences** as the truth. If a subscription row is stale (see AP-12), the user gets queued but no
+slots match, so no email goes out.
+
+#### AP-05 Get one user's preferences
+
+```
+GetItem  UserPreferences
+  Key  { userId }
+```
+Stop if the item is missing or `active = false`. Pausing also removes the user's subscription rows, so this is a second check.
+
+#### AP-06 Get available slots on a court for one date
+
+```
+Query  CourtAvailability                                  (one per court × next 7 dates, in parallel)
+  KeyConditionExpression  courtDate = :courtDate
+  FilterExpression        available = :true
+```
+Then the code drops slots outside the user's `dayTimeWindows`. A `FilterExpression` is still billed for every item it
+reads. Here that's fine, because a partition is a single court-day of under 10 KB, so a GSI on `available` would cost
+more in writes than it saves in reads (§6). Run the queries with `Promise.all`. Today they run one after another.
+
+```mermaid
+sequenceDiagram
+    participant UQ as user-notification queue
+    participant N as notifier λ
+    participant UP as UserPreferences
+    participant CA as CourtAvailability
+    UQ->>N: message { userId }
+    N->>UP: GetItem userId (AP-05)
+    UP-->>N: courts, dayTimeWindows, active, email, name
+    alt missing or active = false
+        Note over N: stop
+    else active
+        par each court × next 7 dates
+            N->>CA: Query courtDate = court#date<br/>Filter available = true
+            CA-->>N: open slots for that court-day
+        end
+        Note over N: keep slots inside dayTimeWindows<br/>→ AP-07
+    end
+```
+
+#### AP-07 Get a user's most recent notification
+
+```
+Query  NotificationHistory
+  KeyConditionExpression  userId = :userId
+  ScanIndexForward        false
+  Limit                   1
+```
+If the latest `slotIds` equals the sorted IDs of the slots found in AP-06, skip the email. This also covers SQS
+delivering the same message twice. It replaces `lastNotifiedSlots` on UserPreferences, so the notifier never writes to
+that table.
+
+#### AP-08 Record a sent notification
+
+```
+PutItem  NotificationHistory
+  Item                 { userId, sentAt, slotIds, slotCount, deliveryStatus, sesMessageId, ttl }
+  ConditionExpression  attribute_not_exists(sentAt)
+```
+Written after SES accepts the email. If the Lambda crashes between `SendEmail` and this write, a retry sends the email
+again. That's an accepted, rare duplicate, not worth a two-phase protocol.
+
+```mermaid
+sequenceDiagram
+    participant N as notifier λ
+    participant NH as NotificationHistory
+    participant SES as SES
+    N->>NH: Query userId, newest first, Limit 1 (AP-07)
+    NH-->>N: last notification (or none)
+    alt same slotIds as last time
+        Note over N: skip, nothing new
+    else slots changed
+        N->>SES: SendEmail
+        SES-->>N: MessageId
+        N->>NH: PutItem { userId, sentAt, slotIds, sesMessageId, ttl } (AP-08)
+    end
+```
+
+### API: user-facing λs
+
+Each API handler reads `userId` from `event.requestContext.authorizer.jwt.claims.sub` and uses it as the partition key.
+No request parameter can name another user's partition.
+
+#### AP-09 Get my preferences
+
+```
+GetItem  UserPreferences
+  Key  { userId: <jwt sub> }
+```
+Returns 404 if the user hasn't saved preferences yet.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant G as HTTP API (JWT authorizer)
+    participant L as get-preferences λ
+    participant UP as UserPreferences
+    B->>G: GET /me/preferences + JWT
+    G->>L: claims.sub
+    L->>UP: GetItem userId = sub
+    UP-->>L: item or nothing
+    L-->>B: 200 preferences, or 404
+```
+
+#### AP-10 Save my preferences
+
+```
+UpdateItem  UserPreferences
+  Key               { userId: <jwt sub> }
+  UpdateExpression  SET courts = :c, dayTimeWindows = :w, active = :a,
+                        email = :email, name = :name, updatedAt = :now,
+                        createdAt = if_not_exists(createdAt, :now)
+```
+This is an upsert, because the first save creates the item, so there's no `attribute_exists` guard. `email` and `name`
+come from JWT claims, not the body. Validation happens before the write, since this is the trust boundary: court IDs
+must exist in `config.ts`; `0 ≤ day ≤ 6`; `0 ≤ hourStart < hourEnd ≤ 24`; and courts × hours must stay under the
+row cap. Saving the same body twice gives the same result, so this route needs no idempotency-key table (§6). The
+subscription rows update asynchronously, a few seconds later, through the stream (AP-12 and AP-13).
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant G as HTTP API (JWT authorizer)
+    participant L as put-preferences λ
+    participant UP as UserPreferences
+    participant S as UserPreferences stream
+    B->>G: PUT /me/preferences + JWT
+    G->>L: claims.sub, email, name + body
+    Note over L: validate courts, windows, row cap
+    alt invalid
+        L-->>B: 400 with reasons
+    else valid
+        L->>UP: UpdateItem userId = sub SET ...
+        UP-->>L: OK
+        L-->>B: 200 saved
+        UP--)S: INSERT or MODIFY → subscription-sync λ
+    end
+```
+
+#### AP-11 List my notifications, newest first
+
+```
+Query  NotificationHistory
+  KeyConditionExpression  userId = :sub
+  ScanIndexForward        false
+  Limit                   20
+  ExclusiveStartKey       <cursor from previous page, if any>
+```
+The API returns `LastEvaluatedKey` as an opaque cursor. The 90-day TTL keeps the partition small, but the query is
+paged anyway, so a heavy user can't produce an unbounded response.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant G as HTTP API (JWT authorizer)
+    participant L as list-notifications λ
+    participant NH as NotificationHistory
+    B->>G: GET /me/notifications?cursor=... + JWT
+    G->>L: claims.sub
+    L->>NH: Query userId = sub, newest first, Limit 20
+    NH-->>L: up to 20 items + LastEvaluatedKey
+    L-->>B: 200 items + next cursor
+```
+
+### Keeping subscriptions in sync: subscription-sync λ
+
+The sync reconciles. It doesn't replay diffs. For each changed user, it works out the rows that *should* exist from the
+new image, reads the rows that *do* exist, and applies the difference. That makes it safe to retry, and it repairs
+whatever an earlier failure left behind.
+
+#### AP-12 List a user's subscription rows
+
+```
+Query  CourtSubscription  IndexName SubscriptionsByUser
+  KeyConditionExpression  userId = :userId
+  (paginate on LastEvaluatedKey)
+```
+GSI reads are always eventually consistent. If a user saves twice within a second, this read may miss rows the
+previous sync just wrote, and a stale row can survive. The harm is limited, because the notifier checks current
+preferences (see Notifying above), and the next save for that user cleans it up.
+
+#### AP-13 Add or remove subscription rows
+
+```
+BatchWriteItem  CourtSubscription                         (chunks of 25)
+  PutRequest     { courtDayHour, userId }   for desired − actual
+  DeleteRequest  { courtDayHour, userId }   for actual − desired
+  retry UnprocessedItems with exponential backoff
+```
+`BatchWriteItem` is not atomic. Partial success is normal, and the unprocessed items are returned for retry. Both
+puts and deletes are idempotent, so a full re-run is also safe. The desired set is empty when the stream event is
+REMOVE or when `active = false`.
+
+```mermaid
+sequenceDiagram
+    participant S as UserPreferences stream
+    participant Y as subscription-sync λ
+    participant GSI as CourtSubscription<br/>GSI SubscriptionsByUser
+    participant CS as CourtSubscription
+    S->>Y: INSERT / MODIFY / REMOVE for userId
+    Note over Y: desired = active ? expand(courts × windows) : empty
+    Y->>GSI: Query userId (AP-12)
+    GSI-->>Y: actual courtDayHour keys
+    Note over Y: toPut = desired − actual<br/>toDelete = actual − desired
+    loop chunks of 25
+        Y->>CS: BatchWriteItem puts + deletes (AP-13)
+        CS-->>Y: UnprocessedItems (retry with backoff)
+    end
+```
+
+---
+
+## 5. Stream fan-out
+
+Each stream has exactly one consumer, so the two-consumer limit on DynamoDB Streams doesn't come into play. The default
+event source mapping settings are dangerous: retries and record age default to unlimited, so a single bad record can
+block a shard for 24 hours and then disappear. Both mappings set explicit limits and a failure destination.
+
+| Source table | Consumer | Filter at source (`FilterCriteria`) | Start | Batch | Retries | Max record age | Bisect on error | On failure |
+|---|---|---|---|---|---|---|---|---|
+| CourtAvailability | stream-handler λ | `eventName` ∈ {INSERT, MODIFY} and `NewImage.available` = true | `LATEST` | 100 | 2 | 1 hour (a stale alert is useless) | yes | SQS DLQ + alarm |
+| UserPreferences | subscription-sync λ | none (needs INSERT, MODIFY, REMOVE) | `TRIM_HORIZON` | 10 | 5 | 24 hours | yes | SQS DLQ + alarm (a lost sync means a user silently gets no alerts) |
+
+The source filter for CourtAvailability:
+
+```json
+{ "eventName": ["INSERT", "MODIFY"], "dynamodb": { "NewImage": { "available": { "BOOL": [true] } } } }
+```
+
+The filter drops "slot closed" events before Lambda is invoked. It can't compare the old and new images, so the
+handler still checks `OldImage.available === false` on MODIFY. That check is cheap once AP-02 stops rewriting unchanged slots.
+
+Both handlers tolerate repeated delivery, because streams deliver at least once. The stream handler can queue the same
+user twice, and the notifier's AP-07 check drops the duplicate. The sync reconciles, so running it twice changes nothing.
+TTL deletions appear as REMOVE events from the principal `dynamodb.amazonaws.com`. The CourtAvailability filter already drops them.
+
+---
+
+## 6. Decisions and deviations
+
+| Decision | Why | Guidance it departs from |
+|---|---|---|
+| Four tables, not one | Each has a different stream consumer, PITR need and TTL. Table-level settings that differ are the main reason to split. | Single-table design is a tactic, not a default. No deviation. |
+| `CourtSubscription` is keyed by `courtDayHour`, not by user | The hot read (AP-04) knows the slot, not the user. The table has **no client path**: only two Lambdas have IAM access, so no request can point it at another user's data. | "Partition key = authorization identifier". The guidance itself allows data that crosses users in a separate table with its own access rules. |
+| Keep the `SubscriptionsByUser` GSI (KEYS_ONLY) | Lets the sync reconcile from real rows instead of replaying old-versus-new diffs. Diffs drift permanently after one failed sync, and reconciling self-heals. Costs one extra write unit per row change, a few a day. | none |
+| No copies of email or name on subscription rows | The stream handler only needs user IDs. `name` can change, and copying mutable fields turns every edit into a fan-out. | none |
+| Notification dedupe state lives in NotificationHistory | Keeps UserPreferences written only by the user, so its stream means "preferences changed" and nothing else. | none |
+| `FilterExpression` on `available` in AP-06, no GSI | Partitions are one court-day (under 10 KB). A GSI would double slot writes, the most frequent write, to save a few read units. | "Avoid filtering more than ~50% of items". Accepted because the partitions are tiny. |
+| No idempotency-key table on `PUT /me/preferences` | The route replaces the whole preferences object, so a retried request gives the same result. | "Wrap mutating routes in idempotency middleware". Not needed for full-replace semantics. |
+| Eventually consistent reads everywhere | No path needs to read its own write immediately. Strong reads cost twice as much. | none |
+| On-demand capacity | A few requests per second at peak, and bursty. Switch to provisioned only if measured traffic ever justifies it. | none |
+
+---
+
+## 7. Changes from current code
+
+The current code is `lambda/src/*`, deployed by `infrastructure/lib/tennis-notifier-stack.ts`.
+
+| Area | Today | Proposed |
+|---|---|---|
+| Finding users for a slot | `Scan` of the users table, filtered in memory | AP-04 `Query` on CourtSubscription |
+| Stream-handler events | MODIFY only, so **new slots never notify** | INSERT and MODIFY, filtered at source |
+| Worker writes | `PutItem` every slot every run, so every slot creates a stream record | AP-02 for new or changed slots only. AP-03 has a guard. |
+| Dedupe state | `lastNotifiedSlots` and `lastNotifiedAt` on the user item | Latest NotificationHistory item (AP-07) |
+| Notifier slot queries | Run one after another | Run in parallel |
+| Notifier dates | `toISOString()` (UTC), which can be a day off around midnight in British Summer Time | Europe/London dates, matching slot dates |
+| Slot TTL | Slot date + 30 days | Slot date + 7 days |
+| Slot legacy fields | `endTime`, `costPence`, `lastSeen`, `checkRunId` | Dropped |
+| `courts: []` means all courts | Supported | Rejected by validation (see §8) |
+| Users table name and key | `tennis-court-users`, `userId` = UUID | `UserPreferences`, `userId` = Cognito `sub`. A new table, since there are no users to migrate. |
+
+---
+
+## 8. Open questions
+
+1. **Row cap per user.** Courts × hours per week. A suggested cap is 10 courts and 500 rows. What do you want?
+2. **"All courts".** Expanding it into rows means every user who picks it gets a row for every court, and the rows need
+   rebuilding whenever a court is added. The proposal is to require an explicit list. OK?
+3. **PITR on NotificationHistory.** Off is proposed, since it's a 90-day log. Do you want it recoverable?
+4. **Account deletion.** No flow yet. When it exists, deleting the UserPreferences item removes the subscription rows
+   through the stream (desired set = empty). History expires through TTL, or needs a delete job.
+5. **Half-hour slots.** `10:30` is matched to hour `10`. If a window is 10:00–11:00, should a 10:30 slot that runs
+   until 11:30 count?
+6. **Cost estimate.** Not included yet. Once the open questions are settled, it can be calculated from the access-pattern table.
