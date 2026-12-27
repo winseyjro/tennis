@@ -12,53 +12,159 @@ import type { SlotRepository } from "../ports/SlotRepository";
 /** How many London dates one check covers: today and the next 6 (DATA_MODEL.md §4). */
 const DAYS_CHECKED: number = 7;
 
-export interface CheckCourtAvailabilityResult {
-  readonly courtId: string;
-  readonly dates: readonly string[]; // the 7 London dates checked, in order
-  readonly slotsFetched: number; // open slots returned by the provider, all dates
-  readonly slotsWritten: number; // AP-02 writes, all dates
+/** The work that succeeded, summed over the 7 dates. */
+export interface CourtCheckCounts {
+  readonly slotsFetched: number; // open slots returned by every fetch that succeeded
+  readonly slotsWritten: number; // AP-02 calls that resolved
+  readonly slotsClosed: number; // AP-03 calls that resolved true
 }
 
-/** The worker's job for one court: fetch the London week, compare with what is stored (AP-01), write changes (AP-02). */
+export interface CheckCourtAvailabilityResult extends CourtCheckCounts {
+  readonly courtId: string;
+  readonly dates: readonly string[]; // the 7 London dates checked, YYYY-MM-DD, in date order
+}
+
+export interface FailedDate {
+  readonly date: string; // YYYY-MM-DD
+  readonly error: Error; // the first error raised for that date (D13)
+}
+
+/**
+ * Thrown after every date has finished when at least one date failed (R6.4). It lives next to the use case because
+ * it is the use case's partial-failure result, and domain/ doesn't change in S05 (D14).
+ */
+export class CourtCheckError extends Error {
+  // The worker logs an error's name (R7.3); without this it would read "Error".
+  override readonly name: string = "CourtCheckError";
+
+  constructor(
+    readonly courtId: string,
+    readonly dates: readonly string[],
+    readonly failedDates: readonly FailedDate[], // in date order
+    readonly counts: CourtCheckCounts,
+  ) {
+    super(describeFailure(courtId, dates.length, failedDates));
+  }
+}
+
+/** One date's outcome. checkDate resolves with this instead of rejecting, so one date can't cut the others short. */
+interface DateOutcome extends CourtCheckCounts {
+  readonly error?: Error;
+}
+
+/**
+ * The worker's job for one court: fetch the London week, compare each date with what is stored (AP-01), write new
+ * or changed slots (AP-02) and close vanished ones (AP-03).
+ */
 export class CheckCourtAvailability {
   constructor(
     private readonly catalogue: CourtCatalogue,
     private readonly providers: BookingProviders,
-    // Only AP-01 and AP-02, so DynamoSlotRepository can supply it until S04 (S03 D13). S05 adds "close" and applies
-    // the detector's toClose (AP-03); until then the worker writes only new or changed slots, as in S02.
-    private readonly slots: Pick<SlotRepository, "listForCourtDay" | "save">,
+    private readonly slots: Pick<SlotRepository, "listForCourtDay" | "save" | "close">,
     private readonly clock: Clock,
     private readonly detector: SlotChangeDetector = new SlotChangeDetector(),
-  ) {}
+  ) { }
 
-  /** Throws ValidationError for an unknown court, and lets provider and repository errors propagate (D4). */
+  /**
+   * Throws ValidationError for an unknown court, before any call (R6.5). Throws CourtCheckError, once every date has
+   * finished, if any date failed (R6.4).
+   */
   async execute(courtId: CourtId): Promise<CheckCourtAvailabilityResult> {
-    // Looked up first, so an unknown court fails before any call to Better or DynamoDB (R6.8).
+    // Looked up first, so an unknown court fails before any call to Better or DynamoDB (R6.5).
     const court: Court = this.catalogue.get(courtId);
     const provider: BookingProvider = this.providers.forCourt(court);
+    // One clock read for the week, so a check that runs across midnight still covers one consistent week (R3.1).
     const dates: readonly LondonDate[] = LondonDate.today(this.clock.now()).next(DAYS_CHECKED);
 
-    let slotsFetched: number = 0;
-    let slotsWritten: number = 0;
-    // One date after another (S05 parallelises). Any error stops the check and propagates, so SQS retries the whole
-    // message; writes are idempotent, so dates already written are harmless to repeat (D4).
-    for (const date of dates) {
-      const fetched: readonly CourtSlot[] = await provider.fetchAvailability(court, date);
-      // Read after the fetch, so the comparison is against the freshest stored state for this court-day (R6.3).
-      const stored: readonly CourtSlot[] = await this.slots.listForCourtDay(court.id, date);
-      const diff: SlotDiff = this.detector.diff(stored, fetched);
-      const at: Date = this.clock.now();
-      // The writes for one date are independent items, so they go in parallel (design, scheduled-run sequence).
-      await Promise.all(diff.toWrite.map((slot: CourtSlot) => this.slots.save(slot, at)));
-      slotsFetched += fetched.length;
-      slotsWritten += diff.toWrite.length;
+    // map() calls checkDate for every date before anything is awaited, and each call starts its fetch before its
+    // own first await, so all 7 fetches are in flight before any completes (R3.1). A check then takes about as long
+    // as its slowest date. outcomes[i] belongs to dates[i] whatever order they finish in (R3.4).
+    const outcomes: readonly DateOutcome[] = await Promise.all(
+      dates.map((date: LondonDate) => this.checkDate(provider, court, date)),
+    );
+
+    const counts: CourtCheckCounts = {
+      slotsFetched: sum(outcomes, (outcome: DateOutcome) => outcome.slotsFetched),
+      slotsWritten: sum(outcomes, (outcome: DateOutcome) => outcome.slotsWritten),
+      slotsClosed: sum(outcomes, (outcome: DateOutcome) => outcome.slotsClosed),
+    };
+    const dateStrings: string[] = dates.map((date: LondonDate) => date.toString());
+    const failedDates: FailedDate[] = [];
+    outcomes.forEach((outcome: DateOutcome, index: number): void => {
+      if (outcome.error !== undefined) {
+        failedDates.push({ date: dateStrings[index] as string, error: outcome.error });
+      }
+    });
+    // Failing the whole record lets SQS retry it; that is safe because AP-02 rewrites the same state and AP-03's
+    // guard turns a repeated close into a no-op (D2).
+    if (failedDates.length > 0) {
+      throw new CourtCheckError(court.id.value, dateStrings, failedDates, counts);
     }
 
+    return { courtId: court.id.value, dates: dateStrings, ...counts };
+  }
+
+  /** Never rejects: a failure becomes the outcome's error, with the counts of the work that succeeded (D13). */
+  private async checkDate(provider: BookingProvider, court: Court, date: LondonDate): Promise<DateOutcome> {
+    let fetched: readonly CourtSlot[];
+    try {
+      // BetterProvider turns Better's 422 date error into [], so an unreleased date arrives here as an empty one,
+      // and its stored open slots are closed like those of any date Better lists nothing for (R3.5, D20).
+      fetched = await provider.fetchAvailability(court, date);
+    } catch (error: unknown) {
+      return { slotsFetched: 0, slotsWritten: 0, slotsClosed: 0, error: asError(error) };
+    }
+
+    let diff: SlotDiff;
+    try {
+      // Read after this date's fetch, so the comparison is against the freshest stored state (R3.2).
+      const stored: readonly CourtSlot[] = await this.slots.listForCourtDay(court.id, date);
+      diff = this.detector.diff(stored, fetched);
+    } catch (error: unknown) {
+      // No write for a date whose stored state or diff is unknown (R6.2); the fetch itself still succeeded.
+      return { slotsFetched: fetched.length, slotsWritten: 0, slotsClosed: 0, error: asError(error) };
+    }
+
+    const at: Date = this.clock.now();
+    // allSettled, so one failed write doesn't stop the date's other writes (R6.3). They are independent items.
+    const saves: Promise<PromiseSettledResult<void>[]> = Promise.allSettled(
+      diff.toWrite.map((slot: CourtSlot) => this.slots.save(slot, at)),
+    );
+    const closes: Promise<PromiseSettledResult<boolean>[]> = Promise.allSettled(
+      diff.toClose.map((slot: CourtSlot) => this.slots.close(slot.id, at)),
+    );
+    const [saved, closed] = await Promise.all([saves, closes]);
+
+    // Saves before closes, so "first error" follows call order (D13).
+    const rejected: PromiseRejectedResult | undefined = [...saved, ...closed].find(isRejected);
     return {
-      courtId: court.id.value,
-      dates: dates.map((date: LondonDate) => date.toString()),
-      slotsFetched,
-      slotsWritten,
+      slotsFetched: fetched.length,
+      slotsWritten: saved.filter((result: PromiseSettledResult<void>) => result.status === "fulfilled").length,
+      // A close that resolves false lost a race with another writer: not an error, and nothing was closed (R5.3).
+      slotsClosed: closed.filter(
+        (result: PromiseSettledResult<boolean>) => result.status === "fulfilled" && result.value,
+      ).length,
+      ...(rejected === undefined ? {} : { error: asError(rejected.reason) }),
     };
   }
+}
+
+function isRejected(result: PromiseSettledResult<unknown>): result is PromiseRejectedResult {
+  return result.status === "rejected";
+}
+
+function sum(outcomes: readonly DateOutcome[], count: (outcome: DateOutcome) => number): number {
+  return outcomes.reduce((total: number, outcome: DateOutcome) => total + count(outcome), 0);
+}
+
+function describeFailure(courtId: string, dateCount: number, failedDates: readonly FailedDate[]): string {
+  const details: string = failedDates
+    .map((failed: FailedDate) => `${failed.date} ${failed.error.name}: ${failed.error.message}`)
+    .join("; ");
+  return `Court check for ${courtId} failed on ${failedDates.length} of ${dateCount} dates: ${details}`;
+}
+
+// Anything can be thrown in JavaScript; FailedDate.error needs a name and message, as the worker's log line does.
+function asError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
 }

@@ -1,9 +1,10 @@
 import { FullBatchFailureError } from "@aws-lambda-powertools/batch";
-import type { Context, SQSBatchResponse, SQSEvent, SQSRecord } from "aws-lambda";
+import type { Context, SQSBatchResponse, SQSEvent, SQSRecord, SQSRecordAttributes } from "aws-lambda";
 import { BookingProviderRegistry } from "../../../../src/adapters/booking-providers/BookingProviderRegistry";
 import {
   CheckCourtAvailability,
   type CheckCourtAvailabilityResult,
+  CourtCheckError,
 } from "../../../../src/application/use-cases/CheckCourtAvailability";
 import { CourtCatalogue } from "../../../../src/domain/courts/CourtCatalogue";
 import { CourtId } from "../../../../src/domain/courts/CourtId";
@@ -28,6 +29,18 @@ function onlyRecord(event: SQSEvent): SQSRecord {
   return record;
 }
 
+// SQS sets SentTimestamp when the orchestrator sends; the worker measures a message's age from it (S05 R8, D6).
+const SENT_AT_MS: number = Number(FIXTURE_RECORD.attributes.SentTimestamp);
+const ONE_SECOND_MS: number = 1_000;
+
+/** The worker's clock this long after the fixture's send (S05 R8.4). */
+function clockAt(ageMs: number): FixedClock {
+  return new FixedClock(new Date(SENT_AT_MS + ageMs));
+}
+
+// One second after the send: every message is fresh, so the S02 cases run their checks as before (S05 R13.9).
+const FRESH_CLOCK: FixedClock = clockAt(ONE_SECOND_MS);
+
 // 2026-12-27 is a Sunday in GMT, so the London week runs to the year end and beyond.
 const WEEK: readonly string[] = [
   "2026-12-27",
@@ -48,8 +61,17 @@ function sqsEvent(...records: SQSRecord[]): SQSEvent {
   return { Records: records };
 }
 
+/** A copy of the record with this SentTimestamp attribute, or with none when it is undefined (S05 R8.3). */
+function withSentTimestamp(record: SQSRecord, sentTimestamp: string | undefined): SQSRecord {
+  const attributes: Partial<SQSRecordAttributes> = { ...record.attributes };
+  if (sentTimestamp === undefined) delete attributes.SentTimestamp;
+  else attributes.SentTimestamp = sentTimestamp;
+  // SQS always sets SentTimestamp, so the type requires it; a record without one needs the cast.
+  return { ...record, attributes: attributes as SQSRecordAttributes };
+}
+
 function resultFor(courtId: string): CheckCourtAvailabilityResult {
-  return { courtId, dates: WEEK, slotsFetched: 6, slotsWritten: 2 };
+  return { courtId, dates: WEEK, slotsFetched: 6, slotsWritten: 2, slotsClosed: 0 };
 }
 
 /** A CheckCourtAvailability stand-in: records each court ID it is asked about and fails for the ones it is told to. */
@@ -98,7 +120,11 @@ describe("R8.1 createWorkerHandler runs a check for the court in each message", 
 
   it("calls execute once with the message's court ID as a CourtId", async () => {
     const checkCourt: FakeCheckCourt = new FakeCheckCourt();
-    const handler: WorkerHandler = createWorkerHandler({ checkCourt, logger: new RecordingLogSink() });
+    const handler: WorkerHandler = createWorkerHandler({
+      checkCourt,
+      clock: FRESH_CLOCK,
+      logger: new RecordingLogSink(),
+    });
 
     await handler(FIXTURE, lambdaContext("TennisDev-App-Worker"));
 
@@ -109,7 +135,11 @@ describe("R8.1 createWorkerHandler runs a check for the court in each message", 
 
   it("calls execute for every record of a larger batch", async () => {
     const checkCourt: FakeCheckCourt = new FakeCheckCourt();
-    const handler: WorkerHandler = createWorkerHandler({ checkCourt, logger: new RecordingLogSink() });
+    const handler: WorkerHandler = createWorkerHandler({
+      checkCourt,
+      clock: FRESH_CLOCK,
+      logger: new RecordingLogSink(),
+    });
 
     await handler(
       sqsEvent(sqsRecord("m-1", '{"courtId":"court-a"}'), sqsRecord("m-2", '{"courtId":"court-b"}')),
@@ -132,6 +162,7 @@ describe("R8.1 createWorkerHandler runs a check for the court in each message", 
         repository,
         new FixedClock(new Date("2026-12-27T10:00:00.000Z")),
       ),
+      clock: FRESH_CLOCK,
       logger,
     });
 
@@ -151,7 +182,11 @@ describe("R8.1 createWorkerHandler runs a check for the court in each message", 
 describe("R8.2 createWorkerHandler logs `court checked` with the result", () => {
   it("logs one info line with courtId, dates, slotsFetched and slotsWritten", async () => {
     const logger: RecordingLogSink = new RecordingLogSink();
-    const handler: WorkerHandler = createWorkerHandler({ checkCourt: new FakeCheckCourt(), logger });
+    const handler: WorkerHandler = createWorkerHandler({
+      checkCourt: new FakeCheckCourt(),
+      clock: FRESH_CLOCK,
+      logger,
+    });
 
     await handler(FIXTURE, lambdaContext("TennisDev-App-Worker"));
 
@@ -167,7 +202,11 @@ describe("R8.2 createWorkerHandler logs `court checked` with the result", () => 
   it("adds the Lambda context to the logger", async () => {
     const logger: RecordingLogSink = new RecordingLogSink();
     const context: Context = lambdaContext("TennisDev-App-Worker");
-    const handler: WorkerHandler = createWorkerHandler({ checkCourt: new FakeCheckCourt(), logger });
+    const handler: WorkerHandler = createWorkerHandler({
+      checkCourt: new FakeCheckCourt(),
+      clock: FRESH_CLOCK,
+      logger,
+    });
 
     await handler(FIXTURE, context);
 
@@ -180,6 +219,7 @@ describe("R8.4 createWorkerHandler returns no failures when every record succeed
   it("returns exactly { batchItemFailures: [] } for the fixture", async () => {
     const handler: WorkerHandler = createWorkerHandler({
       checkCourt: new FakeCheckCourt(),
+      clock: FRESH_CLOCK,
       logger: new RecordingLogSink(),
     });
 
@@ -191,6 +231,7 @@ describe("R8.4 createWorkerHandler returns no failures when every record succeed
   it("returns exactly { batchItemFailures: [] } for a batch of two good records", async () => {
     const handler: WorkerHandler = createWorkerHandler({
       checkCourt: new FakeCheckCourt(),
+      clock: FRESH_CLOCK,
       logger: new RecordingLogSink(),
     });
 
@@ -221,7 +262,11 @@ describe("R8.3 createWorkerHandler reports each failed record on its own", () =>
   // The good record goes first and the bad one second, so each case also shows the other record still runs.
   it.each(badBodies)("%s: only that record is in batchItemFailures", async (_case: string, body: string) => {
     const checkCourt: FakeCheckCourt = new FakeCheckCourt();
-    const handler: WorkerHandler = createWorkerHandler({ checkCourt, logger: new RecordingLogSink() });
+    const handler: WorkerHandler = createWorkerHandler({
+      checkCourt,
+      clock: FRESH_CLOCK,
+      logger: new RecordingLogSink(),
+    });
 
     const response: SQSBatchResponse = await handler(
       sqsEvent(GOOD, sqsRecord(BAD_ID, body)),
@@ -238,7 +283,11 @@ describe("R8.3 createWorkerHandler reports each failed record on its own", () =>
     "%s: logs `court check failed` at error level with the message ID and a ValidationError",
     async (_case: string, body: string) => {
       const logger: RecordingLogSink = new RecordingLogSink();
-      const handler: WorkerHandler = createWorkerHandler({ checkCourt: new FakeCheckCourt(), logger });
+      const handler: WorkerHandler = createWorkerHandler({
+        checkCourt: new FakeCheckCourt(),
+        clock: FRESH_CLOCK,
+        logger,
+      });
 
       await handler(sqsEvent(GOOD, sqsRecord(BAD_ID, body)), lambdaContext("TennisDev-App-Worker"));
 
@@ -259,7 +308,7 @@ describe("R8.3 createWorkerHandler reports each failed record on its own", () =>
     const failure: Error = namedError("BetterApiError", "Better times for … on 2027-01-02: HTTP 404");
     const checkCourt: FakeCheckCourt = new FakeCheckCourt().failFor("court-b", failure);
     const logger: RecordingLogSink = new RecordingLogSink();
-    const handler: WorkerHandler = createWorkerHandler({ checkCourt, logger });
+    const handler: WorkerHandler = createWorkerHandler({ checkCourt, clock: FRESH_CLOCK, logger });
 
     const response: SQSBatchResponse = await handler(
       sqsEvent(sqsRecord("m-a", '{"courtId":"court-a"}'), sqsRecord("m-b", '{"courtId":"court-b"}')),
@@ -279,7 +328,11 @@ describe("R8.3 createWorkerHandler reports each failed record on its own", () =>
 
   it("reports every failed record of a batch, each by its own message ID", async () => {
     const checkCourt: FakeCheckCourt = new FakeCheckCourt().failFor("court-c", new Error("DynamoDB throttled"));
-    const handler: WorkerHandler = createWorkerHandler({ checkCourt, logger: new RecordingLogSink() });
+    const handler: WorkerHandler = createWorkerHandler({
+      checkCourt,
+      clock: FRESH_CLOCK,
+      logger: new RecordingLogSink(),
+    });
 
     const response: SQSBatchResponse = await handler(
       sqsEvent(
@@ -302,6 +355,7 @@ describe("R8.3 createWorkerHandler reports each failed record on its own", () =>
     const logger: RecordingLogSink = new RecordingLogSink();
     const handler: WorkerHandler = createWorkerHandler({
       checkCourt: new FakeCheckCourt().failFor("highbury-tennis", failure),
+      clock: FRESH_CLOCK,
       logger,
     });
 
@@ -321,6 +375,7 @@ describe("R8.3 createWorkerHandler reports each failed record on its own", () =>
   it("a single-record batch with a bad body also rejects with FullBatchFailureError", async () => {
     const handler: WorkerHandler = createWorkerHandler({
       checkCourt: new FakeCheckCourt(),
+      clock: FRESH_CLOCK,
       logger: new RecordingLogSink(),
     });
 
@@ -333,11 +388,259 @@ describe("R8.3 createWorkerHandler reports each failed record on its own", () =>
   // the next invocation's response.
   it("a later invocation on the same handler reports only its own failures", async () => {
     const checkCourt: FakeCheckCourt = new FakeCheckCourt();
-    const handler: WorkerHandler = createWorkerHandler({ checkCourt, logger: new RecordingLogSink() });
+    const handler: WorkerHandler = createWorkerHandler({
+      checkCourt,
+      clock: FRESH_CLOCK,
+      logger: new RecordingLogSink(),
+    });
 
     await handler(sqsEvent(GOOD, sqsRecord(BAD_ID, "not json")), lambdaContext("TennisDev-App-Worker"));
     const second: SQSBatchResponse = await handler(FIXTURE, lambdaContext("TennisDev-App-Worker"));
 
     expect(second).toStrictEqual({ batchItemFailures: [] });
   });
+});
+
+describe("S05 R7.2 createWorkerHandler logs slotsClosed on `court checked`", () => {
+  it("logs exactly courtId, dates, slotsFetched, slotsWritten and slotsClosed from the result", async () => {
+    const result: CheckCourtAvailabilityResult = { ...resultFor("highbury-tennis"), slotsClosed: 3 };
+    const logger: RecordingLogSink = new RecordingLogSink();
+    const handler: WorkerHandler = createWorkerHandler({
+      checkCourt: { execute: (): Promise<CheckCourtAvailabilityResult> => Promise.resolve(result) },
+      clock: FRESH_CLOCK,
+      logger,
+    });
+
+    await handler(FIXTURE, lambdaContext("TennisDev-App-Worker"));
+
+    const lines: LogEntry[] = logger.withMessage("court checked");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.level).toBe("info");
+    expect(lines[0]?.attributes).toStrictEqual({
+      courtId: "highbury-tennis",
+      dates: WEEK,
+      slotsFetched: 6,
+      slotsWritten: 2,
+      slotsClosed: 3,
+    });
+  });
+});
+
+describe("S05 R7.3, R7.4 createWorkerHandler logs the failed dates of a CourtCheckError", () => {
+  // Two dates failed, listed in date order as the use case builds them (S05 R6.4).
+  const courtCheckError: CourtCheckError = new CourtCheckError(
+    "court-b",
+    WEEK,
+    [
+      { date: "2026-12-29", error: namedError("BetterApiError", "Better times for court-b on 2026-12-29: HTTP 503") },
+      { date: "2027-01-02", error: new Error("DynamoDB throttled") },
+    ],
+    { slotsFetched: 5, slotsWritten: 1, slotsClosed: 0 },
+  );
+
+  async function runWithFailure(failure: Error): Promise<{ response: SQSBatchResponse; logger: RecordingLogSink }> {
+    const logger: RecordingLogSink = new RecordingLogSink();
+    const handler: WorkerHandler = createWorkerHandler({
+      checkCourt: new FakeCheckCourt().failFor("court-b", failure),
+      clock: FRESH_CLOCK,
+      logger,
+    });
+    const response: SQSBatchResponse = await handler(
+      sqsEvent(sqsRecord("m-a", '{"courtId":"court-a"}'), sqsRecord("m-b", '{"courtId":"court-b"}')),
+      lambdaContext("TennisDev-App-Worker"),
+    );
+    return { response, logger };
+  }
+
+  it("reports only that record in batchItemFailures", async () => {
+    const { response } = await runWithFailure(courtCheckError);
+
+    expect(response).toStrictEqual({ batchItemFailures: [{ itemIdentifier: "m-b" }] });
+  });
+
+  it("logs one error line with the message ID, the error's name and message, and failedDates in date order", async () => {
+    const { logger } = await runWithFailure(courtCheckError);
+
+    const lines: LogEntry[] = logger.withMessage("court check failed");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.level).toBe("error");
+    expect(lines[0]?.attributes["messageId"]).toBe("m-b");
+    expect(loggedError(lines[0])).toStrictEqual({ name: "CourtCheckError", message: courtCheckError.message });
+    // Plain { name, message } objects, not Errors, so the line's shape doesn't depend on Powertools (D18).
+    expect(lines[0]?.attributes["failedDates"]).toStrictEqual([
+      {
+        date: "2026-12-29",
+        error: { name: "BetterApiError", message: "Better times for court-b on 2026-12-29: HTTP 503" },
+      },
+      { date: "2027-01-02", error: { name: "Error", message: "DynamoDB throttled" } },
+    ]);
+  });
+
+  it("R7.4: any other error gives an error line without failedDates", async () => {
+    const { response, logger } = await runWithFailure(new Error("DynamoDB throttled"));
+
+    expect(response).toStrictEqual({ batchItemFailures: [{ itemIdentifier: "m-b" }] });
+    const lines: LogEntry[] = logger.withMessage("court check failed");
+    expect(lines).toHaveLength(1);
+    expect(loggedError(lines[0])).toStrictEqual({ name: "Error", message: "DynamoDB throttled" });
+    expect(lines[0]?.attributes).not.toHaveProperty("failedDates");
+  });
+});
+
+/** A use case whose checks stay pending until the test resolves them, so a test can see when each check starts. */
+class HeldCheckCourt implements Pick<CheckCourtAvailability, "execute"> {
+  readonly calls: string[] = [];
+  private readonly pending: (() => void)[] = [];
+
+  execute(courtId: CourtId): Promise<CheckCourtAvailabilityResult> {
+    this.calls.push(courtId.value);
+    return new Promise<CheckCourtAvailabilityResult>((resolve) => {
+      this.pending.push(() => resolve(resultFor(courtId.value)));
+    });
+  }
+
+  resolveOldest(): void {
+    const next: (() => void) | undefined = this.pending.shift();
+    if (next === undefined) throw new Error("no check is pending");
+    next();
+  }
+}
+
+// Lets every queued promise callback run, so anything the handler would start next has started.
+function settle(): Promise<void> {
+  return new Promise<void>((resolve) => setImmediate(resolve));
+}
+
+describe("S05 R7.5 createWorkerHandler processes a batch's records one after another", () => {
+  it("doesn't call execute for the second record before the first record's check resolves", async () => {
+    const checkCourt: HeldCheckCourt = new HeldCheckCourt();
+    const handler: WorkerHandler = createWorkerHandler({
+      checkCourt,
+      clock: FRESH_CLOCK,
+      logger: new RecordingLogSink(),
+    });
+
+    const run: Promise<SQSBatchResponse> = handler(
+      sqsEvent(sqsRecord("m-1", '{"courtId":"court-a"}'), sqsRecord("m-2", '{"courtId":"court-b"}')),
+      lambdaContext("TennisDev-App-Worker"),
+    );
+    await settle();
+    expect(checkCourt.calls).toEqual(["court-a"]);
+
+    checkCourt.resolveOldest();
+    await settle();
+    expect(checkCourt.calls).toEqual(["court-a", "court-b"]);
+
+    checkCourt.resolveOldest();
+    await expect(run).resolves.toStrictEqual({ batchItemFailures: [] });
+  });
+});
+
+describe("S05 R8.1, R8.4 createWorkerHandler skips a record older than the Stale_Age", () => {
+  it("the fixture's SentTimestamp is 1798365600000, the instant the clocks below count from", () => {
+    expect(FIXTURE_RECORD.attributes.SentTimestamp).toBe("1798365600000");
+  });
+
+  const staleAges: [string, number, number][] = [
+    ["900,001 ms", 900_001, 900],
+    ["one hour", 3_600_000, 3_600],
+  ];
+
+  it.each(staleAges)(
+    "age %s: one warn `court check skipped` line, no execute, no failure",
+    async (_case: string, ageMs: number, ageSeconds: number) => {
+      const checkCourt: FakeCheckCourt = new FakeCheckCourt();
+      const logger: RecordingLogSink = new RecordingLogSink();
+      const handler: WorkerHandler = createWorkerHandler({ checkCourt, clock: clockAt(ageMs), logger });
+
+      const response: SQSBatchResponse = await handler(FIXTURE, lambdaContext("TennisDev-App-Worker"));
+
+      expect(response).toStrictEqual({ batchItemFailures: [] });
+      expect(checkCourt.calls).toHaveLength(0);
+      expect(logger.entries).toHaveLength(1);
+      expect(logger.entries[0]?.level).toBe("warn");
+      expect(logger.entries[0]?.message).toBe("court check skipped");
+      expect(logger.entries[0]?.attributes).toStrictEqual({
+        messageId: FIXTURE_RECORD.messageId,
+        sentTimestamp: "1798365600000",
+        messageAgeSeconds: ageSeconds,
+      });
+    },
+  );
+
+  // D17: age is checked before the body, so an old malformed message is dropped instead of cycling to the DLQ.
+  it("a stale record with a body that isn't JSON is skipped, not failed", async () => {
+    const checkCourt: FakeCheckCourt = new FakeCheckCourt();
+    const logger: RecordingLogSink = new RecordingLogSink();
+    const handler: WorkerHandler = createWorkerHandler({ checkCourt, clock: clockAt(900_001), logger });
+
+    const response: SQSBatchResponse = await handler(
+      sqsEvent(sqsRecord("stale-bad", "not json")),
+      lambdaContext("TennisDev-App-Worker"),
+    );
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(checkCourt.calls).toHaveLength(0);
+    expect(logger.withMessage("court check failed")).toHaveLength(0);
+    expect(logger.withMessage("court check skipped").map((line: LogEntry) => line.attributes["messageId"])).toEqual([
+      "stale-bad",
+    ]);
+  });
+});
+
+describe("S05 R8.2, R8.4 createWorkerHandler runs the check for a record no older than the Stale_Age", () => {
+  const freshAges: [string, number][] = [
+    ["exactly 900,000 ms", 900_000],
+    ["−60,000 ms (the worker's clock behind the send)", -60_000],
+  ];
+
+  it.each(freshAges)("age %s: runs the check and logs `court checked`", async (_case: string, ageMs: number) => {
+    const checkCourt: FakeCheckCourt = new FakeCheckCourt();
+    const logger: RecordingLogSink = new RecordingLogSink();
+    const handler: WorkerHandler = createWorkerHandler({ checkCourt, clock: clockAt(ageMs), logger });
+
+    const response: SQSBatchResponse = await handler(FIXTURE, lambdaContext("TennisDev-App-Worker"));
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(calledIds(checkCourt)).toEqual(["highbury-tennis"]);
+    expect(logger.withMessage("court checked")).toHaveLength(1);
+    expect(logger.withMessage("court check skipped")).toHaveLength(0);
+  });
+});
+
+describe("S05 R8.3 createWorkerHandler fails a record without a valid SentTimestamp", () => {
+  const GOOD: SQSRecord = sqsRecord("good-message", '{"courtId":"highbury-tennis"}');
+  const BAD_ID: string = "bad-timestamp";
+
+  const badTimestamps: [string, string | undefined][] = [
+    ["missing", undefined],
+    ['"abc"', "abc"],
+    ['""', ""],
+    ['"-1"', "-1"],
+    ['"1.5"', "1.5"],
+  ];
+
+  // The good record goes first, so each case also shows the other record still runs.
+  it.each(badTimestamps)(
+    "SentTimestamp %s: an error line naming SentTimestamp, no execute, the record failed",
+    async (_case: string, sentTimestamp: string | undefined) => {
+      const checkCourt: FakeCheckCourt = new FakeCheckCourt();
+      const logger: RecordingLogSink = new RecordingLogSink();
+      const handler: WorkerHandler = createWorkerHandler({ checkCourt, clock: FRESH_CLOCK, logger });
+      const bad: SQSRecord = withSentTimestamp(sqsRecord(BAD_ID, '{"courtId":"court-b"}'), sentTimestamp);
+
+      const response: SQSBatchResponse = await handler(sqsEvent(GOOD, bad), lambdaContext("TennisDev-App-Worker"));
+
+      expect(response).toStrictEqual({ batchItemFailures: [{ itemIdentifier: BAD_ID }] });
+      expect(calledIds(checkCourt)).toEqual(["highbury-tennis"]);
+      const lines: LogEntry[] = logger.withMessage("court check failed");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]?.level).toBe("error");
+      expect(lines[0]?.attributes["messageId"]).toBe(BAD_ID);
+      const error: { name: unknown; message: unknown } = loggedError(lines[0]);
+      expect(error.name).toBe("ValidationError");
+      expect(error.message).toEqual(expect.stringContaining("SentTimestamp"));
+      expect(logger.withMessage("court check skipped")).toHaveLength(0);
+    },
+  );
 });

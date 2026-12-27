@@ -32,7 +32,8 @@ export class BetterApiError extends Error {
 }
 
 const DEFAULT_BASE_URL: string = "https://better-admin.org.uk/api";
-// The legacy axios timeout (legacy/lambda/src/betterClient.ts), well inside the Worker's 180 s for 7 dates.
+// The legacy axios timeout (legacy/lambda/src/betterClient.ts). The worker fetches its 7 dates in parallel, so one
+// check waits about one timeout at most, well inside the Worker's 30 s (S05 D1, D23).
 const DEFAULT_TIMEOUT_MS: number = 10_000;
 
 /** The header values of the legacy client, so Better sees the same requests from both paths (R5.1). */

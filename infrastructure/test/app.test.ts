@@ -48,6 +48,7 @@ function times(n: number, type: string): string[] {
 // 3 TennisFunctions (function, log group, role, default policy each), the scheduler role and its policy, 4 queues with
 // their TLS-only policies, the orchestrator's EventInvokeConfig, 2 event source mappings and 1 schedule. S04 task 10
 // adds UserPreferences, CourtSubscription and NotificationHistory to Stateful (S04 R17.1), so it holds four tables.
+// S05 adds the ReleaseWindow schedule to App and nothing else (S05 R10.5), so App holds 2 schedules.
 const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
   stateful: ["AWS::CDK::Metadata", ...times(4, "AWS::DynamoDB::GlobalTable")],
   app: [
@@ -60,7 +61,7 @@ const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
     ...times(4, "AWS::SQS::QueuePolicy"),
     "AWS::Lambda::EventInvokeConfig",
     ...times(2, "AWS::Lambda::EventSourceMapping"),
-    "AWS::Scheduler::Schedule",
+    ...times(2, "AWS::Scheduler::Schedule"),
   ],
   account: ["AWS::CDK::Metadata"],
 };

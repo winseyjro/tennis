@@ -1,14 +1,16 @@
 # Data model and access patterns
 
-> **Status:** tables and adapters built; most patterns not yet called. S02 (`02-walking-skeleton`) built and deployed
-> the CourtAvailability table (§3.3) with AP-01 and AP-02. S03 (`03-domain-model`) defined the domain types and ports,
-> tested against in-memory fakes. S04 (`04-persistence-adapters`) added the UserPreferences, CourtSubscription and
-> NotificationHistory tables (§3.1, §3.2, §3.4), deployed to dev on 2026-12-27, and a DynamoDB repository for every
-> pattern from AP-01 to AP-13, each passing the same contract tests as its fake on DynamoDB Local
-> (`backend/src/adapters/dynamodb/`). Only AP-01 and AP-02 run in a deployed Lambda. The worker starts calling AP-03
-> in S05, and S06 and S07 wire the rest, with their stream mappings (§5) and IAM grants. Goes with
+> **Status:** tables and adapters built; the polling patterns run, the rest are not yet called. S02
+> (`02-walking-skeleton`) built and deployed the CourtAvailability table (§3.3) with AP-01 and AP-02. S03
+> (`03-domain-model`) defined the domain types and ports, tested against in-memory fakes. S04
+> (`04-persistence-adapters`) added the UserPreferences, CourtSubscription and NotificationHistory tables (§3.1, §3.2,
+> §3.4), deployed to dev on 2026-12-27, and a DynamoDB repository for every pattern from AP-01 to AP-13, each passing
+> the same contract tests as its fake on DynamoDB Local (`backend/src/adapters/dynamodb/`). S05 (`05-court-polling`),
+> deployed to dev on 2026-12-27, made the worker call AP-03 as well, with `dynamodb:UpdateItem` added to its grant,
+> and check a court's 7 dates in parallel (§4, Polling). AP-01, AP-02 and AP-03 are the only patterns that run in a
+> deployed Lambda. S06 and S07 wire the rest, with their stream mappings (§5) and IAM grants. Goes with
 > [`component-architecture.drawio`](./component-architecture.drawio).
-> **Last updated:** December 2026 (S04)
+> **Last updated:** December 2026 (S05)
 
 This document describes the four DynamoDB tables, every query the system runs against them, and why each one has its
 shape. If code and this document disagree, one of them is wrong: fix it, don't work around it.
@@ -329,8 +331,21 @@ only the DynamoDB calls plus the step either side of them.
 
 ### Polling: worker λ
 
-The worker handles one SQS message per court and loops over 7 dates. For each date, it runs AP-01, compares the result
-with the API response, then runs AP-02 or AP-03 for each slot that differs.
+As built in S05 (`CheckCourtAvailability`). The worker handles one SQS message per court, `{ courtId }`. It first
+skips a message SQS sent more than 15 minutes earlier (`court check skipped`), because the next run has already queued
+that court again. It then checks 7 London dates, today and the next 6, worked out from one clock read, and runs all 7
+at once: every date's fetch starts before any finishes, so a check takes about as long as its slowest date. Each date
+runs its own steps in order: fetch the open slots from Better, run AP-01, diff stored against fetched
+(`SlotChangeDetector`), then run AP-02 for each new or changed slot and AP-03 for each stored open slot that the fetch
+no longer lists. A date's AP-02 and AP-03 calls run together.
+
+One failed date doesn't stop the others. A date that fails at the fetch, at AP-01 or at the diff makes no write. A
+date whose write fails still makes every other write its diff lists. Once every date has finished, the use case
+throws `CourtCheckError`, which names each failed date with its first error and carries the counts of the work that
+succeeded. The SQS record then fails and is retried, and after its 5th failed receive it moves to the court-check DLQ.
+Retrying the whole court is safe: AP-02 rewrites the same state, and AP-03's guard turns a repeated close into a no-op.
+When every date succeeds, the worker logs `court checked` with `slotsFetched`, `slotsWritten` and `slotsClosed`, summed
+over the 7 dates.
 
 #### AP-01 Get stored slot state for a court and date
 
@@ -338,22 +353,29 @@ with the API response, then runs AP-02 or AP-03 for each slot that differs.
 Query  CourtAvailability
   KeyConditionExpression  courtDate = :courtDate          :courtDate = "highbury-tennis#2026-12-27"
 ```
-Bounded by design: one court-day, at most about 30 items, never more than one page.
+Bounded by design: one court-day, at most about 30 items, never more than one page. Each date reads after its own
+fetch, so the diff compares against the freshest stored state.
 
 ```mermaid
 sequenceDiagram
     participant Q as court-check queue
     participant W as worker λ
-    participant API as Better / ClubSpark API
+    participant API as Better API
     participant CA as CourtAvailability
     Q->>W: message { courtId }
-    loop each of the next 7 dates
+    Note over W: skip if sent more than 15 min ago<br/>dates = today … today + 6, from one clock read
+    par each of the 7 dates (all fetches start together)
         W->>API: GET slots for court and date
-        API-->>W: currently available slots
-        W->>CA: Query courtDate = highbury-tennis#2026-12-27
+        API-->>W: open slots (422 date error → none)
+        W->>CA: Query courtDate = highbury-tennis#2026-12-27 (AP-01)
         CA-->>W: stored slots for that court-day
-        Note over W: compare API vs stored<br/>new or changed → AP-02<br/>stored and available but missing from API → AP-03<br/>unchanged → no write
+        Note over W: diff stored vs fetched<br/>new or changed → AP-02<br/>stored open, not fetched → AP-03<br/>unchanged → no write
+        par every write the diff lists
+            W->>CA: PutItem (AP-02)
+            W->>CA: UpdateItem (AP-03)
+        end
     end
+    Note over W: every date succeeded → "court checked"<br/>any date failed → CourtCheckError, record retried
 ```
 
 #### AP-02 Write a new or changed slot
@@ -382,23 +404,43 @@ sequenceDiagram
 
 ```
 UpdateItem  CourtAvailability
-  Key                  { courtDate, startTime }
-  UpdateExpression     SET available = :false, updatedAt = :now
-  ConditionExpression  attribute_exists(courtDate) AND available = :true
+  Key                        { courtDate, startTime }                    from the slot's SlotId
+  UpdateExpression           SET available = :false, updatedAt = :now
+  ConditionExpression        attribute_exists(courtDate) AND available = :true
+  ExpressionAttributeValues  { ":false": false, ":now": <at, ISO 8601>, ":true": true }
 ```
-The condition stops two things. Without `attribute_exists`, an update to a slot that TTL has just deleted would
-silently create a new item. Without `available = :true`, a slot that's already unavailable would get a pointless write.
-Treat `ConditionalCheckFailedException` as "nothing to do", not as an error. A failed condition still consumes a write unit.
+As built: S04's `DynamoSlotRepository.close(slotId, at)` sends this, and S05's worker calls it. Only `available` and
+`updatedAt` change. The other attributes, `ttl` included, keep their values, just as `CourtSlot.close()` keeps a
+slot's spaces, cost and booking URL, so the stored item and the domain value stay the same state (S03 D14). The condition
+stops two things. Without `attribute_exists`, an update to a slot that TTL has just deleted would silently create a
+new item. Without `available = :true`, a slot that's already closed would get a pointless write and a fresh
+`updatedAt`. `DynamoTable.update` turns `ConditionalCheckFailedException` into a `false` result with nothing written,
+because a failed guard is a result, not an exception (SOFTWARE_ARCHITECTURE.md §6.2 rule 4). Any other error rejects.
+A failed condition still consumes a write unit.
+
+The worker calls `close` once for each slot in the diff's `toClose` list: a stored open slot whose `SlotId` the
+date's fetch doesn't include. `at` is the date's write time, one `clock.now()` read that the date's AP-02 calls share,
+so all of a date's writes carry the same `updatedAt`. The closes run alongside the saves under `Promise.allSettled`.
+`slotsClosed` counts the calls that resolved `true`. A call that resolves `false` found the slot already closed or
+gone, for example because another check of the same court closed it first, and counts as neither a close nor an
+error. A call that rejects fails its date.
+
+An empty answer closes the whole date (S05 D20). Better's 422 date error arrives as no slots, the same as a date that
+Better lists nothing for, so every stored open slot of that date is closed. Unreleased dates have no stored slots, so
+in practice this happens only when Better genuinely lists nothing. If the slots reopen, AP-02 writes them back as a
+MODIFY from `false` to `true`, which reaches AP-04, and S06's AP-07 check stops a repeat email for an unchanged set.
 
 ```mermaid
 sequenceDiagram
     participant W as worker λ
     participant CA as CourtAvailability
-    W->>CA: UpdateItem SET available = false<br/>IF exists AND available = true
-    alt slot was available
-        CA-->>W: OK (MODIFY true → false, filtered out at the stream source)
-    else already unavailable or expired
-        CA-->>W: ConditionalCheckFailed, ignore
+    participant S as CourtAvailability stream
+    W->>CA: UpdateItem SET available = false, updatedAt = at<br/>IF exists AND available = true
+    alt slot was open
+        CA-->>W: OK, close resolves true (counted in slotsClosed)
+        CA--)S: MODIFY true → false, dropped by the source filter
+    else already closed, or deleted by TTL
+        CA-->>W: ConditionalCheckFailed, close resolves false, nothing written
     end
 ```
 

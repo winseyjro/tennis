@@ -3,8 +3,10 @@
 > **Status:** partly built. S01 (`01-foundation`) built the project setup (§3), the empty stacks (§2), `TennisFunction`
 > (§5), cdk-nag and `RequireRetention` (§8). S02 (`02-walking-skeleton`) built the CourtAvailability table in
 > `DataTables` (§6.1) and the polling path of `NotificationEngine` (§6.4, §7), and deployed both to dev (§10). S04
-> (`04-persistence-adapters`) added the other three tables to `DataTables` and deployed them to dev (§6.1, §10). Each
-> section marks what is built; everything else is still the proposed plan.
+> (`04-persistence-adapters`) added the other three tables to `DataTables` and deployed them to dev (§6.1, §10). S05
+> (`05-court-polling`) added the `ReleaseWindow` schedule, shortened the worker and court-check queue timing, gave the
+> worker `dynamodb:UpdateItem`, and deployed to dev (§5, §6.4, §7, §10). Each section marks what is built; everything
+> else is still the proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where),
 > [`DATA_MODEL.md`](./DATA_MODEL.md) (tables, access patterns `AP-xx`) and
@@ -204,8 +206,8 @@ The wiring sits in `lib/app.ts` rather than in `bin/app.ts`, so the tests build 
 produces. S01 built `config.ts`, `app.ts`, the three stacks (then empty), `TennisFunction` and `RequireRetention`.
 S02 added `DataTables` (CourtAvailability only) to `StatefulStack` and `NotificationEngine` (one schedule, four
 queues, the orchestrator, worker and stream-handler) to `AppStack`; `AccountStack` is still empty. S04 added
-UserPreferences, CourtSubscription and NotificationHistory to `DataTables`. The other constructs arrive with the
-specs that use them.
+UserPreferences, CourtSubscription and NotificationHistory to `DataTables`. S05 added the second schedule,
+`ReleaseWindow`, to `NotificationEngine`. The other constructs arrive with the specs that use them.
 
 Each construct takes its dependencies as typed, readonly props and exposes only what other constructs need, for
 example `DataTables.userPreferences: ITableV2` and `EmailSending.grantSend(fn)`. Function permissions are granted
@@ -223,7 +225,7 @@ injection feature can do the same job, but for eight functions a plain wrapper i
 | `runtime` | `Runtime.NODEJS_26_X` | Newest LTS runtime, supported until April 2029. Node 22 (in SPEC.md) is deprecated in May 2027. Don't use `NODEJS_LATEST`, which can change under you. |
 | `architecture` | `Architecture.ARM_64` | Graviton is about 20% cheaper per GB-second for the same work |
 | `memorySize` | 256 MB by default | The work is mostly waiting on network calls. Tune later with Lambda Power Tuning if needed. |
-| `timeout` | Set per function, always explicit | The default is 3 s. Worker 180 s; notifier 30 s; others 10 s. |
+| `timeout` | Set per function, always explicit | The default is 3 s. Worker 30 s (180 s until S05, when it started fetching its 7 dates in parallel, each request with Better's 10 s client timeout); notifier 30 s; others 10 s. |
 | `entry` | `backend/src/entrypoints/<area>/<name>.ts` | One bundle per function, nothing else included |
 | `projectRoot`, `depsLockFilePath` | Repo root and root `package-lock.json` | Workspace layout |
 | `bundling` | `format: OutputFormat.ESM`, `minify: true`, `sourceMap: true`, `mainFields: ['module','main']`, `bundleAwsSDK: true` | Small bundles. Bundling the SDK follows Lambda's advice to ship the SDK version you tested with. No `createRequire` banner: S02's bundles (AWS SDK v3, Powertools, Zod) load in Node without one, and `infrastructure/test/bundles.test.ts` imports every bundle to catch a future dependency that needs it (§12 item 2). |
@@ -426,12 +428,25 @@ Lambda asynchronously ([Lambda developer guide](https://docs.aws.amazon.com/lamb
 §12 item 4), so Lambda's own async retries would apply on top of Scheduler's. The orchestrator therefore has async
 `retryAttempts: 0`. Cost: about 2,100 invocations a month, against 14 million free.
 
-**As built (S02).** Only `Every15Minutes` exists; `ReleaseWindow` arrives in S05, so nothing polls between 22:00
-and 22:59 until then. The synthesised schedule has `ScheduleExpression` `cron(0/15 7-21,23 * * ? *)`,
+**As built (S02, S05).** Both schedules exist. S02 built `Every15Minutes`, and S05 added `ReleaseWindow`:
+
+| Construct ID | `ScheduleExpression` | London times | Runs a day | Built in |
+|---|---|---|---|---|
+| `Every15Minutes` | `cron(0/15 7-21,23 * * ? *)` | every quarter hour 07:00–21:45 and 23:00–23:45 | 64 | S02 |
+| `ReleaseWindow` | `cron(0,5,15,30,45 22 * * ? *)` | 22:00, 22:05, 22:15, 22:30, 22:45 | 5 | S05 |
+
+Together they make 69 runs a day, and no minute is matched by both; `NotificationEngine.test.ts` checks that by
+evaluating both synthesised expressions for all 1,440 minutes of a day. Each schedule has
 `ScheduleExpressionTimezone` `Europe/London`, `FlexibleTimeWindow.Mode` `OFF`, `State` `ENABLED` and no `Name` or
-`GroupName`. Its target is the orchestrator with a retry policy of 2 attempts and a 600 s maximum event age,
+`GroupName`. Each targets the orchestrator with a retry policy of 2 attempts and a 600 s maximum event age,
 `ScheduleDlq` as the dead-letter queue, and the input `{ "scheduledTime": "<aws.scheduler.scheduled-time>" }`, which
-the orchestrator logs. The orchestrator's `AWS::Lambda::EventInvokeConfig` has `MaximumRetryAttempts: 0`.
+the orchestrator logs. The orchestrator's `AWS::Lambda::EventInvokeConfig` has `MaximumRetryAttempts: 0`. The built
+construct differs from the sketch in one way: each schedule gets its own `LambdaInvoke` from one `orchestratorTarget()`
+function, with the scheduler role below, so the two targets can't drift apart (S05 design D19). CDK merges the
+identical grants, so the scheduler role still has exactly two statements (§7). `ReleaseWindow` keeps the 600 s maximum
+event age, so a retried 22:00 invoke could land after 22:05. Scheduler retries only after a failed invoke, and a
+duplicate run only rewrites the same state. `ReleaseWindow` is deployed to dev, but its runs haven't been checked in
+the dev logs yet (§10, S05 deploy notes).
 
 The engine creates its own scheduler role, `NotificationEngine/SchedulerRole`, and passes it to `LambdaInvoke`.
 Without it, `LambdaInvoke` creates one at stack scope with a hashed ID (`SchedulerRoleForTarget-<hash>`), and the
@@ -444,7 +459,7 @@ account and `aws:SourceArn` = `arn:aws:scheduler:<region>:<account>:schedule-gro
 
 | Queue | Consumer | Visibility timeout | `maxReceiveCount` | Retention | DLQ retention |
 |---|---|---|---|---|---|
-| court-check | worker (timeout 180 s) | 1,080 s (6 × timeout) | 5 | 1 hour. A court check older than one cycle is stale. | 14 days |
+| court-check | worker (timeout 30 s) | 180 s (6 × timeout) | 5 | 1 hour. A court check older than one cycle is stale. | 14 days |
 | user-notification | notifier (timeout 30 s) | 180 s (6 × timeout) | 5 | 4 days (default) | 14 days |
 | schedule DLQ | none (alarmed) | n/a | n/a | 14 days | n/a |
 | stream on-failure × 2 | none (alarmed) | n/a | n/a | 14 days | n/a |
@@ -454,17 +469,33 @@ All queues use `encryption: QueueEncryption.SQS_MANAGED` (explicit, though it's 
 timeout, and AWS recommends 6×. DLQ retention must be longer than the source queue's, because a message keeps its
 original enqueue time when it moves to the DLQ.
 
-**As built (S02).** `CourtCheckQueue` (with `CourtCheckDlq`), `ScheduleDlq` and `StreamHandlerFailures` exist with
-the values in the table; the user-notification queue and the sync failure queue arrive in S06. Each of the four has
-SSE-SQS and exactly one queue policy, the TLS-only deny that `enforceSSL` adds.
+**As built (S02, S05).** `CourtCheckQueue` (with `CourtCheckDlq`), `ScheduleDlq` and `StreamHandlerFailures` exist
+with the values in the table; the user-notification queue and the sync failure queue arrive in S06. Each of the four
+has SSE-SQS and exactly one queue policy, the TLS-only deny that `enforceSSL` adds. S05 changed only the court-check
+row: the worker timeout from 180 s to 30 s, and the visibility timeout from 1,080 s to 180 s. `maxReceiveCount` 5,
+the 1-hour retention and the DLQ's 14 days are unchanged.
 
-**Known problem: a failing court check never reaches its DLQ (S02 design D29).** The court-check values above don't
-fit together. A failed message becomes visible again after the 1,080 s (18 minute) visibility timeout, so it is
-received at about 0, 18, 36 and 54 minutes. The 1-hour retention then deletes it before the 5th receive, so it never
-moves to `CourtCheckDlq`, and alarm 3 (§6.7) would not see it. S02 keeps the values on purpose. The fix belongs to
-S05, which changes the worker's timing, and S08, which adds the DLQ alarm. Options include `maxReceiveCount: 3`, or a
-shorter visibility timeout once the worker fetches dates in parallel. Until then a court check that keeps failing
-shows up only in the worker's `court check failed` error logs.
+**Resolved in S05: a failing court check now reaches its DLQ (S02 design D29).** With S02's values a failed message
+became visible again after the 1,080 s (18 minute) visibility timeout, so it was received at about 0, 18, 36 and
+54 minutes, and the 1-hour retention deleted it before the 5th receive. It never moved to `CourtCheckDlq`, so alarm 3
+(§6.7) couldn't see it. S05's values fit together:
+
+| Event | Time after send | What happens |
+|---|---|---|
+| Receives 1–5 | about 0, 3, 6, 9 and 12 minutes | The worker fails within its 30 s timeout; the message stays hidden for 180 s each time |
+| Next receive | about 15 minutes | SQS moves the message to `CourtCheckDlq` instead of delivering it a 6th time |
+| Retention | 60 minutes | Never reached by a failing message |
+
+The rules behind the numbers, each checked by `NotificationEngine.test.ts` against the synthesised template:
+180 s ≥ 6 × 30 s (AWS's 6 × timeout advice); (5 − 1) × 180 s = 720 s, below the worker's 900 s stale age, so the 5th
+receive still runs the check and fails visibly instead of being skipped as stale (a skipped record succeeds and SQS
+deletes it); and 3,600 s retention > 5 × 180 s = 900 s. The test reads the stale age, `STALE_AGE_MS`, from
+`createWorkerHandler.ts`, so a change on either side fails it. The 3-minute gap between the 5th receive and the stale
+age absorbs late receives (poller delay, the 2-worker cap). The worker skips any court-check record whose SQS
+`SentTimestamp` is more than 15 minutes old, logging `court check skipped` at warn level, because the next run has
+already queued a fresh check (SOFTWARE_ARCHITECTURE.md §7). The redrive hasn't been tested end to end in dev yet
+(§10, S05 deploy notes), and the DLQ alarm arrives in S08. Until then a court check that keeps failing shows up in
+the worker's `court check failed` error logs and as a message in `CourtCheckDlq`.
 
 **SQS event sources.**
 
@@ -473,18 +504,28 @@ shows up only in the worker's `court check failed` error logs.
 | worker | `batchSize: 1`, `reportBatchItemFailures: true`, `maxConcurrency: 2` | Powertools `BatchProcessor(EventType.SQS)`. `maxConcurrency` limits the load on the booking APIs and caps cost without reserved concurrency. |
 | notifier | `batchSize: 10`, `reportBatchItemFailures: true`, `maxConcurrency: 2` | `processInParallel: false` while SES is in the sandbox, which allows 1 email per second |
 
-The worker row is built (S02). Its handler also passes `processInParallel: false`, so a batch larger than 1 would
-still check courts one after another.
+The worker row is built (S02) and unchanged in S05. Its handler also passes `processInParallel: false`, so a batch
+larger than 1 would still check courts one after another. Since S05 each check sends its 7 Better requests at once, so
+`maxConcurrency: 2` allows up to 14 requests in flight against Better, where S02 had at most 2.
 
 **Better load and unreleased dates (S02 design D32).** The worker fetches today plus the next 6 London dates. Before
 Better's 22:00 release, the 7th date isn't bookable yet, and Better answers it with HTTP 422 and a non-empty
 `errors.date` list (checked live on 2026-12-26). The Better client treats exactly that response as zero slots, so the
 check carries on. Every other non-2xx, including a 422 without that shape, still fails the message. Without this
 rule, every daytime run (07:00–21:45) would fail on date 7, and SQS would redeliver the message about 4 times, each
-redelivery refetching all 7 dates from Better and multiplying the load. The dev stage polls two courts (`highbury-tennis`
-and `tennis-court-outdoor`, S02 design D33), so it adds 14 Better requests per run (7 dates × 2 courts), about 900 a
-day, next to the legacy stack's 1,450 or so, which already polls both courts. The orchestrator queues one message per
-court, and the worker mapping's `maxConcurrency: 2` lets the two checks run at the same time.
+redelivery refetching all 7 dates from Better and multiplying the load.
+
+**Better load per run (S05).** The catalogue holds three courts: `highbury-tennis`, `tennis-court-outdoor` and
+`tufnell-park-tennis` (S05 design D3). The orchestrator queues one message per court, and each worker check fetches
+its 7 dates in parallel, so every run makes 21 Better requests (7 dates × 3 courts). The mapping's `maxConcurrency: 2`
+runs two checks at a time, so up to 14 requests are in flight at once; the third check starts when one of the first
+two finishes. At 69 runs a day that is about 1,450 requests a day from the dev stage (S02: 14 a run, about 900 a day),
+next to the legacy stack's 1,450 or so, which polls the same three courts. Nothing throttles the requests towards
+Better. If Better throttles (429 or 503), those dates fail, the check finishes the other dates, the record fails, and
+each retry refetches all 7 dates. A per-court concurrency limit inside the use case is the fix if that happens (S05
+design, Risks), and S08's DLQ alarm will show it. From 27 Dec to 1 Jan Better listed no Tufnell Park sessions on any
+date (S05 task 2.1), so Tufnell's 7 requests a run return empty lists for now and its recorded test fixture is still
+to be captured.
 
 **DynamoDB stream event sources.**
 
@@ -510,11 +551,31 @@ The stream-handler column is built (S02) exactly as listed, on the CourtAvailabi
 `StreamHandlerFailures` as the on-failure queue. The mapping starts at `LATEST` when it is enabled, a minute or so
 after the deploy, so take deploy evidence from a scheduled run that starts after the deploy finished.
 
-**Worker cost flag.** Worker duration is the biggest variable cost. Per court: 69 runs/day × 30 days × ~90 s × 0.25 GB
-≈ 47,000 GB-seconds a month, against 400,000 free. That's about **8 courts** within the free tier at 256 MB. At 137
-courts (the orchestrator's "Phase 1"), it would cost roughly **$80 a month**, far over budget. Two ways to bring it
-down: fetch the 7 dates in parallel inside the worker, which cuts the time spent waiting, or poll fewer courts. Treat
-this as a planned gate before increasing the court list (§11).
+**Worker cost flag (recomputed in S05, estimate).** Worker duration is the biggest variable cost. These figures are
+an **estimate, not a measurement**: the S05 dev evidence that would measure the worker's `AWS/Lambda` `Duration`
+Maximums over a release window (S05 task 9.4) hasn't been collected yet (§10). They use the S05 design's guess of
+about 5 s per check, now that the 7 dates are fetched in parallel, and the 30 s worker timeout as the upper bound on
+each invocation's run time. Per court a month: 69 runs a day × 30 days = 2,070 invocations, at 256 MB (0.25 GB).
+
+| Duration per check | GB-seconds per court a month | 3 courts | Courts inside the 400,000 free GB-seconds |
+|---|---|---|---|
+| ~5 s (design estimate) | ~2,600 | ~7,800 | ~150 |
+| 30 s (timeout, every check) | ~15,500 | ~46,600 | ~25 |
+
+S02's sequential worker was estimated at about 90 s a check, about 47,000 GB-seconds per court, or 8 courts inside
+the free tier. A cold start's init time is billed on top of the run time since 1 August 2025
+([AWS blog](https://aws.amazon.com/blogs/compute/aws-lambda-standardizes-billing-for-init-phase/)) and isn't part of
+`Duration`. Even 10 extra seconds on every invocation (40 s each) gives about 62,100 GB-seconds at 3 courts. The free
+tier is per account, so the legacy stack's functions use it too.
+
+**£5 flag: the estimate stays under £5.** At 3 courts the worker fits the free tier even if every check runs to the
+timeout. Without any free tier, 46,600 GB-seconds at the us-east-1 Arm list price (about $0.0000133 per GB-second;
+eu-west-2's wasn't checked separately, §11) is about $0.62 a month, and the 6,200 invocations cost under $0.01.
+The `COURT_LIMIT` of 8 in `backend/src/config/courtLimit.ts` is the review gate: a unit test fails if `COURTS` holds
+more than 8 courts, with a message that points here (S05 design D5). At 8 courts the 30 s bound is about 124,000 GB-seconds, still inside the free tier. At 137 courts (the
+orchestrator's "Phase 1") it would cost about $0 at 5 s, but roughly $23 a month at the 30 s bound, over budget. Redo
+this estimate before raising the limit. When the 9.4 Maximums are recorded, recompute this table from them: a
+per-minute Maximum overstates the average check, so it gives a cautious figure.
 
 ### 6.5 EmailSending (AppStack)
 
@@ -618,7 +679,7 @@ from `SqsDlq`.
 | Function | DynamoDB | Other |
 |---|---|---|
 | orchestrator | none | `sqs:SendMessage` on court-check (`queue.grant(fn, "sqs:SendMessage")`) |
-| worker | CourtAvailability: `Query`, `PutItem`, `UpdateItem` (S02 grants `Query` and `PutItem`; `UpdateItem` arrives with AP-03 in S05) | outbound HTTPS only |
+| worker | CourtAvailability: `Query` (AP-01), `PutItem` (AP-02), `UpdateItem` (AP-03, added in S05) | outbound HTTPS only |
 | stream-handler | CourtSubscription (table only): `Query` | `sqs:SendMessage` on user-notification |
 | notifier | UserPreferences: `GetItem`. CourtAvailability: `Query`. NotificationHistory: `Query`, `PutItem` | `ses:SendEmail` (identity + configuration set, `ses:FromAddress` condition) |
 | subscription-sync | CourtSubscription: `BatchWriteItem`; index `SubscriptionsByUser`: `Query` | none. **No write access to UserPreferences**, so a stream loop is impossible. |
@@ -635,15 +696,17 @@ so the permission isn't limited to the function's own log group, although each f
 statement scoped to that group's ARN; nothing has decided that. X-Ray has no resource-level permissions, so those
 actions need `*`.
 
-**As built (S02).** The orchestrator, worker and stream-handler roles each trust `lambda.amazonaws.com` and have
+**As built (S02, S05).** The orchestrator, worker and stream-handler roles each trust `lambda.amazonaws.com` and have
 `AWSLambdaBasicExecutionRole` attached, which is where their log permissions come from (§8, IAM4). Each role's
 `DefaultPolicy`, and the scheduler role's, holds exactly these statements.
-`NotificationEngine.test.ts` checks every statement set.
+`NotificationEngine.test.ts` checks every statement set. S05 added `dynamodb:UpdateItem` to the worker's existing
+DynamoDB statement, for AP-03 (closing a vanished slot), and changed no other statement. Both schedules share the
+scheduler role, which still has two statements.
 
 | Role | Statements |
 |---|---|
 | orchestrator | X-Ray write on `*`; `sqs:SendMessage` on CourtCheckQueue |
-| worker | X-Ray write on `*`; `dynamodb:PutItem` and `dynamodb:Query` on the table ARN, with no `index/*` resource (§12 item 12); `sqs:ChangeMessageVisibility`, `DeleteMessage`, `GetQueueAttributes`, `GetQueueUrl` and `ReceiveMessage` on CourtCheckQueue (from `SqsEventSource`) |
+| worker | X-Ray write on `*`; `dynamodb:PutItem`, `dynamodb:Query` and `dynamodb:UpdateItem` (S05) in one statement on the table ARN, with no `index/*` resource (§12 item 12); `sqs:ChangeMessageVisibility`, `DeleteMessage`, `GetQueueAttributes`, `GetQueueUrl` and `ReceiveMessage` on CourtCheckQueue (from `SqsEventSource`) |
 | stream-handler | X-Ray write on `*`; `dynamodb:DescribeStream`, `GetRecords`, `GetShardIterator` and `ListStreams` on the stream ARN (from `DynamoEventSource`); `sqs:GetQueueAttributes`, `GetQueueUrl` and `SendMessage` on StreamHandlerFailures (from `SqsDlq`). No table read. |
 | scheduler (`NotificationEngine/SchedulerRole`) | `lambda:InvokeFunction` on the orchestrator ARN and `<ARN>:*`; `sqs:SendMessage` on ScheduleDlq (both from `LambdaInvoke`) |
 
@@ -784,7 +847,7 @@ The npm scripts run from the repo root, and the `npx cdk` commands from `infrast
 | Verify | `npm run verify` | Must pass before every deploy (project rule: build before deploying). Includes the tests, cdk-nag and `synth --strict`. |
 | Synth | `npm run synth` | Credential-free. Warnings fail the build. |
 | Diff | `aws-vault exec tennis -- npx cdk diff TennisProd-Stateful TennisProd-App` | Stop if a stateful resource shows `[-]` or "requires replacement" |
-| Deploy (dev) | `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App` | First run in S01 with the empty stacks: both reached `CREATE_COMPLETE`. S02 deployed the table and the engine, and S04 the three new tables: both stacks reached `UPDATE_COMPLETE` each time (below). |
+| Deploy (dev) | `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App` | First run in S01 with the empty stacks: both reached `CREATE_COMPLETE`. S02 deployed the table and the engine, S04 the three new tables, and S05 the polling changes: both stacks reached `UPDATE_COMPLETE` each time (below). |
 | Deploy | `aws-vault exec tennis -- npx cdk deploy TennisProd-Stateful TennisProd-App` | Run by the user only |
 | Dev loop | `aws-vault exec tennis -- npx cdk watch TennisDev-App` or `deploy --hotswap-fallback` | **Dev stage only.** Hotswap creates drift on purpose, and `cdk deploy --revert-drift` fixes it. Never use hotswap or `--express` against prod. |
 | Drift check | `aws-vault exec tennis -- npx cdk drift TennisProd-Stateful --fail` | After any console change |
@@ -808,10 +871,15 @@ section must exist and be non-empty").
 - Physical names (table, log groups, queue URLs) come from
   `aws-vault exec tennis -- aws cloudformation describe-stack-resources --stack-name <stack> --region eu-west-2`;
   the stacks add no outputs for them.
-- The functions use the JSON log format, so Lambda writes each invocation's report as a JSON `platform.report`
-  record, not a text `REPORT` line, and a `REPORT` filter pattern finds nothing. Count invocations with the
-  `AWS/Lambda` `Invocations` metric, and find log lines with quoted or JSON filter patterns, for example
-  `'{ $.message = "court checked" }'`.
+- The functions use the JSON log format, so Lambda writes no text `REPORT` line, and a `REPORT` filter pattern finds
+  nothing. They also set `systemLogLevelV2: WARN` (§5). Lambda maps an invocation's `report` system event to INFO
+  when its status is success and to WARN otherwise
+  ([log-level filtering](https://docs.aws.amazon.com/lambda/latest/dg/monitoring-cloudwatchlogs-log-level.html)), so
+  it writes a JSON `platform.report` record only for an invocation whose report status isn't success (an error or a
+  timeout). A `platform.report` filter therefore finds nothing for healthy runs. Use the `AWS/Lambda` `Duration` and
+  `Invocations` metrics for durations and invocation counts instead, and find log lines with quoted or JSON filter
+  patterns, for example `'{ $.message = "court checked" }'`. (Corrected in S05, design D27: this bullet used to say
+  Lambda writes every invocation's report as a `platform.report` record.)
 - **First S02 deploy (2026-12-26):** `TennisDev-Stateful` took 42 s and `TennisDev-App` 173 s, and both reached
   `UPDATE_COMPLETE` in eu-west-2. The 21:00 London run logged `court checks queued` (`courtsQueued` 1) and
   `court checked` for `highbury-tennis` with all 7 dates, the 7th counted as zero slots (§6.4). No `court check
@@ -831,7 +899,8 @@ section must exist and be non-empty").
   `{"scheduledTime": …}` payload, waits, and prints the orchestrator, worker and `slot opened` lines and the three
   failure-queue depths. Exit 0 means the run worked; 1 means it failed (invoke error, `court check failed`, or a
   non-empty failure queue); 2 means the script couldn't run or check (usage, wrong account or no credentials, no
-  `aws`, a missing resource, a failed read). Each run makes 14 Better requests. It needs credentials, so it isn't a
+  `aws`, a missing resource, a failed read). Each run makes 7 Better requests per court: 14 in S02, 21 since S05
+  (§6.4). It needs credentials, so it isn't a
   `verify` step. Use it instead of a hand-built `aws lambda invoke`. First run on 2026-12-27: `courtsQueued` 2, a
   `court checked` line for each court, all failure queues at 0, exit 0 (S02 task 15.3).
 
@@ -858,6 +927,62 @@ design Q7). Evidence is in S04 tasks 12.1 to 12.4 in [`tasks.md`](../../.kiro/sp
 - **Trigger:** one `npm run trigger:dev` afterwards gave `courtsQueued` 2, a `court checked` line per court, all
   three failure queues at 0, and exit 0.
 
+**Deploy notes (S05).** S05 deployed to dev only; prod stays on the S02 templates until the user deploys it. The diff
+and deploy were run and checked. The checks that need scheduled runs (S05 tasks 9.3 to 9.6) are deferred, so the
+release-window runs, AP-03 in AWS, the DLQ redrive and the worker durations are so far shown only by the tests and
+the synthesised templates. Evidence is in S05 tasks 9.1 and 9.2 in
+[`tasks.md`](../../.kiro/specs/05-court-polling/tasks.md).
+- **Diff (2026-12-27, about 20:54 London):** `cdk diff TennisDev-Stateful TennisDev-App` showed "There were no
+  differences" for `TennisDev-Stateful`. `TennisDev-App` showed exactly: `[+] AWS::Scheduler::Schedule`
+  `NotificationEngineReleaseWindowB28FDEA5`; `CourtCheckQueue` `VisibilityTimeout` 1080 → 180; worker `Timeout`
+  180 → 30; the worker policy's DynamoDB statement gaining `dynamodb:UpdateItem` on the same table ARN; and
+  `Code.S3Key` on the orchestrator and worker only. Nothing was marked "requires replacement" or "may be replaced",
+  and no resource was removed. The new `ScheduleDlq` `AwsSolutions-SQS3` reason doesn't appear in a diff: it is a
+  cdk-nag acknowledgement stored in `cdk.out/TennisDev-App.metadata.json`, and `cdk diff` compares templates.
+- **Deploy (2026-12-27, finished about 20:59 London):** run straight after `npm run build` and `npm run verify`
+  passed (all eight steps). `TennisDev-Stateful` had no changes, and its outputs are unchanged (same stream label
+  `2026-12-26T20:53:54.894`), so the table wasn't replaced; it is still `UPDATE_COMPLETE` with S04's
+  `LastUpdatedTime` (`2026-12-27T16:54:52Z`). `TennisDev-App` took 103 s and reached `UPDATE_COMPLETE`
+  (`LastUpdatedTime` `2026-12-27T20:57:36Z`). Only the orchestrator and worker assets were published.
+- **IAM prompt:** for `TennisDev-App` only, one statement shown as `-` and `+`: the worker role's DynamoDB statement,
+  actions `PutItem` and `Query` → `PutItem`, `Query` and `UpdateItem`, same resource, no condition. Nothing else was
+  listed. In S05 the prompt was approved before it was checked against §7; it matched, but check it first.
+- **Physical names** are recorded in S05 task 9.2. The dev worker function is
+  `TennisDev-App-NotificationEngineWorkerFunction868C-41ZsZIv9w3qE`.
+- **Worker durations** come from the worker's `AWS/Lambda` `Duration` metric, Maximum statistic, 60-second period
+  (S05 design D27), not from `platform.report` records (see the log bullet above). For one evening's release window,
+  run from `infrastructure/`:
+
+  ```sh
+  aws-vault exec tennis -- aws cloudwatch get-metric-statistics --namespace AWS/Lambda --metric-name Duration \
+    --dimensions Name=FunctionName,Value=TennisDev-App-NotificationEngineWorkerFunction868C-41ZsZIv9w3qE \
+    --statistics Maximum --period 60 \
+    --start-time <YYYY-MM-DD>T22:00:00Z --end-time <YYYY-MM-DD>T22:50:00Z --region eu-west-2
+  ```
+
+  The times are UTC: London is UTC in winter, so the example covers 22:00–22:50 London; in summer (BST) use
+  `21:00:00Z` and `21:50:00Z`. Expect `Unit` `Milliseconds`, a datapoint in the minute of each of the 22:00, 22:05,
+  22:15, 22:30 and 22:45 runs (or the minute after), and every `Maximum` at most 20,000 ms, 10 s below the worker's
+  30 s timeout (R14.4). The Maximums then replace the 5 s estimate in §6.4's worker cost flag.
+- **Deferred checks (S05 tasks 9.3 to 9.6), still to run:**
+  - **Release-window runs (9.3, R14.3):** after 22:45 London, the orchestrator log group holds a `court checks
+    queued` line with `courtsQueued` 3 for each of 22:00, 22:05, 22:15, 22:30 and 22:45, and none for 22:10, 22:20,
+    22:25, 22:35, 22:40, 22:50 or 22:55 (filter `'{ $.message = "court checks queued" }'`).
+  - **Worker lines, durations and a closed slot (9.4, R14.4, R14.5):** the 22:00 run logs one `court checked` line
+    per court, each with all 7 dates and `slotsClosed`, and no failed or skipped line; the `Duration` command above;
+    then a run with `slotsClosed` of 1 or more, and one CourtAvailability item from it with `available` false and an
+    `updatedAt` inside that run.
+  - **DLQ redrive (9.5, R14.6):** send `{"courtId":"no-such-court"}` to `CourtCheckQueue`; within 20 minutes the
+    worker logs 5 `court check failed` lines for its message ID, about 3 minutes apart, and the message is in
+    `CourtCheckDlq`; then purge the DLQ. One such message was already sent at 21:03 London on 2026-12-27
+    (`MessageId` `c75b1f3b-27f6-46ff-b0b3-96e378ad7021`), but its failure lines and its arrival in the DLQ weren't
+    recorded. It may still be in `CourtCheckDlq` (14 days from the send, so until about 2027-01-10), and the worker
+    logs keep its failure lines for a month. Read the DLQ count before sending another message, because the check
+    expects exactly 1 before the purge.
+  - **Failure queues and trigger (9.6, R14.7, R14.8):** after the purge, `CourtCheckDlq`, `ScheduleDlq` and
+    `StreamHandlerFailures` each report `ApproximateNumberOfMessages` 0, and `npm run trigger:dev` exits 0 with
+    `courtsQueued` 3 and `slotsClosed` on each `court checked` line.
+
 **CI (later):** GitHub Actions with OIDC (`aws-actions/configure-aws-credentials`, `role-to-assume`). Use no stored
 keys, and a trust policy limited to this repo and branch. Pull requests run tests, `synth --strict` and `diff`. A push
 to `main` runs the deploy.
@@ -875,7 +1000,7 @@ prices weren't checked separately.
 
 | Service | Expected | Basis |
 |---|---|---|
-| Lambda | $0 | Well inside 400,000 GB-seconds a month at 3 courts (§6.4 cost flag) |
+| Lambda | $0 | At 3 courts the worker uses about 7,800 GB-seconds a month at the design's 5 s estimate and at most about 46,600 if every check hit the 30 s timeout, inside the 400,000 free (§6.4 cost flag, an estimate until the S05 `Duration` measurement). The orchestrator's ~2,100 invocations a month are inside the 1 million free. |
 | DynamoDB | < $0.50 | On-demand, small items; PITR on a table of a few KB. S04's three tables take no requests until S06 and S07 wire them, so in dev they cost only PITR on an empty UserPreferences (under $0.01). |
 | Cognito (Essentials) | $0 | 10,000 monthly active users free |
 | HTTP API | $0, then pennies | 1 million calls a month free for 12 months, then $1 per million |
@@ -898,9 +1023,17 @@ Lambda is free. The dev stage's estimate stays at about $0–$0.30 a month. Chec
 the S02 deploy (from 2027-01-02) and record the real figure here. Each later queue with a mapping (user-notification
 in S06) adds its own idle polling.
 
+**Better load (S05).** Better's API is free to call, so the load costs nothing in AWS, but it is the main external
+effect of polling. Each run makes 21 requests (7 dates × 3 courts), with up to 14 in flight at once (2 workers × 7
+parallel dates). At 69 runs a day the dev stage makes about 1,450 requests a day, the same as the legacy stack. A
+prod deploy alongside both would add about 1,450 more until the legacy stack is removed (cut-over, §10). Nothing
+throttles the requests; §6.4 describes what happens if Better throttles.
+
 **Things that would break the £5 budget, each kept out or gated:**
-- **Worker duration at many courts** (§6.4): about 8 courts fit the free tier at 256 MB. Gate any increase on parallel
-  date fetching and a fresh estimate.
+- **Worker duration at many courts** (§6.4): S05 fetches the 7 dates in parallel. On the estimate, about 25 courts
+  fit the free tier at 256 MB even if every check ran to the 30 s timeout, and about 150 at 5 s a check. `COURT_LIMIT`
+  (8) fails a unit test before the catalogue can grow past it; redo the estimate, from measured `Duration` Maximums,
+  before raising it.
 - **WAF on pay-as-you-go** (~$5+ a month).
 - **GuardDuty** (unpredictable).
 - **Cognito Plus**.

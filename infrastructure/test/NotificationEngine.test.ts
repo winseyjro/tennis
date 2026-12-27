@@ -1,5 +1,6 @@
 // Tests for the NotificationEngine construct and its place in AppStack: Requirements 1.1–1.5, 12.1–12.8, 13.2, 13.3
-// (design D2, D22, D23, D29; INFRASTRUCTURE.md §6.4, §7, §8, §9).
+// (design D2, D22, D23, D29; INFRASTRUCTURE.md §6.4, §7, §8, §9). Blocks prefixed S05 use 05-court-polling's
+// requirement numbers (R1, R9, R10; S05 design D1, D16, D19).
 //
 // Two builds keep the number of bundling synths small (each build runs esbuild for the three functions):
 // - The construct in a plain app: a real StatefulStack for the table and a bare stack holding only the
@@ -41,6 +42,7 @@ const TABLE_ID = "DataTablesCourtAvailabilityDAB38167";
 
 const ENTRYPOINTS_DIR: string = path.join(REPO_ROOT, "backend", "src", "entrypoints");
 const ENV_MODULE: string = path.join(REPO_ROOT, "backend", "src", "config", "env.ts");
+const WORKER_HANDLER_MODULE: string = path.join(ENTRYPOINTS_DIR, "engine", "createWorkerHandler.ts");
 
 const XRAY_STATEMENT: Statement = {
   Action: ["xray:PutTelemetryRecords", "xray:PutTraceSegments"],
@@ -84,7 +86,7 @@ interface FunctionCase {
 
 const FUNCTIONS: readonly FunctionCase[] = [
   { id: "Orchestrator", entryName: "engine/orchestrator", timeout: 10, envSchema: "OrchestratorEnv" },
-  { id: "Worker", entryName: "engine/worker", timeout: 180, envSchema: "WorkerEnv" },
+  { id: "Worker", entryName: "engine/worker", timeout: 30, envSchema: "WorkerEnv" },
   { id: "StreamHandler", entryName: "engine/stream-handler", timeout: 10, envSchema: undefined },
 ];
 
@@ -142,6 +144,13 @@ function queueLogicalId(engine: NotificationEngine, id: QueueId): string {
 
 function ofType(build: EngineBuild, type: string): Array<[string, CfnResource]> {
   return Object.entries(build.resources).filter(([, r]: [string, CfnResource]) => r.Type === type);
+}
+
+/** A schedule's properties, found by construct ID, so the checks don't depend on how many schedules exist. */
+function scheduleProps(build: EngineBuild, id: "Every15Minutes" | "ReleaseWindow"): Json {
+  const found = build.resources[logicalId(child(build.engine, id, Schedule))] as CfnResource;
+  expect(found.Type).toBe("AWS::Scheduler::Schedule");
+  return found.Properties;
 }
 
 /** Replaces each Fn::GetStackOutput (a weak reference) with the Stateful output's value, checking the stack name. */
@@ -207,6 +216,78 @@ function envSchemaKeys(schemaName: string): string[] {
   visit(source);
   if (keys === undefined || keys.length === 0) throw new Error(`${schemaName} not found in ${ENV_MODULE}`);
   return keys;
+}
+
+/**
+ * The numeric value of `export const <name> = <literal>;` in a backend file, read with the TypeScript parser for the
+ * same reason as envSchemaKeys (S05 D16): a change to the backend constant or to the queue values fails this suite.
+ */
+function exportedNumber(file: string, name: string): number {
+  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.ES2022, true);
+  let value: number | undefined;
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    const exported = statement.modifiers?.some((m: ts.ModifierLike) => m.kind === ts.SyntaxKind.ExportKeyword);
+    for (const d of statement.declarationList.declarations) {
+      if (exported === true && ts.isIdentifier(d.name) && d.name.text === name && d.initializer !== undefined) {
+        if (ts.isNumericLiteral(d.initializer)) value = Number(d.initializer.text.replace(/_/g, ""));
+      }
+    }
+  }
+  if (value === undefined || !Number.isInteger(value) || value <= 0) {
+    throw new Error(`no exported positive integer ${name} in ${file}`);
+  }
+  return value;
+}
+
+/**
+ * The values a cron field matches between min and max. Covers only the syntax this test needs (S05 R1.4): `*`, `n`,
+ * `a-b`, `a/b` (from a to max), `*` or `a-b` with `/b`, and comma lists of those. Anything else throws, so an
+ * expression the matcher can't read fails instead of matching nothing.
+ */
+function cronFieldValues(field: string, min: number, max: number): Set<number> {
+  const int = (text: string): number => {
+    if (!/^\d+$/.test(text)) throw new Error(`unsupported cron field "${field}"`);
+    return Number(text);
+  };
+  const values = new Set<number>();
+  for (const part of field.split(",")) {
+    const [range = "", stepText, ...rest] = part.split("/");
+    if (rest.length > 0) throw new Error(`unsupported cron field "${field}"`);
+    const step = stepText === undefined ? 1 : int(stepText);
+    if (step < 1) throw new Error(`unsupported cron field "${field}"`);
+    let low: number;
+    let high: number;
+    if (range === "*") {
+      [low, high] = [min, max];
+    } else if (range.includes("-")) {
+      const [a = "", b = ""] = range.split("-");
+      [low, high] = [int(a), int(b)];
+    } else {
+      low = int(range);
+      high = stepText === undefined ? low : max;
+    }
+    if (low < min || high > max || low > high) throw new Error(`cron field "${field}" is out of range`);
+    for (let v = low; v <= high; v += step) values.add(v);
+  }
+  return values;
+}
+
+/** London times of day ("HH:MM") an EventBridge Scheduler cron expression fires at, for one that runs every day. */
+function cronTimesOfDay(expression: string): Set<string> {
+  const match = /^cron\((.+)\)$/.exec(expression);
+  if (match === null) throw new Error(`not a cron expression: ${expression}`);
+  const [minute = "", hour = "", ...dayFields] = (match[1] as string).split(" ");
+  // Day of month, month, day of week, year: every day, so the minute and hour fields decide every run.
+  expect(dayFields).toEqual(["*", "*", "?", "*"]);
+  const minutes = cronFieldValues(minute, 0, 59);
+  const hours = cronFieldValues(hour, 0, 23);
+  const times = new Set<string>();
+  for (let m = 0; m < 24 * 60; m += 1) {
+    const [h, mm] = [Math.floor(m / 60), m % 60];
+    if (hours.has(h) && minutes.has(mm)) times.add(`${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`);
+  }
+  return times;
 }
 
 const savedCdkDocker: string | undefined = process.env.CDK_DOCKER;
@@ -327,17 +408,21 @@ describe("NotificationEngine (construct in a bare stack)", () => {
     let roleId: string;
 
     beforeAll(() => {
-      const schedules = ofType(build, "AWS::Scheduler::Schedule");
-      expect(schedules).toHaveLength(1);
-      schedule = (schedules[0] as [string, CfnResource])[1].Properties;
+      // Found by construct ID: S05 adds ReleaseWindow next to it (S05 R13.9).
+      const found = build.resources[logicalId(child(build.engine, "Every15Minutes", Schedule))] as CfnResource;
+      expect(found.Type).toBe("AWS::Scheduler::Schedule");
+      schedule = found.Properties;
       const target = schedule["Target"] as { RoleArn: { "Fn::GetAtt": [string, string] } };
       roleId = target.RoleArn["Fn::GetAtt"][0];
     });
 
     it("is the Every15Minutes schedule", () => {
-      expect(ofType(build, "AWS::Scheduler::Schedule").map(([id]: [string, CfnResource]) => id)).toEqual([
-        logicalId(child(build.engine, "Every15Minutes", Schedule)),
-      ]);
+      expect(ofType(build, "AWS::Scheduler::Schedule").map(([id]: [string, CfnResource]) => id).sort()).toEqual(
+        [
+          logicalId(child(build.engine, "Every15Minutes", Schedule)),
+          logicalId(child(build.engine, "ReleaseWindow", Schedule)),
+        ].sort(),
+      );
     });
 
     it("R1.1 fires every 15 minutes 07:00–21:45 and 23:00–23:45 London time, on time, in the default group", () => {
@@ -407,12 +492,96 @@ describe("NotificationEngine (construct in a bare stack)", () => {
     });
   });
 
+  describe("S05 R1.2 / R1.3 ReleaseWindow schedule", () => {
+    let every15RoleArn: unknown;
+
+    beforeAll(() => {
+      every15RoleArn = (scheduleProps(build, "Every15Minutes")["Target"] as Json)["RoleArn"];
+    });
+
+    it("the engine has exactly two schedules", () => {
+      expect(ofType(build, "AWS::Scheduler::Schedule")).toHaveLength(2);
+    });
+
+    it("R1.2 fires at minutes 0, 5, 15, 30 and 45 of 22:00 London time, on time, in the default group", () => {
+      // An exact property list rules out a Name and a GroupName, as for Every15Minutes.
+      expect(scheduleProps(build, "ReleaseWindow")).toEqual({
+        FlexibleTimeWindow: { Mode: "OFF" },
+        ScheduleExpression: "cron(0,5,15,30,45 22 * * ? *)",
+        ScheduleExpressionTimezone: "Europe/London",
+        State: "ENABLED",
+        Target: expect.anything(), // checked in the next case
+      });
+    });
+
+    it("R1.3 invokes the Orchestrator with { scheduledTime }, 2 retries within 600 s, then ScheduleDlq, with Every15Minutes's role", () => {
+      const { Input, ...target } = scheduleProps(build, "ReleaseWindow")["Target"] as Json;
+      expect(JSON.parse(String(Input))).toEqual({ scheduledTime: "<aws.scheduler.scheduled-time>" });
+      expect(target).toEqual({
+        Arn: getAtt(fnLogicalId(build.engine, "Orchestrator"), "Arn"),
+        DeadLetterConfig: { Arn: getAtt(queueLogicalId(build.engine, "ScheduleDlq"), "Arn") },
+        RetryPolicy: { MaximumEventAgeInSeconds: 600, MaximumRetryAttempts: 2 },
+        RoleArn: every15RoleArn,
+      });
+    });
+
+    it("R1.3 the shared scheduler role keeps exactly two statements (both targets' grants merge, D19)", () => {
+      const roleArn = (scheduleProps(build, "ReleaseWindow")["Target"] as Json)["RoleArn"] as {
+        "Fn::GetAtt": [string, string];
+      };
+      expect(roleArn).toEqual(every15RoleArn);
+      expect(rolePolicyStatements(build, roleArn["Fn::GetAtt"][0])).toHaveLength(2);
+    });
+  });
+
+  describe("S05 R1.4 the two schedules' London times", () => {
+    // Every quarter hour 07:00–21:45 and 23:00–23:45, plus 22:00, 22:05, 22:15, 22:30 and 22:45.
+    const EXPECTED: readonly string[] = [
+      ...[7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23].flatMap((h: number) =>
+        ["00", "15", "30", "45"].map((m: string) => `${String(h).padStart(2, "0")}:${m}`),
+      ),
+      "22:00",
+      "22:05",
+      "22:15",
+      "22:30",
+      "22:45",
+    ].sort();
+    let every15: Set<string>;
+    let releaseWindow: Set<string>;
+
+    beforeAll(() => {
+      every15 = cronTimesOfDay(String(scheduleProps(build, "Every15Minutes")["ScheduleExpression"]));
+      releaseWindow = cronTimesOfDay(String(scheduleProps(build, "ReleaseWindow")["ScheduleExpression"]));
+    });
+
+    it("together fire at exactly the 69 expected times of day", () => {
+      expect(EXPECTED).toHaveLength(69);
+      expect([...new Set([...every15, ...releaseWindow])].sort()).toEqual(EXPECTED);
+    });
+
+    it("never fire in the same minute", () => {
+      expect([...every15].filter((t: string) => releaseWindow.has(t))).toEqual([]);
+    });
+  });
+
+  describe("S05 R1.6 ScheduleDlq's AwsSolutions-SQS3 acknowledgement", () => {
+    it("names both schedules in its reason", () => {
+      const acks = acknowledgements(build.engine).filter(
+        (a: Acknowledgement) => a.id === "AwsSolutions-SQS3" && withoutResource(a.path).endsWith("/ScheduleDlq"),
+      );
+      expect(acks).toHaveLength(1);
+      const reason = (acks[0] as Acknowledgement).reason;
+      expect(reason).toContain("Every15Minutes");
+      expect(reason).toContain("ReleaseWindow");
+    });
+  });
+
   describe("R12.2 / R12.3 queues (D29: §6.4 values kept)", () => {
     it("creates exactly four queues", () => {
       expect(ofType(build, "AWS::SQS::Queue")).toHaveLength(4);
     });
 
-    it("CourtCheckQueue: visibility 1,080 s, retention 1 h, redrive to CourtCheckDlq after 5 receives, SSE", () => {
+    it("CourtCheckQueue: visibility 180 s, retention 1 h, redrive to CourtCheckDlq after 5 receives, SSE", () => {
       const queue = build.resources[queueLogicalId(build.engine, "CourtCheckQueue")] as CfnResource;
       expect(queue.Properties).toEqual({
         MessageRetentionPeriod: 3600,
@@ -421,7 +590,7 @@ describe("NotificationEngine (construct in a bare stack)", () => {
           maxReceiveCount: 5,
         },
         SqsManagedSseEnabled: true,
-        VisibilityTimeout: 1080,
+        VisibilityTimeout: 180,
       });
     });
 
@@ -469,6 +638,52 @@ describe("NotificationEngine (construct in a bare stack)", () => {
         },
         Queues: [{ Ref: queueId }],
       });
+    });
+  });
+
+  describe("S05 R9.1–R9.5 a court check that keeps failing reaches CourtCheckDlq (D1)", () => {
+    let queue: Json;
+    let redrive: { deadLetterTargetArn: unknown; maxReceiveCount: unknown };
+    let visibilitySeconds: number;
+    let workerTimeoutSeconds: number;
+
+    beforeAll(() => {
+      queue = (build.resources[queueLogicalId(build.engine, "CourtCheckQueue")] as CfnResource).Properties;
+      redrive = queue["RedrivePolicy"] as typeof redrive;
+      visibilitySeconds = queue["VisibilityTimeout"] as number;
+      workerTimeoutSeconds = (build.resources[fnLogicalId(build.engine, "Worker")] as CfnResource).Properties[
+        "Timeout"
+      ] as number;
+      expect(typeof visibilitySeconds).toBe("number");
+      expect(typeof workerTimeoutSeconds).toBe("number");
+    });
+
+    it("R9.1 CourtCheckQueue's visibility timeout is at least 6 × the Worker's timeout", () => {
+      expect(visibilitySeconds).toBeGreaterThanOrEqual(6 * workerTimeoutSeconds);
+    });
+
+    it("R9.2 CourtCheckQueue redrives to CourtCheckDlq with maxReceiveCount 5", () => {
+      expect(redrive).toEqual({
+        deadLetterTargetArn: getAtt(queueLogicalId(build.engine, "CourtCheckDlq"), "Arn"),
+        maxReceiveCount: 5,
+      });
+    });
+
+    it("R9.3 (maxReceiveCount − 1) × visibility is less than the worker's STALE_AGE_MS, so every receive is fresh", () => {
+      // Read from createWorkerHandler.ts (D16): a skipped 5th receive would succeed and hide the failure.
+      const staleAgeMs = exportedNumber(WORKER_HANDLER_MODULE, "STALE_AGE_MS");
+      expect(((redrive.maxReceiveCount as number) - 1) * visibilitySeconds * 1000).toBeLessThan(staleAgeMs);
+    });
+
+    it("R9.4 CourtCheckQueue's retention is longer than maxReceiveCount × visibility", () => {
+      const retentionSeconds = queue["MessageRetentionPeriod"] as number;
+      expect(typeof retentionSeconds).toBe("number");
+      expect(retentionSeconds).toBeGreaterThan((redrive.maxReceiveCount as number) * visibilitySeconds);
+    });
+
+    it("R9.5 CourtCheckDlq keeps its 14-day retention", () => {
+      const dlq = (build.resources[queueLogicalId(build.engine, "CourtCheckDlq")] as CfnResource).Properties;
+      expect(dlq["MessageRetentionPeriod"]).toBe(14 * 24 * 60 * 60);
     });
   });
 
@@ -554,14 +769,18 @@ describe("NotificationEngine (construct in a bare stack)", () => {
       );
     });
 
-    it("Worker: X-Ray, Query and PutItem on the table ARN only (no index/*), and its event source's consume actions", () => {
-      // UpdateItem arrives with AP-03 in S05. The table has no GSI, so table.grant adds no index ARN (§12 item 12).
+    it("Worker: X-Ray, Query, PutItem and UpdateItem on the table ARN only (no index/*), and its event source's consume actions", () => {
+      // UpdateItem is AP-03 (S05 R10.3). The table has no GSI, so table.grant adds no index ARN (§12 item 12).
       const roleId = functionRoleId(build, fnLogicalId(build.engine, "Worker"));
       const statements = rolePolicyStatements(build, roleId);
       expect(statements).toEqual(
         normalise([
           XRAY_STATEMENT,
-          { Action: ["dynamodb:PutItem", "dynamodb:Query"], Effect: "Allow", Resource: getAtt(TABLE_ID, "Arn") },
+          {
+            Action: ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"],
+            Effect: "Allow",
+            Resource: getAtt(TABLE_ID, "Arn"),
+          },
           {
             Action: [
               "sqs:ChangeMessageVisibility",
@@ -613,6 +832,36 @@ describe("NotificationEngine (construct in a bare stack)", () => {
 
     it("adds no resource-based Lambda permission: Scheduler uses its role and the mappings use the function roles", () => {
       expect(ofType(build, "AWS::Lambda::Permission")).toEqual([]);
+    });
+  });
+
+  describe("S05 R10.3 worker permissions", () => {
+    it("the Worker's policy has exactly three statements, one of them DynamoDB PutItem, Query and UpdateItem on the table ARN, and no index/ resource", () => {
+      const statements = rolePolicyStatements(build, functionRoleId(build, fnLogicalId(build.engine, "Worker")));
+      expect(statements).toHaveLength(3);
+      const dynamo = statements.filter((s: Statement) => (s.Action as string[]).some((a) => a.startsWith("dynamodb:")));
+      expect(dynamo).toEqual([
+        {
+          Action: ["dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem"],
+          Effect: "Allow",
+          Resource: getAtt(TABLE_ID, "Arn"),
+        },
+      ]);
+      expect(JSON.stringify(statements)).not.toContain("index/");
+    });
+  });
+
+  describe("S05 R10.5 no new function, queue, table, event source mapping or role", () => {
+    it.each([
+      ["AWS::Lambda::Function", 3],
+      ["AWS::SQS::Queue", 4],
+      ["AWS::DynamoDB::GlobalTable", 0],
+      ["AWS::DynamoDB::Table", 0],
+      ["AWS::Lambda::EventSourceMapping", 2],
+      // Three function roles and the scheduler role, which both schedules share.
+      ["AWS::IAM::Role", 4],
+    ] as const)("the engine holds %s × %d", (type: string, count: number) => {
+      expect(ofType(build, type)).toHaveLength(count);
     });
   });
 
@@ -741,6 +990,11 @@ describe("buildApp(config.ts stages): NotificationEngine in AppStack", () => {
     const sqs3 = acks.filter((a: Acknowledgement) => a.id === "AwsSolutions-SQS3");
     expect(sqs3).toHaveLength(2);
     for (const ack of sqs3) expect(ack.reason).toMatch(/fail|dead-letter|DLQ/i);
+    // ScheduleDlq takes both schedules' failed invokes (S05 R1.6).
+    const scheduleDlqAcks = sqs3.filter((a: Acknowledgement) => withoutResource(a.path).endsWith("/ScheduleDlq"));
+    expect(scheduleDlqAcks).toHaveLength(1);
+    expect((scheduleDlqAcks[0] as Acknowledgement).reason).toContain("Every15Minutes");
+    expect((scheduleDlqAcks[0] as Acknowledgement).reason).toContain("ReleaseWindow");
     const schedulerStar = acks.filter((a: Acknowledgement) => /^AwsSolutions-IAM5\[Resource::<.+\.Arn>:\*\]$/.test(a.id));
     expect(schedulerStar).toHaveLength(1);
     expect((schedulerStar[0] as Acknowledgement).reason).toMatch(/version|alias/i);
