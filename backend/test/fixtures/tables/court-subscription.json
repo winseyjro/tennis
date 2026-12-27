@@ -1,0 +1,20 @@
+{
+  "KeySchema": [
+    { "AttributeName": "courtDayHour", "KeyType": "HASH" },
+    { "AttributeName": "userId", "KeyType": "RANGE" }
+  ],
+  "AttributeDefinitions": [
+    { "AttributeName": "courtDayHour", "AttributeType": "S" },
+    { "AttributeName": "userId", "AttributeType": "S" }
+  ],
+  "GlobalSecondaryIndexes": [
+    {
+      "IndexName": "SubscriptionsByUser",
+      "KeySchema": [
+        { "AttributeName": "userId", "KeyType": "HASH" },
+        { "AttributeName": "courtDayHour", "KeyType": "RANGE" }
+      ],
+      "Projection": { "ProjectionType": "KEYS_ONLY" }
+    }
+  ]
+}

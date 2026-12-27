@@ -15,7 +15,10 @@ export type StreamFixture =
   | "stream-modify-open-spaces-changed"
   | "stream-remove-ttl"
   | "stream-insert-no-new-image"
-  | "stream-insert-invalid-image";
+  | "stream-insert-invalid-image"
+  | "preferences-insert"
+  | "preferences-modify"
+  | "preferences-remove";
 
 const EVENTS_DIR: string = join(__dirname, "../../../../fixtures/events");
 

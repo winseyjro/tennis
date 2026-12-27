@@ -494,7 +494,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "4fb582c8d1912db235bf8279e6a557a0f45707340257736443194304327c2647.zip",
+          "S3Key": "4046a0fa5a974831b1d8bbd50f40b3aba81d641dd77491ac0324d7e686bf4a17.zip",
         },
         "Environment": {
           "Variables": {
@@ -671,7 +671,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "8080afc9e50faf181bde9426babe619ae8a96cbd3374c83c110dc8cf00d76fdb.zip",
+          "S3Key": "e639b5715dc80f50d8425ded000a6d24bcfc3300764b7df402ef49257cacfa51.zip",
         },
         "Environment": {
           "Variables": {
@@ -930,6 +930,133 @@ exports[`R8.4 stack template snapshots TennisDev-Stateful 1`] = `
         "TimeToLiveSpecification": {
           "AttributeName": "ttl",
           "Enabled": true,
+        },
+      },
+      "Type": "AWS::DynamoDB::GlobalTable",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "DataTablesCourtSubscriptionC9E73F90": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "courtDayHour",
+            "AttributeType": "S",
+          },
+          {
+            "AttributeName": "userId",
+            "AttributeType": "S",
+          },
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "GlobalSecondaryIndexes": [
+          {
+            "IndexName": "SubscriptionsByUser",
+            "KeySchema": [
+              {
+                "AttributeName": "userId",
+                "KeyType": "HASH",
+              },
+              {
+                "AttributeName": "courtDayHour",
+                "KeyType": "RANGE",
+              },
+            ],
+            "Projection": {
+              "ProjectionType": "KEYS_ONLY",
+            },
+          },
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "courtDayHour",
+            "KeyType": "HASH",
+          },
+          {
+            "AttributeName": "userId",
+            "KeyType": "RANGE",
+          },
+        ],
+        "Replicas": [
+          {
+            "DeletionProtectionEnabled": false,
+            "GlobalSecondaryIndexes": [
+              {
+                "IndexName": "SubscriptionsByUser",
+              },
+            ],
+            "Region": "eu-west-2",
+          },
+        ],
+      },
+      "Type": "AWS::DynamoDB::GlobalTable",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "DataTablesNotificationHistory5A18C1D8": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "userId",
+            "AttributeType": "S",
+          },
+          {
+            "AttributeName": "sentAt",
+            "AttributeType": "S",
+          },
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "KeySchema": [
+          {
+            "AttributeName": "userId",
+            "KeyType": "HASH",
+          },
+          {
+            "AttributeName": "sentAt",
+            "KeyType": "RANGE",
+          },
+        ],
+        "Replicas": [
+          {
+            "DeletionProtectionEnabled": false,
+            "Region": "eu-west-2",
+          },
+        ],
+        "TimeToLiveSpecification": {
+          "AttributeName": "ttl",
+          "Enabled": true,
+        },
+      },
+      "Type": "AWS::DynamoDB::GlobalTable",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "DataTablesUserPreferencesE5A02176": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "userId",
+            "AttributeType": "S",
+          },
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "KeySchema": [
+          {
+            "AttributeName": "userId",
+            "KeyType": "HASH",
+          },
+        ],
+        "Replicas": [
+          {
+            "DeletionProtectionEnabled": false,
+            "PointInTimeRecoverySpecification": {
+              "PointInTimeRecoveryEnabled": true,
+            },
+            "Region": "eu-west-2",
+          },
+        ],
+        "StreamSpecification": {
+          "StreamViewType": "NEW_AND_OLD_IMAGES",
         },
       },
       "Type": "AWS::DynamoDB::GlobalTable",
@@ -1413,7 +1540,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "4fb582c8d1912db235bf8279e6a557a0f45707340257736443194304327c2647.zip",
+          "S3Key": "4046a0fa5a974831b1d8bbd50f40b3aba81d641dd77491ac0324d7e686bf4a17.zip",
         },
         "Environment": {
           "Variables": {
@@ -1590,7 +1717,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "8080afc9e50faf181bde9426babe619ae8a96cbd3374c83c110dc8cf00d76fdb.zip",
+          "S3Key": "e639b5715dc80f50d8425ded000a6d24bcfc3300764b7df402ef49257cacfa51.zip",
         },
         "Environment": {
           "Variables": {
@@ -1849,6 +1976,133 @@ exports[`R8.4 stack template snapshots TennisProd-Stateful 1`] = `
         "TimeToLiveSpecification": {
           "AttributeName": "ttl",
           "Enabled": true,
+        },
+      },
+      "Type": "AWS::DynamoDB::GlobalTable",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "DataTablesCourtSubscriptionC9E73F90": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "courtDayHour",
+            "AttributeType": "S",
+          },
+          {
+            "AttributeName": "userId",
+            "AttributeType": "S",
+          },
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "GlobalSecondaryIndexes": [
+          {
+            "IndexName": "SubscriptionsByUser",
+            "KeySchema": [
+              {
+                "AttributeName": "userId",
+                "KeyType": "HASH",
+              },
+              {
+                "AttributeName": "courtDayHour",
+                "KeyType": "RANGE",
+              },
+            ],
+            "Projection": {
+              "ProjectionType": "KEYS_ONLY",
+            },
+          },
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "courtDayHour",
+            "KeyType": "HASH",
+          },
+          {
+            "AttributeName": "userId",
+            "KeyType": "RANGE",
+          },
+        ],
+        "Replicas": [
+          {
+            "DeletionProtectionEnabled": true,
+            "GlobalSecondaryIndexes": [
+              {
+                "IndexName": "SubscriptionsByUser",
+              },
+            ],
+            "Region": "eu-west-2",
+          },
+        ],
+      },
+      "Type": "AWS::DynamoDB::GlobalTable",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "DataTablesNotificationHistory5A18C1D8": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "userId",
+            "AttributeType": "S",
+          },
+          {
+            "AttributeName": "sentAt",
+            "AttributeType": "S",
+          },
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "KeySchema": [
+          {
+            "AttributeName": "userId",
+            "KeyType": "HASH",
+          },
+          {
+            "AttributeName": "sentAt",
+            "KeyType": "RANGE",
+          },
+        ],
+        "Replicas": [
+          {
+            "DeletionProtectionEnabled": true,
+            "Region": "eu-west-2",
+          },
+        ],
+        "TimeToLiveSpecification": {
+          "AttributeName": "ttl",
+          "Enabled": true,
+        },
+      },
+      "Type": "AWS::DynamoDB::GlobalTable",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "DataTablesUserPreferencesE5A02176": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "userId",
+            "AttributeType": "S",
+          },
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "KeySchema": [
+          {
+            "AttributeName": "userId",
+            "KeyType": "HASH",
+          },
+        ],
+        "Replicas": [
+          {
+            "DeletionProtectionEnabled": true,
+            "PointInTimeRecoverySpecification": {
+              "PointInTimeRecoveryEnabled": true,
+            },
+            "Region": "eu-west-2",
+          },
+        ],
+        "StreamSpecification": {
+          "StreamViewType": "NEW_AND_OLD_IMAGES",
         },
       },
       "Type": "AWS::DynamoDB::GlobalTable",

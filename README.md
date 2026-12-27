@@ -25,8 +25,10 @@ The repository is being rebuilt to a new design, one Kiro spec at a time
 - **New design:** npm workspaces (`backend`, `infrastructure`, `packages/*`) with shared TypeScript, ESLint, Jest and
   dependency-cruiser settings. Since S02 the new CDK app deploys a walking skeleton to dev: `TennisDev-Stateful` holds
   the CourtAvailability table and `TennisDev-App` the notification engine (schedule, orchestrator, court-check queue
-  and its DLQ, worker, stream handler) for two Better courts, `highbury-tennis` and `tennis-court-outdoor`. It sends
-  no notifications yet; the other features move across in later specs. See [Workspaces](#workspaces).
+  and its DLQ, worker, stream handler) for two Better courts, `highbury-tennis` and `tennis-court-outdoor`. Since S04
+  `TennisDev-Stateful` also holds the UserPreferences, CourtSubscription and NotificationHistory tables, which no
+  Lambda uses yet. It sends no notifications yet; the other features move across in later specs. See
+  [Workspaces](#workspaces).
 
 The target design is the [component diagram](./docs/architecture/component-architecture.drawio) together with
 [docs/architecture/](./docs/architecture/). The root `SPEC.md` and `ARCHITECTURE.md` are out of date and describe the
@@ -79,7 +81,7 @@ tennis_app/
 │       ├── stacks/          # StatefulStack, AppStack, AccountStack
 │       ├── constructs/
 │       │   ├── TennisFunction.ts      # shared Lambda defaults
-│       │   ├── DataTables.ts          # CourtAvailability table (StatefulStack)
+│       │   ├── DataTables.ts          # CourtAvailability, UserPreferences, CourtSubscription, NotificationHistory (StatefulStack)
 │       │   └── NotificationEngine.ts  # schedule, orchestrator, queues, worker, stream handler (AppStack)
 │       └── aspects/RequireRetention.ts   # fails synth on unretained logs or prod tables
 ├── legacy/

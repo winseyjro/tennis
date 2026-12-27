@@ -1,11 +1,14 @@
 # Data model and access patterns
 
-> **Status:** partly built. S02 (`02-walking-skeleton`) built and deployed the CourtAvailability table (§3.3) with
-> AP-01 and AP-02. S03 (`03-domain-model`) defined the domain types and ports for UserPreferences, CourtSubscription
-> and NotificationHistory (§3.1, §3.2, §3.4), tested against in-memory fakes. Their DynamoDB adapters and tables, and
-> AP-03 and AP-06 on CourtAvailability, arrive in S04; the rest of this document is still the proposed design. Goes
-> with [`component-architecture.drawio`](./component-architecture.drawio).
-> **Last updated:** December 2026 (S03)
+> **Status:** tables and adapters built; most patterns not yet called. S02 (`02-walking-skeleton`) built and deployed
+> the CourtAvailability table (§3.3) with AP-01 and AP-02. S03 (`03-domain-model`) defined the domain types and ports,
+> tested against in-memory fakes. S04 (`04-persistence-adapters`) added the UserPreferences, CourtSubscription and
+> NotificationHistory tables (§3.1, §3.2, §3.4), deployed to dev on 2026-12-27, and a DynamoDB repository for every
+> pattern from AP-01 to AP-13, each passing the same contract tests as its fake on DynamoDB Local
+> (`backend/src/adapters/dynamodb/`). Only AP-01 and AP-02 run in a deployed Lambda. The worker starts calling AP-03
+> in S05, and S06 and S07 wire the rest, with their stream mappings (§5) and IAM grants. Goes with
+> [`component-architecture.drawio`](./component-architecture.drawio).
+> **Last updated:** December 2026 (S04)
 
 This document describes the four DynamoDB tables, every query the system runs against them, and why each one has its
 shape. If code and this document disagree, one of them is wrong: fix it, don't work around it.
@@ -156,7 +159,7 @@ What each user asked to be notified about. This is the only table holding data a
 | GSIs | none |
 | Stream | `NEW_AND_OLD_IMAGES` → subscription-sync λ |
 | TTL | off |
-| PITR | **on**. This is the only table that can't be rebuilt. It costs pennies at this size. |
+| PITR | **on**, in dev as well as prod. This is the only table that can't be rebuilt. It costs pennies at this size, and one setting keeps dev a faithful test of prod (S04 D10). |
 | Removal policy | `RETAIN` |
 | Read by | get-preferences λ (AP-09), notifier λ (AP-05) |
 | Written by | put-preferences λ only (AP-10) |
@@ -279,11 +282,11 @@ A per-user log of sent emails. It has two real read patterns: the user's history
 | | |
 |---|---|
 | Partition key | `userId` (S) |
-| Sort key | `sentAt` (S): ISO 8601, so sorting by string sorts by time |
+| Sort key | `sentAt` (S): ISO 8601 in exactly the `toISOString` form, so sorting by string sorts by time (see the range note below) |
 | GSIs | none |
 | Stream | off |
-| TTL | `ttl` = `sentAt` + 90 days |
-| PITR | off (confirm in §8) |
+| TTL | `ttl` = ⌊`sentAt` in epoch seconds⌋ + 90 days |
+| PITR | off. It's a 90-day log that expires anyway (§8 Q3). |
 | Removal policy | `RETAIN` |
 | Read by | list-notifications λ (AP-11), notifier λ (AP-07) |
 | Written by | notifier λ only (AP-08) |
@@ -310,6 +313,12 @@ A per-user log of sent emails. It has two real read patterns: the user's history
   "ttl": 1805883309
 }
 ```
+
+**`sentAt` range.** String order matches time order only for years 1970 to 9999. From year 10000, `toISOString`
+writes `+010000-…`, which sorts before `2026-…`, so AP-07 could return the wrong "latest" notification. Before about
+October 1969, `ttl` is negative and the item schema rejects it on read. Nothing guards against either case, because
+`sentAt` always comes from `clock.now()`, and a guard would change the port's documented behaviour and the fake for
+dates that can't occur (S04 D18). The adapter's property tests draw `sentAt` from 1970 to 9999.
 
 ---
 
@@ -400,9 +409,13 @@ sequenceDiagram
 ```
 Query  CourtSubscription
   KeyConditionExpression  courtDayHour = :key             :key = "highbury-tennis#0#10"
-  ProjectionExpression    userId
   (paginate on LastEvaluatedKey)
 ```
+The query reads whole items, with no `ProjectionExpression` (S04 D6). An item is two attributes of about 80 bytes,
+and DynamoDB charges a read by the size of the items it reads, not the size of the projection, so projecting `userId`
+would save nothing. Reading whole items lets the item schema check every row read (SOFTWARE_ARCHITECTURE.md §6.2
+rule 3).
+
 The key comes from the slot: `courtId`, the day of week of `date` (0 = Sunday), and the hour of `startTime`. A slot at
 `10:30` maps to hour `10`. `CourtDayHour.fromSlot` builds it with the same day and hour rules the notifier matches
 with (Conventions), so a user is queued exactly when the notifier would match the slot. One Query per distinct key in
@@ -543,13 +556,24 @@ sequenceDiagram
 
 ```
 UpdateItem  UserPreferences
-  Key               { userId: <jwt sub> }
-  UpdateExpression  SET courts = :c, dayTimeWindows = :w, active = :a,
-                        email = :email, name = :name, updatedAt = :now,
-                        createdAt = if_not_exists(createdAt, :now)
+  Key                       { userId: <jwt sub> }
+  UpdateExpression          SET #email = :email, [#name = :name,]               #name only when name is set
+                                #courts = :courts, #dayTimeWindows = :dayTimeWindows, #active = :active,
+                                #createdAt = if_not_exists(#createdAt, :updatedAt), #updatedAt = :updatedAt
+                            [REMOVE #name]                                      only when name is undefined
+  ExpressionAttributeNames  { "#email": "email", "#name": "name", … }           every attribute except userId
 ```
-This is an upsert, because the first save creates the item, so there's no `attribute_exists` guard. `email` and `name`
-come from JWT claims, not the body. Validation happens before the write, since this is the trust boundary
+This is an upsert, because the first save creates the item, so there's no condition at all. Three details of the
+built expression (S04 D5, `DynamoPreferencesRepository.ts`):
+- Every attribute goes through `ExpressionAttributeNames`, because `name` is a DynamoDB
+  [reserved word](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ReservedWords.html). Aliasing all
+  of them means the code needs no reserved-word list.
+- `createdAt` keeps the first save's time through `if_not_exists`. It reuses `:updatedAt`, which holds the same
+  instant on every save, because DynamoDB rejects a value placeholder the expression doesn't use.
+- When the user has no `name`, the update removes it. A `SET` alone would keep the previous save's `name`, and a save
+  must replace every field, as the fake does.
+
+`email` and `name` come from JWT claims, not the body. Validation happens before the write, since this is the trust boundary
 (`Preferences.create`, which reports every problem at once): at least one court and one window; court IDs in the
 catalogue (`backend/src/domain/courts/courts.ts`), with no repeats and at most `maxCourts`; integers with
 `0 ≤ day ≤ 6` and `0 ≤ hourStart < hourEnd ≤ 24`; no two windows on the same day sharing an hour; and courts ×
@@ -592,8 +616,9 @@ The cursor is base64url of the JSON of the table's primary key, `{"userId":"<uui
 is exactly `LastEvaluatedKey`. Before passing it back as `ExclusiveStartKey`, the repository checks that it decodes to
 exactly those two strings, with `sentAt` in `toISOString` form, and that `userId` is the caller's. Anything else is a
 `ValidationError` (400), so one user's cursor can't open another user's history (SOFTWARE_ARCHITECTURE.md §6.2
-rule 6). S03's in-memory fake (`backend/test/fakes/InMemoryNotificationRepository.ts`) uses this format, and S04's DynamoDB
-repository is to use the same one. The repository accepts page
+rule 6). S03's in-memory fake (`backend/test/fakes/InMemoryNotificationRepository.ts`) and S04's DynamoDB
+repository use this format, with the same checks in the same order and the same messages
+(`notification-history/notificationHistoryKeys.ts`). The repository accepts page
 limits of 1 to 100; the API always asks for 20. A full page can carry a cursor to an empty next page, as DynamoDB
 does.
 
@@ -633,11 +658,21 @@ preferences (see Notifying above), and the next save for that user cleans it up.
 BatchWriteItem  CourtSubscription                         (chunks of 25)
   PutRequest     { courtDayHour, userId }   for desired − actual
   DeleteRequest  { courtDayHour, userId }   for actual − desired
-  retry UnprocessedItems with exponential backoff
+  retry UnprocessedItems: at most 6 requests per chunk, full-jitter backoff
 ```
 `BatchWriteItem` is not atomic. Partial success is normal, and the unprocessed items are returned for retry. Both
 puts and deletes are idempotent, so a full re-run is also safe. The desired set is empty when the stream event is
 REMOVE or when `active = false`.
+
+As built (S04 D3 and D7). `DynamoSubscriptionRepository.apply` rejects a key that is in both lists before anything is
+sent, and drops repeats within a list, because `BatchWriteItem` rejects two requests for one key in a batch.
+`DynamoTable.batchWrite` then sends the puts, then the deletes, in chunks of 25, one chunk after another. A 200 reply
+can still carry `UnprocessedItems`, which the SDK's own retries don't cover, so only those requests are resent, after
+a wait of `random() × min(1000, 50 × 2^(attempt − 1))` ms. After the 6th request the chunk is given up and the call
+rejects, naming the table and how many requests were left. The longest wait per chunk is
+50 + 100 + 200 + 400 + 800 ms = 1.55 s, which S07 should allow for when it sets subscription-sync's timeout. Earlier
+chunks stay written and later ones aren't sent. The stream record then fails and is retried, and because the
+sync reconciles, the retry repairs whatever the failed attempt left.
 
 ```mermaid
 sequenceDiagram
@@ -734,6 +769,9 @@ The current code is `legacy/lambda/src/*`, deployed by `legacy/infrastructure/li
    **Answered (S03 D8): yes.** Saving rejects an empty `courts` list and an empty `dayTimeWindows` list. Pausing is
    `active: false`.
 3. **PITR on NotificationHistory.** Off is proposed, since it's a 90-day log. Do you want it recoverable?
+   **Answered (S04 D10, Q2): no.** PITR is off on NotificationHistory, CourtSubscription and CourtAvailability, and on
+   for UserPreferences in every stage. On the dev deploy of 2026-12-27, `describe-continuous-backups` showed PITR
+   enabled on UserPreferences and disabled on CourtSubscription and NotificationHistory.
 4. **Account deletion.** No flow yet. When it exists, deleting the UserPreferences item removes the subscription rows
    through the stream (desired set = empty). History expires through TTL, or needs a delete job.
 5. **Half-hour slots.** `10:30` is matched to hour `10`. If a window is 10:00–11:00, should a 10:30 slot that runs

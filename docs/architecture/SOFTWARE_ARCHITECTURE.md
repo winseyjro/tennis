@@ -4,8 +4,10 @@
 > folders (§8). S02 (`02-walking-skeleton`) built the first code in every layer for the check path (orchestrator,
 > worker, stream handler; AP-01 and AP-02). S03 (`03-domain-model`) built the whole domain (§4), every port (§5.2),
 > the six remaining use cases and `EmailComposer` (§5.1), the in-memory fakes and the repository contract suites (§9),
-> all tested against fakes and none of them wired into a Lambda yet. The DynamoDB adapters for the new ports (S04) and
-> the new Lambdas (S06, S07) are still the proposed plan.
+> all tested against fakes and none of them wired into a Lambda yet. S04 (`04-persistence-adapters`) built the DynamoDB
+> side of every repository port and the `decodePreferencesChange` stream decoder (§6), all tested on DynamoDB Local;
+> only `DynamoSlotRepository`'s AP-01 and AP-02 are called by deployed code. The new Lambdas (S06, S07) are still the
+> proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where) and
 > [`DATA_MODEL.md`](./DATA_MODEL.md) (tables and access patterns `AP-01`…`AP-13`).
@@ -323,18 +325,13 @@ Signatures that S03 fixed (each port is one file in `application/ports/`):
 - `UserNotificationQueue.enqueue(userIds)` sends one message per user. Its message contract `UserNotificationMessage`
   (`{ userId }`, strict Zod) lives in the port file, like `CourtCheckMessage` (§7).
 
-**Transition until S04 and S05.** `SlotRepository` has its full AP-01/AP-02/AP-03/AP-06 shape, but the DynamoDB
-methods for AP-03 and AP-06 are S04's. Until then the code depends on only the methods it uses:
-- `DynamoSlotRepository` declares `implements Pick<SlotRepository, "listForCourtDay" | "save">`. S04 adds
-  `listOpenForCourtDay` and `close` and restores `implements SlotRepository`.
+**Slot repository use until S05 and S06.** `DynamoSlotRepository` implements the whole `SlotRepository` port (AP-01,
+AP-02, AP-03, AP-06) since S04, but the use cases still depend on only the methods they call:
 - `CheckCourtAvailability` takes `Pick<SlotRepository, "listForCourtDay" | "save">` and ignores the detector's
   `toClose`, so the deployed worker writes only new or changed open slots, as in S02. S05 adds `"close"` and applies
   `toClose` (AP-03), which also needs `dynamodb:UpdateItem` on the worker.
 - `NotifyUser` takes `Pick<SlotRepository, "listOpenForCourtDay">`, because the notifier never writes slots. Any full
-  `SlotRepository` fits, so S06 can pass `DynamoSlotRepository` once S04 has added AP-06.
-- The slot contract suite's DynamoDB Local run passes `patterns: ["AP-01", "AP-02"]` (§9). S04 drops the option.
-
-No compiled code calls a slot repository method the deployed adapter lacks.
+  `SlotRepository` fits, so S06 can pass `DynamoSlotRepository`.
 
 `BookingProvider` came from `legacy/lambda/types/booking-provider.ts`. It now lives in `application/ports` and returns
 domain `CourtSlot`s instead of `NormalizedSlot`.
@@ -351,9 +348,10 @@ classDiagram
     class DynamoTable {
         -client: DynamoDBDocumentClient
         +tableName: string
+        +constructor(client, tableName, options?)
         +get(key) Item | undefined
         +queryAll(input) Item[]
-        +queryPage(input, cursor, limit) Page~Item~
+        +queryPage(input, page) QueryPage
         +put(item, condition?) boolean
         +update(input) boolean
         +batchWrite(puts, deletes) void
@@ -363,7 +361,6 @@ classDiagram
     }
     class DynamoSubscriptionRepository {
         -table: DynamoTable
-        -byUserIndex: string
     }
     class DynamoPreferencesRepository {
         -table: DynamoTable
@@ -402,6 +399,45 @@ Each table's folder under `adapters/dynamodb/<table>/` contains:
 | `<table>Mapper.ts` | `toItem(domain)` and `toDomain(item)`. Domain objects never see attribute names. |
 | `Dynamo<Table>Repository.ts` | Implements the port. One method per access pattern, built on `DynamoTable`. |
 
+**`DynamoTable` as built (S02, S04).** It knows the table name and the SDK calls, and nothing about any table's
+attributes. Every read is eventually consistent (`DATA_MODEL.md` §6).
+
+| Method | SDK call | Behaviour | Used by |
+|---|---|---|---|
+| `get(key)` | `GetItem` | The item, or `undefined` when there is none | AP-05, AP-09 |
+| `queryAll(input)` | `Query` through `paginateQuery` | Every item over every page, in page order. For bounded patterns only | AP-01, AP-04, AP-06, AP-12 |
+| `queryPage(input, { limit, startKey? })` | One `Query` | `{ items, lastEvaluatedKey }` with `Limit` and `ExclusiveStartKey` set from `page`. Never follows `LastEvaluatedKey`, so `limit` bounds what is read | AP-07, AP-11 |
+| `put(item, condition?)` | `PutItem` | `false` only when `condition` was given and failed; other errors propagate | AP-02, AP-08 |
+| `update(input)` | `UpdateItem` | `false` only when `input` has a `ConditionExpression` and it failed. Without one, a `ConditionalCheckFailedException` propagates like any other error | AP-03, AP-10 |
+| `batchWrite(puts, deletes)` | `BatchWriteItem` | Puts, then deletes, in chunks of 25 sent one after another. `UnprocessedItems` are resent up to 6 requests per chunk, with full-jitter backoff (50 ms doubling to a 1 s cap, at most 1.55 s of waiting per chunk). After the 6th request it rejects with an `Error` naming the table and the requests left; later chunks are not sent and earlier ones stay written | AP-13 |
+
+The constructor's third argument, `{ sleep?, random? }`, defaults to a `setTimeout` sleep and `Math.random`. Only
+tests pass it, so batch retries run instantly with exact delays. The SDK's own retries still cover throttled or
+failed requests; `batchWrite`'s loop covers the 200 reply that leaves `UnprocessedItems`.
+
+Two shared modules sit next to `DynamoTable`:
+- **`cursor.ts`**: `encodeCursor(fields)` writes base64url of the JSON object of `fields`, in the given order, so one
+  key always gives one string. `decodeCursor(cursor)` returns the decoded object, or the reason it isn't a cursor
+  (`cursor is not base64url`, `cursor is not JSON`, `cursor is not a JSON object`). A string counts as base64url only
+  if it re-encodes to itself, because Node's decoder skips characters outside the alphabet. The codec knows no table;
+  each table's keys module checks the fields and the owner.
+- **`itemErrors.ts`**: `parseItem(schema, item, table, keyNames)` parses an item with its Zod schema, and
+  `invalidItem(...)` builds the error a domain factory's failure becomes. Both give one `ValidationError` with the
+  message `Invalid <table> item <key>: <details>`, where the key is `name=<JSON>` per key attribute and each detail is
+  `<path>: <message>` (or the unknown attribute names). All four mappers use it (rule 3).
+
+What each table's folder adds:
+
+| Folder | Repository | Patterns | As built |
+|---|---|---|---|
+| `court-availability/` | `DynamoSlotRepository` | AP-01, AP-02, AP-03, AP-06 | AP-06 is AP-01's key condition plus `FilterExpression available = :true`. AP-03 is an `update` with `SET available = :false, updatedAt = :now` and `attribute_exists(courtDate) AND available = :true`, so a missing or closed slot gives `false` and nothing is written |
+| `user-preferences/` | `DynamoPreferencesRepository` | AP-05, AP-09, AP-10 | `save` is an unconditional `update`: every attribute is aliased through `ExpressionAttributeNames` (so the reserved word `name` needs no special case), `createdAt` is set with `if_not_exists`, and an absent `name` is `REMOVE`d. The attribute list is `USER_PREFERENCES_UPDATE_ATTRIBUTES` in `UserPreferencesItem.ts` |
+| `court-subscription/` | `DynamoSubscriptionRepository` | AP-04, AP-12, AP-13 | AP-04 reads whole items with no projection, so the schema checks every read. AP-12 queries the index named by `SUBSCRIPTIONS_BY_USER` in `courtSubscriptionKeys.ts`. `apply` rejects a key in both lists before any request, drops repeats within each list (`BatchWriteItem` rejects two requests for one key), then calls `batchWrite` |
+| `notification-history/` | `DynamoNotificationRepository` | AP-07, AP-08, AP-11 | Both reads use `queryPage`, newest first: AP-07 with limit 1, AP-11 with the caller's limit. `record` is a `put` guarded by `attribute_not_exists(sentAt)`. `listFor` checks the limit (1–100), then the cursor, before any request. `notificationHistoryKeys.ts` holds `cursorFor`, `startKeyFor(cursor, caller)` and `pageEndKey`, which checks a `LastEvaluatedKey` before it becomes a cursor |
+
+Only `DynamoSlotRepository` is constructed by a composition builder (the worker's). The other three repositories and
+`decodePreferencesChange` are used only by tests until S06 and S07 wire them.
+
 ### 6.2 Rules for repositories
 
 1. **One public method per access pattern.** It's named for the business question (`userIdsFor`), and its doc
@@ -413,12 +449,12 @@ Each table's folder under `adapters/dynamodb/<table>/` contains:
 4. **Write guards live in the repository.** `attribute_exists` and `attribute_not_exists` conditions from
    `DATA_MODEL.md` §4 are part of the method. A failed condition becomes a domain result (`close()` returns `false`)
    rather than an exception the caller has to recognise.
-5. **Pagination is handled inside.** `queryAll` uses the SDK's `paginateQuery` for bounded patterns. `queryPage` is
-   used where the API pages results (AP-11).
+5. **Pagination is handled inside.** `queryAll` uses the SDK's `paginateQuery` for bounded patterns. `queryPage`
+   makes one request, for the API's pages (AP-11) and for reading only the newest item (AP-07).
 6. **Cursors are checked against the caller.** A decoded cursor is accepted only if its partition key equals the
    caller's `userId`. Otherwise a crafted cursor could point the query at someone else's data.
 7. **Batch writes retry.** `batchWrite` chunks into groups of 25 and retries `UnprocessedItems` with exponential
-   backoff and jitter. That retry code is written once, in `DynamoTable`.
+   backoff and jitter (numbers in §6.1). That retry code is written once, in `DynamoTable`.
 8. **Table names come from configuration.** They're injected through the constructor, never read from `process.env`
    inside a repository.
 9. **One DocumentClient per execution environment.** It's created in the composition root with
@@ -430,12 +466,27 @@ Stream records arrive in DynamoDB JSON. `adapters/dynamodb/streams/` turns a str
 the **same** item schema and mapper as the repository, so a table's stored shape is defined in exactly one place.
 Entrypoints call `decodeSlotChange(record)` or `decodePreferencesChange(record)` and receive domain objects.
 
+| Decoder | Stream | INSERT | MODIFY | REMOVE | Called by |
+|---|---|---|---|---|---|
+| `decodeSlotChange` | CourtAvailability | `SlotChange(undefined, NewImage)` | `SlotChange(OldImage, NewImage)` | `null`, without reading any image, so TTL deletions never fail a batch | the stream handler (S02) |
+| `decodePreferencesChange` | UserPreferences | `{ userId, current }` from NewImage | as INSERT | `{ userId, current: null }`, without reading any image | nothing yet; subscription-sync in S07 |
+
+`decodePreferencesChange` returns exactly `SyncSubscriptions.execute(userId, current)`'s arguments. It takes `userId`
+from `dynamodb.Keys`, which every event type carries, because a REMOVE (account deletion) must still clear the user's
+rows. It throws `ValidationError` for missing, unreadable or invalid `Keys`, and for a NewImage whose `userId` differs
+from the key's. Apart from a slot REMOVE, which returns before anything else is read, both decoders also throw
+`ValidationError` naming the record's key (or its `eventID` when there is no key to name) for a missing `dynamodb`
+section, a missing or invalid image, or an unsupported `eventName`.
+
+`streams/streamImage.ts` holds what both decoders share, with no table's attribute names: `toPlainObject` (unmarshall,
+with its errors turned into `ValidationError`s), `readKeys` and `describeKey` (the key as `name=<JSON>`), and
+`decodeImage`, which reads an image with the table's mapper and keeps the mapper's details.
+
 ### 6.4 Sketch
 
-The full target shape, including the parts later specs add (AP-03 and AP-06 in `DynamoSlotRepository` in S04, the
-worker applying `toClose` in S05). S02 built the AP-01/AP-02 subset and S03 widened the port to the shape below (§5.2
-describes the transitional `Pick` types); where a sketch and the code under `backend/src` differ, the code is
-authoritative.
+The port and the DynamoDB code are shown as built in S04 (abridged). `CheckCourtAvailability` is shown in its target
+shape, with the worker applying `toClose`, which S05 adds (§5.2 describes the `Pick` types the use cases take until
+then). Where a sketch and the code under `backend/src` differ, the code is authoritative.
 
 ```ts
 // application/ports/SlotRepository.ts
@@ -456,18 +507,18 @@ export interface SlotRepository {
 export class DynamoSlotRepository implements SlotRepository {
   constructor(private readonly table: DynamoTable) {}
 
-  async listForCourtDay(courtId: CourtId, date: LondonDate): Promise<CourtSlot[]> {
+  async listForCourtDay(courtId: CourtId, date: LondonDate): Promise<readonly CourtSlot[]> {
     const items = await this.table.queryAll({
       KeyConditionExpression: "courtDate = :courtDate",
-      ExpressionAttributeValues: { ":courtDate": slotKeys.courtDate(courtId, date) },
+      ExpressionAttributeValues: { ":courtDate": courtDate(courtId, date) }, // courtAvailabilityKeys
     });
-    return items.map(slotMapper.toDomain);
+    return items.map((item) => toDomain(item)); // courtAvailabilityMapper
   }
 
   async close(slotId: SlotId, at: Date): Promise<boolean> {
     // Guard against recreating a slot that TTL already deleted, and against no-op writes.
     return this.table.update({
-      Key: slotKeys.primary(slotId),
+      Key: primaryKey(slotId),
       UpdateExpression: "SET available = :false, updatedAt = :now",
       ConditionExpression: "attribute_exists(courtDate) AND available = :true",
       ExpressionAttributeValues: { ":false": false, ":true": true, ":now": at.toISOString() },
@@ -480,10 +531,17 @@ export class DynamoSlotRepository implements SlotRepository {
 ```ts
 // adapters/dynamodb/DynamoTable.ts (shared behaviour by composition)
 export class DynamoTable {
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly random: () => number;
+
   constructor(
     private readonly client: DynamoDBDocumentClient,
     readonly tableName: string,
-  ) {}
+    options: DynamoTableOptions = {}, // { sleep?, random? }: only tests pass them
+  ) {
+    this.sleep = options.sleep ?? realSleep; // setTimeout
+    this.random = options.random ?? Math.random;
+  }
 
   async queryAll(input: Omit<QueryCommandInput, "TableName">): Promise<Record<string, unknown>[]> {
     const items: Record<string, unknown>[] = [];
@@ -493,17 +551,17 @@ export class DynamoTable {
     return items;
   }
 
-  /** Returns false when the ConditionExpression fails. Other errors propagate. */
+  /** Returns false only when the input's ConditionExpression fails. Other errors propagate. */
   async update(input: Omit<UpdateCommandInput, "TableName">): Promise<boolean> {
     try {
       await this.client.send(new UpdateCommand({ ...input, TableName: this.tableName }));
       return true;
-    } catch (error) {
-      if (error instanceof ConditionalCheckFailedException) return false;
+    } catch (error: unknown) {
+      if (input.ConditionExpression !== undefined && error instanceof ConditionalCheckFailedException) return false;
       throw error;
     }
   }
-  // get, queryPage, put, batchWrite (chunking + UnprocessedItems retry) ...
+  // get, queryPage, put, batchWrite (chunks of 25, UnprocessedItems retried with this.sleep and this.random) ...
 }
 ```
 
@@ -658,12 +716,13 @@ tennis_app/
 │   │   │   ├── dynamodb/
 │   │   │   │   ├── DynamoTable.ts
 │   │   │   │   ├── documentClient.ts
-│   │   │   │   ├── cursor.ts
+│   │   │   │   ├── cursor.ts              # page cursor codec (§6.1)
+│   │   │   │   ├── itemErrors.ts          # schema failures → ValidationError, for every mapper
 │   │   │   │   ├── user-preferences/      # Item, keys, mapper, repository
 │   │   │   │   ├── court-subscription/
 │   │   │   │   ├── court-availability/
 │   │   │   │   ├── notification-history/
-│   │   │   │   └── streams/               # stream image → domain decoders
+│   │   │   │   └── streams/               # decodeSlotChange, decodePreferencesChange, streamImage (§6.3)
 │   │   │   ├── booking-providers/
 │   │   │   │   ├── BookingProviderRegistry.ts
 │   │   │   │   ├── better/                # BetterApiClient, BetterProvider, API types
@@ -758,9 +817,9 @@ function. dependency-cruiser is ESM-only, so the tests run it in a child process
 | Domain unit | Value objects, entities, `SlotChangeDetector`, `Preferences.subscriptionKeys()`, `LondonDate` around clock changes | Plain Jest, no mocks | ms |
 | Use case unit | Each use case's orchestration and edge cases (empty preferences, provider error, duplicate notification) | Jest with in-memory fakes from `test/fakes`, not SDK mocks | ms |
 | Property | Rules that must hold for every input: `LondonDate` stepping and weekdays, `DayTimeWindow.contains`, `wants` agreeing with `subscriptionKeys()`, key expansion, preference validation, `SubscriptionPlan.reconcile`, `SlotChangeDetector.diff` (`toWrite` and `toClose`), `Notification` dedupe, key and mapper round trips, stream decoding, Better parsing, the two S02 use cases, `FindSubscribersForOpenedSlots`, `NotifyUser`, `SyncSubscriptions`, `EmailComposer` escaping | fast-check, in `*.property.test.ts` files next to the example tests. Shared generators in `test/unit/domain/arbitraries.ts` and `test/unit/domain/preferences/arbitraries.ts` | ms to seconds |
-| Repository contract | The behaviour every implementation of a port must have, for example "`close` returns false when already closed" | One shared suite per repository port in `test/contract/` (`slotRepository`, `preferencesRepository`, `subscriptionRepository`, `notificationRepository`), each with example cases and one model-based property. Each runs against its in-memory fake in the unit project; S04 runs the same suites against the DynamoDB repositories on DynamoDB Local in the integration project, as `DynamoSlotRepository` already does, so the fakes stay faithful | seconds |
-| Repository integration | Real key conditions, condition expressions, pagination, GSI queries | DynamoDB Local in Docker. The table is created from `test/fixtures/tables/court-availability.json`, which `DataTables.test.ts` compares with the CDK table. | seconds |
-| Adapter error paths | `UnprocessedItems` retries, throttling, SES failures | A real SDK client with fake credentials and endpoint `http://127.0.0.1:9`, whose `send` is replaced by a recorder that answers with scripted replies. No `aws-sdk-client-mock`. | ms |
+| Repository contract | The behaviour every implementation of a port must have, for example "`close` returns false when already closed" | One shared suite per repository port in `test/contract/` (`slotRepository`, `preferencesRepository`, `subscriptionRepository`, `notificationRepository`), each with example cases and one model-based property. Each runs against its in-memory fake in the unit project, and against its DynamoDB repository on DynamoDB Local in the integration project (S04, 25 property runs), so the fakes stay faithful | seconds |
+| Repository integration | Real key conditions, condition expressions, pagination, GSI queries, and stored items compared with the `DATA_MODEL.md` §3 examples | DynamoDB Local in Docker, one test file and table per repository. Each table is created from its fixture in `test/fixtures/tables/` (`court-availability.json`, `user-preferences.json`, `court-subscription.json`, `notification-history.json`), which `DataTables.test.ts` compares with the CDK table. | seconds |
+| Adapter error paths | `UnprocessedItems` retries, failed conditions, single-request pages, throttling, SES failures | A real SDK client with fake credentials and endpoint `http://127.0.0.1:9`, whose `send` is replaced by a recorder that answers with scripted replies (`test/unit/adapters/dynamodb/recordingClient.ts` for DynamoDB). No `aws-sdk-client-mock`. | ms |
 | Booking provider adapters | Parsing provider responses and HTTP errors | Response bodies in `test/fixtures/better/` (one folder per provider), served through the injected `fetch`. `forbidLiveFetch()` fails any test that reaches `globalThis.fetch`. | ms |
 | Entrypoint | Event parsing, auth claims, status mapping, batch-failure reporting | Fixture events, use cases replaced with fakes | ms |
 | Architecture | Layer rules (§8), domain purity (§4) and the entrypoint layout (§7) | dependency-cruiser against deliberate violations in `test/fixtures/layers/`; TypeScript source scans in `domain-imports.test.ts` and `entrypoint-layout.test.ts` | seconds |
@@ -785,14 +844,11 @@ Notes on how S02 set these up:
 
 Notes on how S03 set these up:
 - **Contract suite options.** Each suite is exported as a function taking the implementation's name and a factory,
-  plus options. Every suite accepts `propertyRuns` (default 100), so the DynamoDB Local run can use fewer runs (25 for
-  the slot suite). The slot suite also accepts `patterns`, a list of `"AP-01" | "AP-02" | "AP-03" | "AP-06"` that
-  defaults to all four; AP-01 and AP-02 can't be left out, because every case seeds with `save` and reads back with
-  `listForCourtDay`. The AP-03 and AP-06 cases and property operations run only when their pattern is listed. Until
-  S04, `dynamoSlotRepository.test.ts` passes `patterns: ["AP-01", "AP-02"]`, and the suite's overloads accept a
-  `Pick<SlotRepository, "listForCourtDay" | "save">` factory only with that list.
-- **Fresh IDs per case.** Every contract case and property run uses fresh court IDs or user IDs, so S04 can share one
-  DynamoDB Local table across the cases of a suite.
+  plus options. Every suite accepts `propertyRuns` (default 100), so the DynamoDB Local runs can use fewer (25 for
+  each suite since S04). That is the only option: S04 removed the slot suite's `patterns` opt-out (S04 D14), so every
+  implementation runs every case for all four access patterns.
+- **Fresh IDs per case.** Every contract case and property run uses fresh court IDs or user IDs, so each DynamoDB
+  Local run shares one table across the cases of a suite.
 - **Shared journal.** Every fake takes an optional `journal` array and pushes one entry per call at call time, so a
   use-case test can assert call order across ports (for example `NotifyUser` sends before it records). Port failures
   are injected by subclassing a fake, not with mocks.

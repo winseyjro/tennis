@@ -46,9 +46,10 @@ function times(n: number, type: string): string[] {
 // Per-kind resource lists, extended by each spec that adds resources. S02 task 10 adds the CourtAvailability table
 // (TableV2 → AWS::DynamoDB::GlobalTable) to Stateful; task 11 adds the NotificationEngine (design D22) to App:
 // 3 TennisFunctions (function, log group, role, default policy each), the scheduler role and its policy, 4 queues with
-// their TLS-only policies, the orchestrator's EventInvokeConfig, 2 event source mappings and 1 schedule.
+// their TLS-only policies, the orchestrator's EventInvokeConfig, 2 event source mappings and 1 schedule. S04 task 10
+// adds UserPreferences, CourtSubscription and NotificationHistory to Stateful (S04 R17.1), so it holds four tables.
 const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
-  stateful: ["AWS::CDK::Metadata", "AWS::DynamoDB::GlobalTable"],
+  stateful: ["AWS::CDK::Metadata", ...times(4, "AWS::DynamoDB::GlobalTable")],
   app: [
     "AWS::CDK::Metadata",
     ...times(3, "AWS::Lambda::Function"),
@@ -63,6 +64,19 @@ const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
   ],
   account: ["AWS::CDK::Metadata"],
 };
+
+/**
+ * Every Stateful table's logical ID, locked (INFRASTRUCTURE.md §2 "Logical ID stability"). CourtAvailability's was
+ * captured in S02; the other three at their first synthesis in S04 task 10.2 (aws-cdk-lib 2.279.0). A changed ID
+ * means CloudFormation replaces the table, so never update these to make the test pass. DataTables.test.ts pins the
+ * same values.
+ */
+const STATEFUL_TABLE_LOGICAL_IDS: readonly string[] = [
+  "DataTablesCourtAvailabilityDAB38167",
+  "DataTablesUserPreferencesE5A02176",
+  "DataTablesCourtSubscriptionC9E73F90",
+  "DataTablesNotificationHistory5A18C1D8",
+];
 
 const PREFIX: Readonly<Record<StageName, string>> = { prod: "TennisProd", dev: "TennisDev" };
 
@@ -229,6 +243,15 @@ describe.each(STAGE_SETS)("buildApp(%s)", (_label: string, stageList: readonly S
     it.each(cases)("%s contains exactly the expected resource types", (_id, e) => {
       const resources = (artifact(e.id).template as { Resources?: Record<string, { Type: string }> }).Resources ?? {};
       expect(Object.values(resources).map((r) => r.Type).sort()).toEqual([...e.resourceTypes].sort());
+    });
+
+    const statefulCases = cases.filter(([, e]) => e.kind === "stateful");
+    it.each(statefulCases)("S04 R18.4 %s holds its tables under their locked logical IDs", (_id, e) => {
+      const resources = (artifact(e.id).template as { Resources?: Record<string, { Type: string }> }).Resources ?? {};
+      const tableIds = Object.entries(resources)
+        .filter(([, r]) => r.Type === "AWS::DynamoDB::GlobalTable")
+        .map(([id]) => id);
+      expect(tableIds.sort()).toEqual([...STATEFUL_TABLE_LOGICAL_IDS].sort());
     });
 
     it.each(cases)("%s has no error annotations", (_id, e) => {

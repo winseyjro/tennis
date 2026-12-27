@@ -8,14 +8,20 @@ export interface StatefulStackProps extends StackProps {
   readonly config: StageConfig;
 }
 
-/** The tables AppStack receives through typed props (design D21). S04 adds the other three tables. */
+/**
+ * The tables AppStack receives through typed props (S02 design D21). Only courtAvailability is used today; S06 and
+ * S07 wire the other three, so they create no cross-stack reference until then.
+ */
 export interface StatefulTables {
   readonly courtAvailability: ITableV2;
+  readonly userPreferences: ITableV2;
+  readonly courtSubscription: ITableV2;
+  readonly notificationHistory: ITableV2;
 }
 
 /**
- * Holds the stage's data (tables, user pool) so the App stack can be destroyed and redeployed without touching it
- * (INFRASTRUCTURE.md §2). S02 adds the CourtAvailability table; S04 adds the other tables and the user pool.
+ * Holds the stage's data (tables, and the user pool from S07) so the App stack can be destroyed and redeployed
+ * without touching it (INFRASTRUCTURE.md §2). S02 added the CourtAvailability table; S04 adds the other three.
  */
 export class StatefulStack extends Stack {
   readonly tables: StatefulTables;
@@ -28,6 +34,11 @@ export class StatefulStack extends Stack {
 
     // Construct ID "DataTables" is part of every table's logical ID; never rename it (D21).
     const dataTables = new DataTables(this, "DataTables", { config });
-    this.tables = { courtAvailability: dataTables.courtAvailability };
+    this.tables = {
+      courtAvailability: dataTables.courtAvailability,
+      userPreferences: dataTables.userPreferences,
+      courtSubscription: dataTables.courtSubscription,
+      notificationHistory: dataTables.notificationHistory,
+    };
   }
 }
