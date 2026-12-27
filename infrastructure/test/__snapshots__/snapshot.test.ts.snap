@@ -63,6 +63,767 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
       },
       "Type": "AWS::CDK::Metadata",
     },
+    "NotificationEngineCourtCheckDlqC4171974": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true,
+      },
+      "Type": "AWS::SQS::Queue",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineCourtCheckDlqPolicy4C9C1615": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sqs:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineCourtCheckDlqC4171974",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Queues": [
+          {
+            "Ref": "NotificationEngineCourtCheckDlqC4171974",
+          },
+        ],
+      },
+      "Type": "AWS::SQS::QueuePolicy",
+    },
+    "NotificationEngineCourtCheckQueue2DD4A8C0": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "MessageRetentionPeriod": 3600,
+        "RedrivePolicy": {
+          "deadLetterTargetArn": {
+            "Fn::GetAtt": [
+              "NotificationEngineCourtCheckDlqC4171974",
+              "Arn",
+            ],
+          },
+          "maxReceiveCount": 5,
+        },
+        "SqsManagedSseEnabled": true,
+        "VisibilityTimeout": 1080,
+      },
+      "Type": "AWS::SQS::Queue",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineCourtCheckQueuePolicy0585CF21": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sqs:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineCourtCheckQueue2DD4A8C0",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Queues": [
+          {
+            "Ref": "NotificationEngineCourtCheckQueue2DD4A8C0",
+          },
+        ],
+      },
+      "Type": "AWS::SQS::QueuePolicy",
+    },
+    "NotificationEngineEvery15MinutesC2537D46": {
+      "Properties": {
+        "FlexibleTimeWindow": {
+          "Mode": "OFF",
+        },
+        "ScheduleExpression": "cron(0/15 7-21,23 * * ? *)",
+        "ScheduleExpressionTimezone": "Europe/London",
+        "State": "ENABLED",
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "NotificationEngineOrchestratorFunction83206A75",
+              "Arn",
+            ],
+          },
+          "DeadLetterConfig": {
+            "Arn": {
+              "Fn::GetAtt": [
+                "NotificationEngineScheduleDlqA011E84D",
+                "Arn",
+              ],
+            },
+          },
+          "Input": "{"scheduledTime":"<aws.scheduler.scheduled-time>"}",
+          "RetryPolicy": {
+            "MaximumEventAgeInSeconds": 600,
+            "MaximumRetryAttempts": 2,
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "NotificationEngineSchedulerRole8359D6D4",
+              "Arn",
+            ],
+          },
+        },
+      },
+      "Type": "AWS::Scheduler::Schedule",
+    },
+    "NotificationEngineOrchestratorFunction83206A75": {
+      "DependsOn": [
+        "NotificationEngineOrchestratorFunctionServiceRoleDefaultPolicyAC04CD10",
+        "NotificationEngineOrchestratorFunctionServiceRole3B9D000E",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "e14abe7b68f11661ecbdfaf2bb7854ec14c5677ba362b8dec726b860805be481.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "COURT_CHECK_QUEUE_URL": {
+              "Ref": "NotificationEngineCourtCheckQueue2DD4A8C0",
+            },
+            "NODE_OPTIONS": "--enable-source-maps",
+            "POWERTOOLS_SERVICE_NAME": "Orchestrator",
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "NotificationEngineOrchestratorLogs5A80596A",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "NotificationEngineOrchestratorFunctionServiceRole3B9D000E",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 10,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "NotificationEngineOrchestratorFunctionEventInvokeConfigE938DD0E": {
+      "Properties": {
+        "FunctionName": {
+          "Ref": "NotificationEngineOrchestratorFunction83206A75",
+        },
+        "MaximumRetryAttempts": 0,
+        "Qualifier": "$LATEST",
+      },
+      "Type": "AWS::Lambda::EventInvokeConfig",
+    },
+    "NotificationEngineOrchestratorFunctionServiceRole3B9D000E": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "NotificationEngineOrchestratorFunctionServiceRoleDefaultPolicyAC04CD10": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": "sqs:SendMessage",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineCourtCheckQueue2DD4A8C0",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "NotificationEngineOrchestratorFunctionServiceRoleDefaultPolicyAC04CD10",
+        "Roles": [
+          {
+            "Ref": "NotificationEngineOrchestratorFunctionServiceRole3B9D000E",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "NotificationEngineOrchestratorLogs5A80596A": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineScheduleDlqA011E84D": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true,
+      },
+      "Type": "AWS::SQS::Queue",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineScheduleDlqPolicy8A5FD2FC": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sqs:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineScheduleDlqA011E84D",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Queues": [
+          {
+            "Ref": "NotificationEngineScheduleDlqA011E84D",
+          },
+        ],
+      },
+      "Type": "AWS::SQS::QueuePolicy",
+    },
+    "NotificationEngineSchedulerRole8359D6D4": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": "711801599713",
+                  "aws:SourceArn": "arn:aws:scheduler:eu-west-2:711801599713:schedule-group/default",
+                },
+              },
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "scheduler.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "NotificationEngineSchedulerRoleDefaultPolicy29E32E71": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "lambda:InvokeFunction",
+              "Effect": "Allow",
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "NotificationEngineOrchestratorFunction83206A75",
+                    "Arn",
+                  ],
+                },
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      {
+                        "Fn::GetAtt": [
+                          "NotificationEngineOrchestratorFunction83206A75",
+                          "Arn",
+                        ],
+                      },
+                      ":*",
+                    ],
+                  ],
+                },
+              ],
+            },
+            {
+              "Action": "sqs:SendMessage",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineScheduleDlqA011E84D",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "NotificationEngineSchedulerRoleDefaultPolicy29E32E71",
+        "Roles": [
+          {
+            "Ref": "NotificationEngineSchedulerRole8359D6D4",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "NotificationEngineStreamHandlerFailures9A0F4E99": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true,
+      },
+      "Type": "AWS::SQS::Queue",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineStreamHandlerFailuresPolicy80599707": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sqs:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineStreamHandlerFailures9A0F4E99",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Queues": [
+          {
+            "Ref": "NotificationEngineStreamHandlerFailures9A0F4E99",
+          },
+        ],
+      },
+      "Type": "AWS::SQS::QueuePolicy",
+    },
+    "NotificationEngineStreamHandlerFunctionBC2EBAD3": {
+      "DependsOn": [
+        "NotificationEngineStreamHandlerFunctionServiceRoleDefaultPolicyD8B3A621",
+        "NotificationEngineStreamHandlerFunctionServiceRole7EC50092",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "c0baff07c98fe1070d1874a44d1f85d75004b366790cb0d27eb52caa748c11f4.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "NODE_OPTIONS": "--enable-source-maps",
+            "POWERTOOLS_SERVICE_NAME": "StreamHandler",
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "NotificationEngineStreamHandlerLogs406CD058",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "NotificationEngineStreamHandlerFunctionServiceRole7EC50092",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 10,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "NotificationEngineStreamHandlerFunctionDynamoDBEventSourceTennisDevStatefulDataTablesCourtAvailability76D49D087BBAC293": {
+      "Properties": {
+        "BatchSize": 100,
+        "BisectBatchOnFunctionError": true,
+        "DestinationConfig": {
+          "OnFailure": {
+            "Destination": {
+              "Fn::GetAtt": [
+                "NotificationEngineStreamHandlerFailures9A0F4E99",
+                "Arn",
+              ],
+            },
+          },
+        },
+        "EventSourceArn": {
+          "Fn::GetStackOutput": {
+            "OutputName": "PublishOutputFnGetAttDataTablesCourtAvailabilityDAB38167StreamArn176FC3A4",
+            "Region": "eu-west-2",
+            "StackName": "TennisDev-Stateful",
+          },
+        },
+        "FilterCriteria": {
+          "Filters": [
+            {
+              "Pattern": "{"eventName":["INSERT","MODIFY"],"dynamodb":{"NewImage":{"available":{"BOOL":[true]}}}}",
+            },
+          ],
+        },
+        "FunctionName": {
+          "Ref": "NotificationEngineStreamHandlerFunctionBC2EBAD3",
+        },
+        "FunctionResponseTypes": [
+          "ReportBatchItemFailures",
+        ],
+        "MaximumRecordAgeInSeconds": 3600,
+        "MaximumRetryAttempts": 2,
+        "ParallelizationFactor": 1,
+        "StartingPosition": "LATEST",
+      },
+      "Type": "AWS::Lambda::EventSourceMapping",
+    },
+    "NotificationEngineStreamHandlerFunctionServiceRole7EC50092": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "NotificationEngineStreamHandlerFunctionServiceRoleDefaultPolicyD8B3A621": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": [
+                "sqs:GetQueueAttributes",
+                "sqs:GetQueueUrl",
+                "sqs:SendMessage",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineStreamHandlerFailures9A0F4E99",
+                  "Arn",
+                ],
+              },
+            },
+            {
+              "Action": [
+                "dynamodb:DescribeStream",
+                "dynamodb:GetRecords",
+                "dynamodb:GetShardIterator",
+                "dynamodb:ListStreams",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesCourtAvailabilityDAB38167StreamArn176FC3A4",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisDev-Stateful",
+                },
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "NotificationEngineStreamHandlerFunctionServiceRoleDefaultPolicyD8B3A621",
+        "Roles": [
+          {
+            "Ref": "NotificationEngineStreamHandlerFunctionServiceRole7EC50092",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "NotificationEngineStreamHandlerLogs406CD058": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineWorkerFunction868CD230": {
+      "DependsOn": [
+        "NotificationEngineWorkerFunctionServiceRoleDefaultPolicyA78E775E",
+        "NotificationEngineWorkerFunctionServiceRole136E3E1A",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "8224b9072e8cc0ad9a6ef4d8c50ebf6fe2f78dda543a2c6edfe71cad496c5e15.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "COURT_AVAILABILITY_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesCourtAvailabilityDAB3816786AA140A",
+                "Region": "eu-west-2",
+                "StackName": "TennisDev-Stateful",
+              },
+            },
+            "NODE_OPTIONS": "--enable-source-maps",
+            "POWERTOOLS_SERVICE_NAME": "Worker",
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "NotificationEngineWorkerLogs6E10BD93",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "NotificationEngineWorkerFunctionServiceRole136E3E1A",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 180,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "NotificationEngineWorkerFunctionServiceRole136E3E1A": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "NotificationEngineWorkerFunctionServiceRoleDefaultPolicyA78E775E": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": [
+                "dynamodb:PutItem",
+                "dynamodb:Query",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesCourtAvailabilityDAB38167Arn9E701D33",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisDev-Stateful",
+                },
+              },
+            },
+            {
+              "Action": [
+                "sqs:ChangeMessageVisibility",
+                "sqs:DeleteMessage",
+                "sqs:GetQueueAttributes",
+                "sqs:GetQueueUrl",
+                "sqs:ReceiveMessage",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineCourtCheckQueue2DD4A8C0",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "NotificationEngineWorkerFunctionServiceRoleDefaultPolicyA78E775E",
+        "Roles": [
+          {
+            "Ref": "NotificationEngineWorkerFunctionServiceRole136E3E1A",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "NotificationEngineWorkerFunctionSqsEventSourceTennisDevAppNotificationEngineCourtCheckQueueB4D70719FB88F737": {
+      "Properties": {
+        "BatchSize": 1,
+        "EventSourceArn": {
+          "Fn::GetAtt": [
+            "NotificationEngineCourtCheckQueue2DD4A8C0",
+            "Arn",
+          ],
+        },
+        "FunctionName": {
+          "Ref": "NotificationEngineWorkerFunction868CD230",
+        },
+        "FunctionResponseTypes": [
+          "ReportBatchItemFailures",
+        ],
+        "ScalingConfig": {
+          "MaximumConcurrency": 2,
+        },
+      },
+      "Type": "AWS::Lambda::EventSourceMapping",
+    },
+    "NotificationEngineWorkerLogs6E10BD93": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
   },
   "Rules": {
     "CheckBootstrapVersion": {
@@ -96,6 +857,29 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
 
 exports[`R8.4 stack template snapshots TennisDev-Stateful 1`] = `
 {
+  "Outputs": {
+    "PublishOutputFnGetAttDataTablesCourtAvailabilityDAB38167Arn9E701D33": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DataTablesCourtAvailabilityDAB38167",
+          "Arn",
+        ],
+      },
+    },
+    "PublishOutputFnGetAttDataTablesCourtAvailabilityDAB38167StreamArn176FC3A4": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DataTablesCourtAvailabilityDAB38167",
+          "StreamArn",
+        ],
+      },
+    },
+    "PublishOutputRefDataTablesCourtAvailabilityDAB3816786AA140A": {
+      "Value": {
+        "Ref": "DataTablesCourtAvailabilityDAB38167",
+      },
+    },
+  },
   "Parameters": {
     "BootstrapVersion": {
       "Default": "/cdk-bootstrap/hnb659fds/version",
@@ -109,6 +893,47 @@ exports[`R8.4 stack template snapshots TennisDev-Stateful 1`] = `
         "Analytics": "<aws-cdk-lib analytics string, masked>",
       },
       "Type": "AWS::CDK::Metadata",
+    },
+    "DataTablesCourtAvailabilityDAB38167": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "courtDate",
+            "AttributeType": "S",
+          },
+          {
+            "AttributeName": "startTime",
+            "AttributeType": "S",
+          },
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "KeySchema": [
+          {
+            "AttributeName": "courtDate",
+            "KeyType": "HASH",
+          },
+          {
+            "AttributeName": "startTime",
+            "KeyType": "RANGE",
+          },
+        ],
+        "Replicas": [
+          {
+            "DeletionProtectionEnabled": false,
+            "Region": "eu-west-2",
+          },
+        ],
+        "StreamSpecification": {
+          "StreamViewType": "NEW_AND_OLD_IMAGES",
+        },
+        "TimeToLiveSpecification": {
+          "AttributeName": "ttl",
+          "Enabled": true,
+        },
+      },
+      "Type": "AWS::DynamoDB::GlobalTable",
+      "UpdateReplacePolicy": "Delete",
     },
   },
   "Rules": {
@@ -157,6 +982,767 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
       },
       "Type": "AWS::CDK::Metadata",
     },
+    "NotificationEngineCourtCheckDlqC4171974": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true,
+      },
+      "Type": "AWS::SQS::Queue",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineCourtCheckDlqPolicy4C9C1615": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sqs:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineCourtCheckDlqC4171974",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Queues": [
+          {
+            "Ref": "NotificationEngineCourtCheckDlqC4171974",
+          },
+        ],
+      },
+      "Type": "AWS::SQS::QueuePolicy",
+    },
+    "NotificationEngineCourtCheckQueue2DD4A8C0": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "MessageRetentionPeriod": 3600,
+        "RedrivePolicy": {
+          "deadLetterTargetArn": {
+            "Fn::GetAtt": [
+              "NotificationEngineCourtCheckDlqC4171974",
+              "Arn",
+            ],
+          },
+          "maxReceiveCount": 5,
+        },
+        "SqsManagedSseEnabled": true,
+        "VisibilityTimeout": 1080,
+      },
+      "Type": "AWS::SQS::Queue",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineCourtCheckQueuePolicy0585CF21": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sqs:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineCourtCheckQueue2DD4A8C0",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Queues": [
+          {
+            "Ref": "NotificationEngineCourtCheckQueue2DD4A8C0",
+          },
+        ],
+      },
+      "Type": "AWS::SQS::QueuePolicy",
+    },
+    "NotificationEngineEvery15MinutesC2537D46": {
+      "Properties": {
+        "FlexibleTimeWindow": {
+          "Mode": "OFF",
+        },
+        "ScheduleExpression": "cron(0/15 7-21,23 * * ? *)",
+        "ScheduleExpressionTimezone": "Europe/London",
+        "State": "ENABLED",
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "NotificationEngineOrchestratorFunction83206A75",
+              "Arn",
+            ],
+          },
+          "DeadLetterConfig": {
+            "Arn": {
+              "Fn::GetAtt": [
+                "NotificationEngineScheduleDlqA011E84D",
+                "Arn",
+              ],
+            },
+          },
+          "Input": "{"scheduledTime":"<aws.scheduler.scheduled-time>"}",
+          "RetryPolicy": {
+            "MaximumEventAgeInSeconds": 600,
+            "MaximumRetryAttempts": 2,
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "NotificationEngineSchedulerRole8359D6D4",
+              "Arn",
+            ],
+          },
+        },
+      },
+      "Type": "AWS::Scheduler::Schedule",
+    },
+    "NotificationEngineOrchestratorFunction83206A75": {
+      "DependsOn": [
+        "NotificationEngineOrchestratorFunctionServiceRoleDefaultPolicyAC04CD10",
+        "NotificationEngineOrchestratorFunctionServiceRole3B9D000E",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "e14abe7b68f11661ecbdfaf2bb7854ec14c5677ba362b8dec726b860805be481.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "COURT_CHECK_QUEUE_URL": {
+              "Ref": "NotificationEngineCourtCheckQueue2DD4A8C0",
+            },
+            "NODE_OPTIONS": "--enable-source-maps",
+            "POWERTOOLS_SERVICE_NAME": "Orchestrator",
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "NotificationEngineOrchestratorLogs5A80596A",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "NotificationEngineOrchestratorFunctionServiceRole3B9D000E",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 10,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "NotificationEngineOrchestratorFunctionEventInvokeConfigE938DD0E": {
+      "Properties": {
+        "FunctionName": {
+          "Ref": "NotificationEngineOrchestratorFunction83206A75",
+        },
+        "MaximumRetryAttempts": 0,
+        "Qualifier": "$LATEST",
+      },
+      "Type": "AWS::Lambda::EventInvokeConfig",
+    },
+    "NotificationEngineOrchestratorFunctionServiceRole3B9D000E": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "NotificationEngineOrchestratorFunctionServiceRoleDefaultPolicyAC04CD10": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": "sqs:SendMessage",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineCourtCheckQueue2DD4A8C0",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "NotificationEngineOrchestratorFunctionServiceRoleDefaultPolicyAC04CD10",
+        "Roles": [
+          {
+            "Ref": "NotificationEngineOrchestratorFunctionServiceRole3B9D000E",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "NotificationEngineOrchestratorLogs5A80596A": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineScheduleDlqA011E84D": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true,
+      },
+      "Type": "AWS::SQS::Queue",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineScheduleDlqPolicy8A5FD2FC": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sqs:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineScheduleDlqA011E84D",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Queues": [
+          {
+            "Ref": "NotificationEngineScheduleDlqA011E84D",
+          },
+        ],
+      },
+      "Type": "AWS::SQS::QueuePolicy",
+    },
+    "NotificationEngineSchedulerRole8359D6D4": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": "711801599713",
+                  "aws:SourceArn": "arn:aws:scheduler:eu-west-2:711801599713:schedule-group/default",
+                },
+              },
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "scheduler.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "NotificationEngineSchedulerRoleDefaultPolicy29E32E71": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "lambda:InvokeFunction",
+              "Effect": "Allow",
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "NotificationEngineOrchestratorFunction83206A75",
+                    "Arn",
+                  ],
+                },
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      {
+                        "Fn::GetAtt": [
+                          "NotificationEngineOrchestratorFunction83206A75",
+                          "Arn",
+                        ],
+                      },
+                      ":*",
+                    ],
+                  ],
+                },
+              ],
+            },
+            {
+              "Action": "sqs:SendMessage",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineScheduleDlqA011E84D",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "NotificationEngineSchedulerRoleDefaultPolicy29E32E71",
+        "Roles": [
+          {
+            "Ref": "NotificationEngineSchedulerRole8359D6D4",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "NotificationEngineStreamHandlerFailures9A0F4E99": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true,
+      },
+      "Type": "AWS::SQS::Queue",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineStreamHandlerFailuresPolicy80599707": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sqs:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineStreamHandlerFailures9A0F4E99",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Queues": [
+          {
+            "Ref": "NotificationEngineStreamHandlerFailures9A0F4E99",
+          },
+        ],
+      },
+      "Type": "AWS::SQS::QueuePolicy",
+    },
+    "NotificationEngineStreamHandlerFunctionBC2EBAD3": {
+      "DependsOn": [
+        "NotificationEngineStreamHandlerFunctionServiceRoleDefaultPolicyD8B3A621",
+        "NotificationEngineStreamHandlerFunctionServiceRole7EC50092",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "c0baff07c98fe1070d1874a44d1f85d75004b366790cb0d27eb52caa748c11f4.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "NODE_OPTIONS": "--enable-source-maps",
+            "POWERTOOLS_SERVICE_NAME": "StreamHandler",
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "NotificationEngineStreamHandlerLogs406CD058",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "NotificationEngineStreamHandlerFunctionServiceRole7EC50092",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 10,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "NotificationEngineStreamHandlerFunctionDynamoDBEventSourceTennisProdStatefulDataTablesCourtAvailability41BEA617E5AF17DA": {
+      "Properties": {
+        "BatchSize": 100,
+        "BisectBatchOnFunctionError": true,
+        "DestinationConfig": {
+          "OnFailure": {
+            "Destination": {
+              "Fn::GetAtt": [
+                "NotificationEngineStreamHandlerFailures9A0F4E99",
+                "Arn",
+              ],
+            },
+          },
+        },
+        "EventSourceArn": {
+          "Fn::GetStackOutput": {
+            "OutputName": "PublishOutputFnGetAttDataTablesCourtAvailabilityDAB38167StreamArn176FC3A4",
+            "Region": "eu-west-2",
+            "StackName": "TennisProd-Stateful",
+          },
+        },
+        "FilterCriteria": {
+          "Filters": [
+            {
+              "Pattern": "{"eventName":["INSERT","MODIFY"],"dynamodb":{"NewImage":{"available":{"BOOL":[true]}}}}",
+            },
+          ],
+        },
+        "FunctionName": {
+          "Ref": "NotificationEngineStreamHandlerFunctionBC2EBAD3",
+        },
+        "FunctionResponseTypes": [
+          "ReportBatchItemFailures",
+        ],
+        "MaximumRecordAgeInSeconds": 3600,
+        "MaximumRetryAttempts": 2,
+        "ParallelizationFactor": 1,
+        "StartingPosition": "LATEST",
+      },
+      "Type": "AWS::Lambda::EventSourceMapping",
+    },
+    "NotificationEngineStreamHandlerFunctionServiceRole7EC50092": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "NotificationEngineStreamHandlerFunctionServiceRoleDefaultPolicyD8B3A621": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": [
+                "sqs:GetQueueAttributes",
+                "sqs:GetQueueUrl",
+                "sqs:SendMessage",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineStreamHandlerFailures9A0F4E99",
+                  "Arn",
+                ],
+              },
+            },
+            {
+              "Action": [
+                "dynamodb:DescribeStream",
+                "dynamodb:GetRecords",
+                "dynamodb:GetShardIterator",
+                "dynamodb:ListStreams",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesCourtAvailabilityDAB38167StreamArn176FC3A4",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisProd-Stateful",
+                },
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "NotificationEngineStreamHandlerFunctionServiceRoleDefaultPolicyD8B3A621",
+        "Roles": [
+          {
+            "Ref": "NotificationEngineStreamHandlerFunctionServiceRole7EC50092",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "NotificationEngineStreamHandlerLogs406CD058": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineWorkerFunction868CD230": {
+      "DependsOn": [
+        "NotificationEngineWorkerFunctionServiceRoleDefaultPolicyA78E775E",
+        "NotificationEngineWorkerFunctionServiceRole136E3E1A",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "8224b9072e8cc0ad9a6ef4d8c50ebf6fe2f78dda543a2c6edfe71cad496c5e15.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "COURT_AVAILABILITY_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesCourtAvailabilityDAB3816786AA140A",
+                "Region": "eu-west-2",
+                "StackName": "TennisProd-Stateful",
+              },
+            },
+            "NODE_OPTIONS": "--enable-source-maps",
+            "POWERTOOLS_SERVICE_NAME": "Worker",
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "NotificationEngineWorkerLogs6E10BD93",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "NotificationEngineWorkerFunctionServiceRole136E3E1A",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 180,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "NotificationEngineWorkerFunctionServiceRole136E3E1A": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "NotificationEngineWorkerFunctionServiceRoleDefaultPolicyA78E775E": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": [
+                "dynamodb:PutItem",
+                "dynamodb:Query",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesCourtAvailabilityDAB38167Arn9E701D33",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisProd-Stateful",
+                },
+              },
+            },
+            {
+              "Action": [
+                "sqs:ChangeMessageVisibility",
+                "sqs:DeleteMessage",
+                "sqs:GetQueueAttributes",
+                "sqs:GetQueueUrl",
+                "sqs:ReceiveMessage",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineCourtCheckQueue2DD4A8C0",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "NotificationEngineWorkerFunctionServiceRoleDefaultPolicyA78E775E",
+        "Roles": [
+          {
+            "Ref": "NotificationEngineWorkerFunctionServiceRole136E3E1A",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "NotificationEngineWorkerFunctionSqsEventSourceTennisProdAppNotificationEngineCourtCheckQueue2C2400BFF9BC2C56": {
+      "Properties": {
+        "BatchSize": 1,
+        "EventSourceArn": {
+          "Fn::GetAtt": [
+            "NotificationEngineCourtCheckQueue2DD4A8C0",
+            "Arn",
+          ],
+        },
+        "FunctionName": {
+          "Ref": "NotificationEngineWorkerFunction868CD230",
+        },
+        "FunctionResponseTypes": [
+          "ReportBatchItemFailures",
+        ],
+        "ScalingConfig": {
+          "MaximumConcurrency": 2,
+        },
+      },
+      "Type": "AWS::Lambda::EventSourceMapping",
+    },
+    "NotificationEngineWorkerLogs6E10BD93": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
   },
   "Rules": {
     "CheckBootstrapVersion": {
@@ -190,6 +1776,29 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
 
 exports[`R8.4 stack template snapshots TennisProd-Stateful 1`] = `
 {
+  "Outputs": {
+    "PublishOutputFnGetAttDataTablesCourtAvailabilityDAB38167Arn9E701D33": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DataTablesCourtAvailabilityDAB38167",
+          "Arn",
+        ],
+      },
+    },
+    "PublishOutputFnGetAttDataTablesCourtAvailabilityDAB38167StreamArn176FC3A4": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DataTablesCourtAvailabilityDAB38167",
+          "StreamArn",
+        ],
+      },
+    },
+    "PublishOutputRefDataTablesCourtAvailabilityDAB3816786AA140A": {
+      "Value": {
+        "Ref": "DataTablesCourtAvailabilityDAB38167",
+      },
+    },
+  },
   "Parameters": {
     "BootstrapVersion": {
       "Default": "/cdk-bootstrap/hnb659fds/version",
@@ -203,6 +1812,47 @@ exports[`R8.4 stack template snapshots TennisProd-Stateful 1`] = `
         "Analytics": "<aws-cdk-lib analytics string, masked>",
       },
       "Type": "AWS::CDK::Metadata",
+    },
+    "DataTablesCourtAvailabilityDAB38167": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "courtDate",
+            "AttributeType": "S",
+          },
+          {
+            "AttributeName": "startTime",
+            "AttributeType": "S",
+          },
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "KeySchema": [
+          {
+            "AttributeName": "courtDate",
+            "KeyType": "HASH",
+          },
+          {
+            "AttributeName": "startTime",
+            "KeyType": "RANGE",
+          },
+        ],
+        "Replicas": [
+          {
+            "DeletionProtectionEnabled": true,
+            "Region": "eu-west-2",
+          },
+        ],
+        "StreamSpecification": {
+          "StreamViewType": "NEW_AND_OLD_IMAGES",
+        },
+        "TimeToLiveSpecification": {
+          "AttributeName": "ttl",
+          "Enabled": true,
+        },
+      },
+      "Type": "AWS::DynamoDB::GlobalTable",
+      "UpdateReplacePolicy": "Retain",
     },
   },
   "Rules": {

@@ -1,0 +1,748 @@
+// Tests for the NotificationEngine construct and its place in AppStack: Requirements 1.1–1.5, 12.1–12.8, 13.2, 13.3
+// (design D2, D22, D23, D29; INFRASTRUCTURE.md §6.4, §7, §8, §9).
+//
+// Two builds keep the number of bundling synths small (each build runs esbuild for the three functions):
+// - The construct in a plain app: a real StatefulStack for the table and a bare stack holding only the
+//   NotificationEngine, so every resource in that template belongs to the engine. No cdk-nag, so a finding can't hide
+//   a setting failure behind ValidationFailed. Every setting is asserted here.
+// - buildApp with the config.ts stages, for what only the finished app shows: AppStack creates the engine, cdk-nag
+//   and RequireRetention pass with exactly the D23 acknowledgements, and references stay weak.
+//
+// Expected values are written from INFRASTRUCTURE.md §6.4 and §7, not read from the implementation. Values that cross
+// the stack boundary appear as Fn::GetStackOutput (weak references, cdk.json); they are resolved through the Stateful
+// template's outputs so the checks name the locked table logical ID.
+//
+// Bundling must use local esbuild (INFRASTRUCTURE.md §12 item 2): CDK_DOCKER points at a missing binary, as in
+// TennisFunction.test.ts, so a fallback to Docker fails instead of making the suite slow.
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import * as ts from "typescript";
+import { type App, CfnElement, Stack } from "aws-cdk-lib";
+import { Capture, Match, Template } from "aws-cdk-lib/assertions";
+import { Schedule } from "aws-cdk-lib/aws-scheduler";
+import { Queue } from "aws-cdk-lib/aws-sqs";
+import type { CloudAssembly } from "aws-cdk-lib/cx-api";
+import type { IConstruct } from "constructs";
+import { buildApp, type BuiltApp } from "../lib/app";
+import { stages, type StageConfig, type StageName } from "../lib/config";
+import { entry, NotificationEngine } from "../lib/constructs/NotificationEngine";
+import { REPO_ROOT, TennisFunction } from "../lib/constructs/TennisFunction";
+import { StatefulStack } from "../lib/stacks/StatefulStack";
+import { type Acknowledgement, acknowledgements, newCliLikeApp, synthViolations } from "./helpers/cdkApp";
+
+const MISSING_DOCKER = "/nonexistent/docker-for-notification-engine-tests";
+const ENV = { account: "111111111111", region: "eu-west-2" } as const;
+const CONFIG: StageConfig = { stage: "dev", env: ENV, alarms: false, retainData: false };
+const STATEFUL_ID = "EngineTest-Stateful";
+const ENGINE_STACK_ID = "EngineTest-App";
+
+/** Locked in DataTables.test.ts (R11.4); the engine's grants and stream mapping must point at this table. */
+const TABLE_ID = "DataTablesCourtAvailabilityDAB38167";
+
+const ENTRYPOINTS_DIR: string = path.join(REPO_ROOT, "backend", "src", "entrypoints");
+const ENV_MODULE: string = path.join(REPO_ROOT, "backend", "src", "config", "env.ts");
+
+const XRAY_STATEMENT: Statement = {
+  Action: ["xray:PutTelemetryRecords", "xray:PutTraceSegments"],
+  Effect: "Allow",
+  Resource: "*",
+};
+
+// DATA_MODEL.md §5: INSERT or MODIFY whose new image is open. REMOVE (TTL) and "slot closed" never invoke the handler.
+const STREAM_FILTER_PATTERN = {
+  eventName: ["INSERT", "MODIFY"],
+  dynamodb: { NewImage: { available: { BOOL: [true] } } },
+};
+
+type Json = Record<string, unknown>;
+
+interface CfnResource {
+  readonly Type: string;
+  readonly Properties: Json;
+}
+
+interface Statement {
+  readonly Action: string | readonly string[];
+  readonly Effect: string;
+  readonly Resource: unknown;
+  readonly Condition?: unknown;
+  readonly Principal?: unknown;
+}
+
+interface PolicyDocument {
+  readonly Statement: readonly Statement[];
+  readonly Version?: string;
+}
+
+interface FunctionCase {
+  readonly id: "Orchestrator" | "Worker" | "StreamHandler";
+  readonly entryName: string;
+  readonly timeout: number;
+  /** Backend env schema that the function's composition builder parses (backend/src/config/env.ts), if any. */
+  readonly envSchema: "OrchestratorEnv" | "WorkerEnv" | undefined;
+}
+
+const FUNCTIONS: readonly FunctionCase[] = [
+  { id: "Orchestrator", entryName: "engine/orchestrator", timeout: 10, envSchema: "OrchestratorEnv" },
+  { id: "Worker", entryName: "engine/worker", timeout: 180, envSchema: "WorkerEnv" },
+  { id: "StreamHandler", entryName: "engine/stream-handler", timeout: 10, envSchema: undefined },
+];
+
+const QUEUE_IDS = ["CourtCheckQueue", "CourtCheckDlq", "ScheduleDlq", "StreamHandlerFailures"] as const;
+type QueueId = (typeof QUEUE_IDS)[number];
+
+interface EngineBuild {
+  readonly app: App;
+  readonly stack: Stack;
+  readonly engine: NotificationEngine;
+  readonly template: Template;
+  readonly resources: Readonly<Record<string, CfnResource>>;
+  readonly statefulOutputs: Readonly<Record<string, { readonly Value: unknown }>>;
+}
+
+function buildEngine(): EngineBuild {
+  const app: App = newCliLikeApp();
+  const stateful = new StatefulStack(app, STATEFUL_ID, { env: ENV, config: CONFIG });
+  const stack = new Stack(app, ENGINE_STACK_ID, { env: ENV });
+  const engine = new NotificationEngine(stack, "NotificationEngine", {
+    config: CONFIG,
+    courtAvailability: stateful.tables.courtAvailability,
+  });
+  const template = Template.fromStack(stack);
+  const statefulJson = Template.fromStack(stateful).toJSON() as { Outputs?: Record<string, { Value: unknown }> };
+  return {
+    app,
+    stack,
+    engine,
+    template,
+    resources: (template.toJSON() as { Resources: Record<string, CfnResource> }).Resources,
+    statefulOutputs: statefulJson.Outputs ?? {},
+  };
+}
+
+function logicalId(construct: IConstruct): string {
+  const child = construct.node.defaultChild as CfnElement | undefined;
+  if (child === undefined) throw new Error(`${construct.node.path} has no default child`);
+  return Stack.of(construct).getLogicalId(child);
+}
+
+function child<T>(engine: NotificationEngine, id: string, type: abstract new (...args: never[]) => T): T {
+  const found = engine.node.tryFindChild(id);
+  expect(found).toBeInstanceOf(type);
+  return found as T;
+}
+
+function fnLogicalId(engine: NotificationEngine, id: FunctionCase["id"]): string {
+  return logicalId(child(engine, id, TennisFunction).fn);
+}
+
+function queueLogicalId(engine: NotificationEngine, id: QueueId): string {
+  return logicalId(child(engine, id, Queue));
+}
+
+function ofType(build: EngineBuild, type: string): Array<[string, CfnResource]> {
+  return Object.entries(build.resources).filter(([, r]: [string, CfnResource]) => r.Type === type);
+}
+
+/** Replaces each Fn::GetStackOutput (a weak reference) with the Stateful output's value, checking the stack name. */
+function resolveWeakRefs(value: unknown, outputs: EngineBuild["statefulOutputs"]): unknown {
+  if (Array.isArray(value)) return value.map((v: unknown) => resolveWeakRefs(v, outputs));
+  if (value === null || typeof value !== "object") return value;
+  const ref = (value as Json)["Fn::GetStackOutput"] as { StackName?: unknown; OutputName?: unknown } | undefined;
+  if (ref !== undefined) {
+    expect(ref.StackName).toBe(STATEFUL_ID);
+    const output = outputs[String(ref.OutputName)];
+    if (output === undefined) throw new Error(`no Stateful output ${String(ref.OutputName)}`);
+    return output.Value;
+  }
+  return Object.fromEntries(
+    Object.entries(value as Json).map(([k, v]: [string, unknown]) => [k, resolveWeakRefs(v, outputs)]),
+  );
+}
+
+/** Actions as sorted arrays and statements in a fixed order, so the comparison doesn't depend on grant order. */
+function normalise(statements: readonly Statement[]): Statement[] {
+  return statements
+    .map((s: Statement) => ({ ...s, Action: (typeof s.Action === "string" ? [s.Action] : [...s.Action]).sort() }))
+    .sort((a: Statement, b: Statement) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+}
+
+/** The one AWS::IAM::Policy attached to a role (CDK's DefaultPolicy), as a resolved statement list. */
+function rolePolicyStatements(build: EngineBuild, roleId: string): Statement[] {
+  const attached = ofType(build, "AWS::IAM::Policy").filter(([, p]: [string, CfnResource]) =>
+    JSON.stringify(p.Properties["Roles"]).includes(JSON.stringify({ Ref: roleId })),
+  );
+  expect(attached).toHaveLength(1);
+  const document = (attached[0] as [string, CfnResource])[1].Properties["PolicyDocument"] as PolicyDocument;
+  return normalise(resolveWeakRefs(document.Statement, build.statefulOutputs) as Statement[]);
+}
+
+function functionRoleId(build: EngineBuild, fnId: string): string {
+  const role = (build.resources[fnId] as CfnResource).Properties["Role"] as { "Fn::GetAtt": [string, string] };
+  return role["Fn::GetAtt"][0];
+}
+
+function getAtt(id: string, attribute: string): Json {
+  return { "Fn::GetAtt": [id, attribute] };
+}
+
+/**
+ * Keys of a `z.object({ … })` schema in backend/src/config/env.ts, read with the TypeScript parser. Importing the
+ * backend module would pull zod and the backend compiler settings into the infrastructure workspace; parsing keeps
+ * the check that the construct sets exactly the variables the composition builder reads, without that coupling.
+ */
+function envSchemaKeys(schemaName: string): string[] {
+  const source = ts.createSourceFile(ENV_MODULE, readFileSync(ENV_MODULE, "utf8"), ts.ScriptTarget.ES2022, true);
+  let keys: string[] | undefined;
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === schemaName) {
+      const init = node.initializer;
+      const [arg] = init !== undefined && ts.isCallExpression(init) ? init.arguments : [];
+      if (arg !== undefined && ts.isObjectLiteralExpression(arg)) {
+        keys = arg.properties.map((p: ts.ObjectLiteralElementLike) => (p.name as ts.Identifier).text).sort();
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (keys === undefined || keys.length === 0) throw new Error(`${schemaName} not found in ${ENV_MODULE}`);
+  return keys;
+}
+
+const savedCdkDocker: string | undefined = process.env.CDK_DOCKER;
+beforeAll(() => {
+  process.env.CDK_DOCKER = MISSING_DOCKER;
+});
+afterAll(() => {
+  if (savedCdkDocker === undefined) delete process.env.CDK_DOCKER;
+  else process.env.CDK_DOCKER = savedCdkDocker;
+});
+
+describe("entry()", () => {
+  it.each(FUNCTIONS)("R12.1 $entryName resolves to the backend entry file, which exists", (f: FunctionCase) => {
+    const expected = path.join(ENTRYPOINTS_DIR, `${f.entryName}.ts`);
+    expect(entry(f.entryName)).toBe(expected);
+    expect(path.isAbsolute(entry(f.entryName))).toBe(true);
+    expect(existsSync(expected)).toBe(true);
+  });
+});
+
+describe("NotificationEngine (construct in a bare stack)", () => {
+  let build: EngineBuild;
+
+  beforeAll(() => {
+    build = buildEngine();
+  });
+
+  describe("R12.8 construct IDs", () => {
+    // These IDs are part of every logical ID; S05 and S06 add to the engine without moving any of them (D2, D22).
+    it.each(FUNCTIONS)("$id is a TennisFunction", (f: FunctionCase) => {
+      child(build.engine, f.id, TennisFunction);
+    });
+
+    it.each(QUEUE_IDS)("%s is a Queue", (id: QueueId) => {
+      child(build.engine, id, Queue);
+    });
+
+    it("Every15Minutes is a Schedule (the final ID, so S05 only adds ReleaseWindow)", () => {
+      child(build.engine, "Every15Minutes", Schedule);
+    });
+  });
+
+  describe("R12.1 functions", () => {
+    it("creates exactly three functions", () => {
+      expect(ofType(build, "AWS::Lambda::Function")).toHaveLength(3);
+    });
+
+    it.each(FUNCTIONS)("$id has a $timeout s timeout", (f: FunctionCase) => {
+      const props = (build.resources[fnLogicalId(build.engine, f.id)] as CfnResource).Properties;
+      expect(props["Timeout"]).toBe(f.timeout);
+    });
+
+    it("Orchestrator's environment is the TennisFunction defaults plus COURT_CHECK_QUEUE_URL (the queue's URL)", () => {
+      const props = (build.resources[fnLogicalId(build.engine, "Orchestrator")] as CfnResource).Properties;
+      expect(props["Environment"]).toEqual({
+        Variables: {
+          POWERTOOLS_SERVICE_NAME: "Orchestrator",
+          NODE_OPTIONS: "--enable-source-maps",
+          COURT_CHECK_QUEUE_URL: { Ref: queueLogicalId(build.engine, "CourtCheckQueue") },
+        },
+      });
+    });
+
+    it("Worker's environment is the TennisFunction defaults plus COURT_AVAILABILITY_TABLE (the table's name)", () => {
+      const props = (build.resources[fnLogicalId(build.engine, "Worker")] as CfnResource).Properties;
+      expect(resolveWeakRefs(props["Environment"], build.statefulOutputs)).toEqual({
+        Variables: {
+          POWERTOOLS_SERVICE_NAME: "Worker",
+          NODE_OPTIONS: "--enable-source-maps",
+          COURT_AVAILABILITY_TABLE: { Ref: TABLE_ID },
+        },
+      });
+    });
+
+    it("StreamHandler's environment is the TennisFunction defaults only", () => {
+      const props = (build.resources[fnLogicalId(build.engine, "StreamHandler")] as CfnResource).Properties;
+      expect(props["Environment"]).toEqual({
+        Variables: { POWERTOOLS_SERVICE_NAME: "StreamHandler", NODE_OPTIONS: "--enable-source-maps" },
+      });
+    });
+
+    it.each(FUNCTIONS)("$id sets exactly the variables its backend env schema reads (R10.2)", (f: FunctionCase) => {
+      const props = (build.resources[fnLogicalId(build.engine, f.id)] as CfnResource).Properties;
+      const variables = Object.keys((props["Environment"] as { Variables: Json }).Variables)
+        .filter((k: string) => k !== "POWERTOOLS_SERVICE_NAME" && k !== "NODE_OPTIONS")
+        .sort();
+      expect(variables).toEqual(f.envSchema === undefined ? [] : envSchemaKeys(f.envSchema));
+    });
+
+    it.each(FUNCTIONS)("$id bundles its own entry file and no other engine entry", (f: FunctionCase) => {
+      // The source map is the bundle's record of what esbuild read, so it shows the entry without spying on esbuild.
+      const code = (build.resources[fnLogicalId(build.engine, f.id)] as CfnResource).Properties["Code"] as {
+        S3Key: string;
+      };
+      const mapFile = path.join(build.app.outdir, `asset.${code.S3Key.replace(/\.zip$/, "")}`, "index.mjs.map");
+      const sources = (JSON.parse(readFileSync(mapFile, "utf8")) as { sources: string[] }).sources;
+      const entries = FUNCTIONS.map((g: FunctionCase) => `backend/src/entrypoints/${g.entryName}.ts`);
+      const bundled = entries.filter((e: string) => sources.some((s: string) => s.endsWith(e)));
+      expect(bundled).toEqual([`backend/src/entrypoints/${f.entryName}.ts`]);
+    });
+  });
+
+  describe("R1.4 orchestrator asynchronous invocation", () => {
+    it("has exactly one EventInvokeConfig: the Orchestrator's, with 0 retry attempts", () => {
+      // Scheduler invokes Lambda asynchronously, so Lambda's own retries would stack on Scheduler's 2 (D2, §12 item 4).
+      const configs = ofType(build, "AWS::Lambda::EventInvokeConfig");
+      expect(configs).toHaveLength(1);
+      expect((configs[0] as [string, CfnResource])[1].Properties).toEqual({
+        FunctionName: { Ref: fnLogicalId(build.engine, "Orchestrator") },
+        MaximumRetryAttempts: 0,
+        Qualifier: "$LATEST",
+      });
+    });
+  });
+
+  describe("R1.1–R1.3 Every15Minutes schedule", () => {
+    let schedule: Json;
+    let roleId: string;
+
+    beforeAll(() => {
+      const schedules = ofType(build, "AWS::Scheduler::Schedule");
+      expect(schedules).toHaveLength(1);
+      schedule = (schedules[0] as [string, CfnResource])[1].Properties;
+      const target = schedule["Target"] as { RoleArn: { "Fn::GetAtt": [string, string] } };
+      roleId = target.RoleArn["Fn::GetAtt"][0];
+    });
+
+    it("is the Every15Minutes schedule", () => {
+      expect(ofType(build, "AWS::Scheduler::Schedule").map(([id]: [string, CfnResource]) => id)).toEqual([
+        logicalId(child(build.engine, "Every15Minutes", Schedule)),
+      ]);
+    });
+
+    it("R1.1 fires every 15 minutes 07:00–21:45 and 23:00–23:45 London time, on time, in the default group", () => {
+      // An exact property list also rules out a schedule Name (R12.7) and a GroupName, which the role's trust
+      // condition (the default group) depends on.
+      expect(schedule).toEqual({
+        FlexibleTimeWindow: { Mode: "OFF" },
+        ScheduleExpression: "cron(0/15 7-21,23 * * ? *)",
+        ScheduleExpressionTimezone: "Europe/London",
+        State: "ENABLED",
+        Target: expect.anything(), // checked in the next case
+      });
+    });
+
+    it("R1.2 / R1.3 invokes the Orchestrator with { scheduledTime }, 2 retries within 600 s, then ScheduleDlq", () => {
+      const { Input, ...target } = schedule["Target"] as Json;
+      expect(JSON.parse(String(Input))).toEqual({ scheduledTime: "<aws.scheduler.scheduled-time>" });
+      expect(target).toEqual({
+        Arn: getAtt(fnLogicalId(build.engine, "Orchestrator"), "Arn"),
+        DeadLetterConfig: { Arn: getAtt(queueLogicalId(build.engine, "ScheduleDlq"), "Arn") },
+        RetryPolicy: { MaximumEventAgeInSeconds: 600, MaximumRetryAttempts: 2 },
+        RoleArn: getAtt(roleId, "Arn"),
+      });
+    });
+
+    it("R1.5 the role trusts only scheduler.amazonaws.com, for this account's default schedule group", () => {
+      // Confused-deputy protection (INFRASTRUCTURE.md §7, §12 item 5): both conditions, not just the principal.
+      const role = build.resources[roleId] as CfnResource;
+      expect(role.Type).toBe("AWS::IAM::Role");
+      expect(role.Properties).toEqual({
+        AssumeRolePolicyDocument: {
+          Statement: [
+            {
+              Action: "sts:AssumeRole",
+              Condition: {
+                StringEquals: {
+                  "aws:SourceAccount": ENV.account,
+                  "aws:SourceArn": `arn:aws:scheduler:${ENV.region}:${ENV.account}:schedule-group/default`,
+                },
+              },
+              Effect: "Allow",
+              Principal: { Service: "scheduler.amazonaws.com" },
+            },
+          ],
+          Version: "2012-10-17",
+        },
+      });
+    });
+
+    it("R1.5 the role may only invoke the Orchestrator and send to ScheduleDlq", () => {
+      // `:*` covers versions and aliases of the same function; LambdaInvoke always adds it (D23).
+      const orchestratorArn = getAtt(fnLogicalId(build.engine, "Orchestrator"), "Arn");
+      expect(rolePolicyStatements(build, roleId)).toEqual(
+        normalise([
+          {
+            Action: "lambda:InvokeFunction",
+            Effect: "Allow",
+            Resource: [orchestratorArn, { "Fn::Join": ["", [orchestratorArn, ":*"]] }],
+          },
+          {
+            Action: "sqs:SendMessage",
+            Effect: "Allow",
+            Resource: getAtt(queueLogicalId(build.engine, "ScheduleDlq"), "Arn"),
+          },
+        ]),
+      );
+    });
+  });
+
+  describe("R12.2 / R12.3 queues (D29: §6.4 values kept)", () => {
+    it("creates exactly four queues", () => {
+      expect(ofType(build, "AWS::SQS::Queue")).toHaveLength(4);
+    });
+
+    it("CourtCheckQueue: visibility 1,080 s, retention 1 h, redrive to CourtCheckDlq after 5 receives, SSE", () => {
+      const queue = build.resources[queueLogicalId(build.engine, "CourtCheckQueue")] as CfnResource;
+      expect(queue.Properties).toEqual({
+        MessageRetentionPeriod: 3600,
+        RedrivePolicy: {
+          deadLetterTargetArn: getAtt(queueLogicalId(build.engine, "CourtCheckDlq"), "Arn"),
+          maxReceiveCount: 5,
+        },
+        SqsManagedSseEnabled: true,
+        VisibilityTimeout: 1080,
+      });
+    });
+
+    it("CourtCheckQueue's visibility timeout is at least 6 × the Worker timeout", () => {
+      // Lambda rejects a mapping whose queue visibility is shorter than the function timeout; AWS recommends 6×.
+      const workerTimeout = new Capture();
+      build.template.hasResourceProperties("AWS::Lambda::Function", {
+        Environment: { Variables: Match.objectLike({ POWERTOOLS_SERVICE_NAME: "Worker" }) },
+        Timeout: workerTimeout,
+      });
+      const visibility = new Capture();
+      build.template.hasResourceProperties("AWS::SQS::Queue", {
+        RedrivePolicy: Match.objectLike({ maxReceiveCount: 5 }),
+        VisibilityTimeout: visibility,
+      });
+      expect(visibility.asNumber()).toBeGreaterThanOrEqual(6 * workerTimeout.asNumber());
+    });
+
+    it.each(["CourtCheckDlq", "ScheduleDlq", "StreamHandlerFailures"] as const)(
+      "%s: retention 14 days, SSE, no redrive of its own",
+      (id: QueueId) => {
+        const queue = build.resources[queueLogicalId(build.engine, id)] as CfnResource;
+        expect(queue.Properties).toEqual({ MessageRetentionPeriod: 1209600, SqsManagedSseEnabled: true });
+      },
+    );
+
+    it.each(QUEUE_IDS)("%s has exactly one queue policy, which only denies requests without TLS", (id: QueueId) => {
+      const queueId = queueLogicalId(build.engine, id);
+      const policies = ofType(build, "AWS::SQS::QueuePolicy").filter(([, p]: [string, CfnResource]) =>
+        JSON.stringify(p.Properties["Queues"]).includes(JSON.stringify({ Ref: queueId })),
+      );
+      expect(policies).toHaveLength(1);
+      expect((policies[0] as [string, CfnResource])[1].Properties).toEqual({
+        PolicyDocument: {
+          Statement: [
+            {
+              Action: "sqs:*",
+              Condition: { Bool: { "aws:SecureTransport": "false" } },
+              Effect: "Deny",
+              Principal: { AWS: "*" },
+              Resource: getAtt(queueId, "Arn"),
+            },
+          ],
+          Version: "2012-10-17",
+        },
+        Queues: [{ Ref: queueId }],
+      });
+    });
+  });
+
+  describe("R12.4 / R12.5 event source mappings", () => {
+    function mappingFor(fnId: FunctionCase["id"]): Json {
+      const fnRef = { Ref: fnLogicalId(build.engine, fnId) };
+      const mappings = ofType(build, "AWS::Lambda::EventSourceMapping").filter(
+        ([, m]: [string, CfnResource]) => JSON.stringify(m.Properties["FunctionName"]) === JSON.stringify(fnRef),
+      );
+      expect(mappings).toHaveLength(1);
+      return resolveWeakRefs((mappings[0] as [string, CfnResource])[1].Properties, build.statefulOutputs) as Json;
+    }
+
+    it("creates exactly two mappings and none for the Orchestrator", () => {
+      expect(ofType(build, "AWS::Lambda::EventSourceMapping")).toHaveLength(2);
+    });
+
+    it("R12.4 Worker consumes CourtCheckQueue one message at a time, with partial failures, at most 2 at once", () => {
+      expect(mappingFor("Worker")).toEqual({
+        BatchSize: 1,
+        EventSourceArn: getAtt(queueLogicalId(build.engine, "CourtCheckQueue"), "Arn"),
+        FunctionName: { Ref: fnLogicalId(build.engine, "Worker") },
+        FunctionResponseTypes: ["ReportBatchItemFailures"],
+        ScalingConfig: { MaximumConcurrency: 2 },
+      });
+    });
+
+    it("R12.5 StreamHandler reads the CourtAvailability stream with the §6.4 limits and failure destination", () => {
+      // Explicit retries and record age: the defaults (-1) let one bad record block the shard for 24 hours (§6.4).
+      const { FilterCriteria, ...mapping } = mappingFor("StreamHandler");
+      expect(mapping).toEqual({
+        BatchSize: 100,
+        BisectBatchOnFunctionError: true,
+        DestinationConfig: {
+          OnFailure: { Destination: getAtt(queueLogicalId(build.engine, "StreamHandlerFailures"), "Arn") },
+        },
+        EventSourceArn: getAtt(TABLE_ID, "StreamArn"),
+        FunctionName: { Ref: fnLogicalId(build.engine, "StreamHandler") },
+        FunctionResponseTypes: ["ReportBatchItemFailures"],
+        MaximumRecordAgeInSeconds: 3600,
+        MaximumRetryAttempts: 2,
+        ParallelizationFactor: 1,
+        StartingPosition: "LATEST",
+      });
+      const filters = (FilterCriteria as { Filters: Array<{ Pattern: string }> }).Filters;
+      expect(filters).toHaveLength(1);
+      expect(JSON.parse((filters[0] as { Pattern: string }).Pattern)).toEqual(STREAM_FILTER_PATTERN);
+    });
+  });
+
+  describe("R12.6 least privilege (INFRASTRUCTURE.md §7)", () => {
+    it.each(FUNCTIONS)("$id's role trusts Lambda and has only AWSLambdaBasicExecutionRole managed", (f) => {
+      const role = build.resources[functionRoleId(build, fnLogicalId(build.engine, f.id))] as CfnResource;
+      expect(role.Properties).toEqual({
+        AssumeRolePolicyDocument: {
+          Statement: [{ Action: "sts:AssumeRole", Effect: "Allow", Principal: { Service: "lambda.amazonaws.com" } }],
+          Version: "2012-10-17",
+        },
+        ManagedPolicyArns: [
+          {
+            "Fn::Join": [
+              "",
+              ["arn:", { Ref: "AWS::Partition" }, ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"],
+            ],
+          },
+        ],
+      });
+    });
+
+    it("Orchestrator: X-Ray, and only sqs:SendMessage on CourtCheckQueue", () => {
+      // SendMessageBatch is authorised by sqs:SendMessage, and the URL comes from env, so grantSendMessages's
+      // GetQueueAttributes and GetQueueUrl aren't needed (user decision in task 11.1: strict here, R12.6).
+      const roleId = functionRoleId(build, fnLogicalId(build.engine, "Orchestrator"));
+      expect(rolePolicyStatements(build, roleId)).toEqual(
+        normalise([
+          XRAY_STATEMENT,
+          {
+            Action: "sqs:SendMessage",
+            Effect: "Allow",
+            Resource: getAtt(queueLogicalId(build.engine, "CourtCheckQueue"), "Arn"),
+          },
+        ]),
+      );
+    });
+
+    it("Worker: X-Ray, Query and PutItem on the table ARN only (no index/*), and its event source's consume actions", () => {
+      // UpdateItem arrives with AP-03 in S05. The table has no GSI, so table.grant adds no index ARN (§12 item 12).
+      const roleId = functionRoleId(build, fnLogicalId(build.engine, "Worker"));
+      const statements = rolePolicyStatements(build, roleId);
+      expect(statements).toEqual(
+        normalise([
+          XRAY_STATEMENT,
+          { Action: ["dynamodb:PutItem", "dynamodb:Query"], Effect: "Allow", Resource: getAtt(TABLE_ID, "Arn") },
+          {
+            Action: [
+              "sqs:ChangeMessageVisibility",
+              "sqs:DeleteMessage",
+              "sqs:GetQueueAttributes",
+              "sqs:GetQueueUrl",
+              "sqs:ReceiveMessage",
+            ],
+            Effect: "Allow",
+            Resource: getAtt(queueLogicalId(build.engine, "CourtCheckQueue"), "Arn"),
+          },
+        ]),
+      );
+      expect(JSON.stringify(statements)).not.toContain("index/");
+    });
+
+    it("StreamHandler: X-Ray, stream read on the stream ARN, SqsDlq's send actions on StreamHandlerFailures; no table read", () => {
+      // SqsDlq always grants via grantSendMessages, so GetQueueAttributes and GetQueueUrl come with SendMessage;
+      // accepted as CDK-generated (user decision in task 11.1). With the table in another stack, the weak reference
+      // puts dynamodb:ListStreams on the stream ARN, not on `*`.
+      const roleId = functionRoleId(build, fnLogicalId(build.engine, "StreamHandler"));
+      expect(rolePolicyStatements(build, roleId)).toEqual(
+        normalise([
+          XRAY_STATEMENT,
+          {
+            Action: ["sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:SendMessage"],
+            Effect: "Allow",
+            Resource: getAtt(queueLogicalId(build.engine, "StreamHandlerFailures"), "Arn"),
+          },
+          {
+            Action: ["dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator", "dynamodb:ListStreams"],
+            Effect: "Allow",
+            Resource: getAtt(TABLE_ID, "StreamArn"),
+          },
+        ]),
+      );
+    });
+
+    it("no statement in the stack allows a wildcard action, and only the X-Ray statements use Resource *", () => {
+      const statements = ofType(build, "AWS::IAM::Policy").flatMap(
+        ([, p]: [string, CfnResource]) => (p.Properties["PolicyDocument"] as PolicyDocument).Statement,
+      );
+      expect(statements.length).toBeGreaterThan(0);
+      for (const s of normalise(statements)) {
+        expect((s.Action as string[]).filter((a: string) => a.includes("*"))).toEqual([]);
+        if (s.Resource === "*") expect(s).toEqual(normalise([XRAY_STATEMENT])[0]);
+      }
+    });
+
+    it("adds no resource-based Lambda permission: Scheduler uses its role and the mappings use the function roles", () => {
+      expect(ofType(build, "AWS::Lambda::Permission")).toEqual([]);
+    });
+  });
+
+  describe("R12.7 no physical names", () => {
+    it.each([
+      ["AWS::Lambda::Function", "FunctionName"],
+      ["AWS::SQS::Queue", "QueueName"],
+      ["AWS::Scheduler::Schedule", "Name"],
+      ["AWS::IAM::Role", "RoleName"],
+      ["AWS::Logs::LogGroup", "LogGroupName"],
+    ] as const)("no %s sets %s", (type: string, property: string) => {
+      const found = ofType(build, type);
+      expect(found.length).toBeGreaterThan(0);
+      for (const [, r] of found) expect(r.Properties).not.toHaveProperty(property);
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The real app: AppStack creates the engine; cdk-nag and RequireRetention pass with exactly the D23 acknowledgements.
+// ---------------------------------------------------------------------------------------------------------------
+
+const APP_IDS: ReadonlyArray<readonly [StageName, string]> = [
+  ["prod", "TennisProd-App"],
+  ["dev", "TennisDev-App"],
+];
+
+const IAM4_BASIC_EXECUTION =
+  "AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]";
+const IAM5_RESOURCE_STAR = "AwsSolutions-IAM5[Resource::*]";
+
+/** Construct path without CDK's trailing `/Resource`, so an acknowledgement on an L2 or its L1 compares equal. */
+function withoutResource(p: string): string {
+  return p.replace(/\/Resource$/, "");
+}
+
+/** The construct path of the element with this logical ID, found by walking the tree. */
+function pathOfLogicalId(stack: Stack, id: string): string {
+  const element = stack.node
+    .findAll()
+    .find((c: IConstruct) => CfnElement.isCfnElement(c) && stack.getLogicalId(c) === id);
+  if (element === undefined) throw new Error(`no element ${id} in ${stack.stackName}`);
+  return element.node.path;
+}
+
+describe("buildApp(config.ts stages): NotificationEngine in AppStack", () => {
+  let built: BuiltApp;
+  let threw: boolean;
+  let violations: ReturnType<typeof synthViolations>["violations"];
+  let assembly: CloudAssembly | undefined;
+
+  beforeAll(() => {
+    const app: App = newCliLikeApp();
+    built = buildApp(app, stages);
+    ({ threw, violations } = synthViolations(app));
+    // App.synth caches its assembly, so this returns the one synthViolations built.
+    assembly = threw ? undefined : app.synth();
+  });
+
+  function requireAssembly(): CloudAssembly {
+    if (assembly === undefined) throw new Error("synthesis failed; see the R13.2 case for the violations");
+    return assembly;
+  }
+
+  it.each(APP_IDS)("%s AppStack holds the NotificationEngine under construct ID NotificationEngine", (stage) => {
+    expect(built.stages[stage].app.node.tryFindChild("NotificationEngine")).toBeInstanceOf(NotificationEngine);
+  });
+
+  it("R13.2 / R13.3 synthesises with cdk-nag and RequireRetention, with no violation of any severity", () => {
+    expect(violations).toEqual([]);
+    expect(threw).toBe(false);
+  });
+
+  it.each(APP_IDS)("R13.1 %s has no warning or error annotation, so `cdk synth --strict` passes", (_stage, id) => {
+    const messages = requireAssembly().getStackByName(id).messages;
+    expect(messages.filter((m) => m.level === "warning" || m.level === "error")).toEqual([]);
+  });
+
+  it.each(APP_IDS)("R11.5 %s has no Fn::ImportValue, and its weak references name only its own Stateful stack", (stage, id) => {
+    const text = JSON.stringify(requireAssembly().getStackByName(id).template);
+    expect(text).not.toContain("Fn::ImportValue");
+    const stackNames = [...text.matchAll(/"Fn::GetStackOutput":\{"StackName":"([^"]+)"/g)].map((m) => m[1]);
+    expect(stackNames.length).toBeGreaterThan(0);
+    expect([...new Set(stackNames)]).toEqual([built.stages[stage].stateful.stackName]);
+  });
+
+  it.each(APP_IDS)("R13.2 %s acknowledges exactly the TennisFunction findings plus D23's, once each", (stage) => {
+    // D23 also lists AwsSolutions-IAM5[Resource::*] on the StreamHandler's policy for dynamodb:ListStreams. The weak
+    // cross-stack reference grants ListStreams on the stream ARN instead (see R12.6 above), so the only `*` there is
+    // X-Ray, which TennisFunction already acknowledges; a second acknowledgement would be redundant.
+    const appStack = built.stages[stage].app;
+    const engine = appStack.node.findChild("NotificationEngine") as NotificationEngine;
+    const enginePath = engine.node.path;
+    const orchestratorId = fnLogicalId(engine, "Orchestrator");
+    // LambdaInvoke creates the scheduler role at stack level (SchedulerRoleForTarget-<hash>) unless a role is
+    // passed, so the role is found through the schedule's RoleArn instead of by a fixed path.
+    const template = Template.fromJSON(requireAssembly().getStackByName(appStack.stackName).template as Json);
+    const [schedule] = Object.values(template.findResources("AWS::Scheduler::Schedule")) as CfnResource[];
+    if (schedule === undefined) throw new Error("no schedule");
+    const roleArn = (schedule.Properties["Target"] as { RoleArn: { "Fn::GetAtt": [string, string] } }).RoleArn;
+    const schedulerRolePath = withoutResource(pathOfLogicalId(appStack, roleArn["Fn::GetAtt"][0]));
+
+    const expected: string[] = [
+      ...FUNCTIONS.flatMap((f: FunctionCase) => [
+        `${enginePath}/${f.id}/Function/ServiceRole ${IAM4_BASIC_EXECUTION}`,
+        `${enginePath}/${f.id}/Function/ServiceRole/DefaultPolicy ${IAM5_RESOURCE_STAR}`,
+      ]),
+      `${enginePath}/ScheduleDlq AwsSolutions-SQS3`,
+      `${enginePath}/StreamHandlerFailures AwsSolutions-SQS3`,
+      `${schedulerRolePath}/DefaultPolicy AwsSolutions-IAM5[Resource::<${orchestratorId}.Arn>:*]`,
+    ].sort();
+
+    const acks: Acknowledgement[] = acknowledgements(appStack);
+    expect(acks.map((a: Acknowledgement) => `${withoutResource(a.path)} ${a.id}`).sort()).toEqual(expected);
+  });
+
+  it.each(APP_IDS)("R13.2 %s gives every acknowledgement a non-empty reason", (stage) => {
+    const acks: Acknowledgement[] = acknowledgements(built.stages[stage].app);
+    expect(acks.length).toBeGreaterThan(0);
+    for (const ack of acks) expect(ack.reason.trim()).not.toBe("");
+  });
+
+  it.each(APP_IDS)("R13.2 %s explains the SQS3 and scheduler `:*` acknowledgements in their reasons", (stage) => {
+    // The reasons are what a reviewer reads instead of the code, so each must say why the finding doesn't apply.
+    const acks: Acknowledgement[] = acknowledgements(built.stages[stage].app);
+    const sqs3 = acks.filter((a: Acknowledgement) => a.id === "AwsSolutions-SQS3");
+    expect(sqs3).toHaveLength(2);
+    for (const ack of sqs3) expect(ack.reason).toMatch(/fail|dead-letter|DLQ/i);
+    const schedulerStar = acks.filter((a: Acknowledgement) => /^AwsSolutions-IAM5\[Resource::<.+\.Arn>:\*\]$/.test(a.id));
+    expect(schedulerStar).toHaveLength(1);
+    expect((schedulerStar[0] as Acknowledgement).reason).toMatch(/version|alias/i);
+  });
+});

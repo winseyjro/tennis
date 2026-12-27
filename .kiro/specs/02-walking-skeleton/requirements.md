@@ -4,14 +4,18 @@
 
 S02 (`02-walking-skeleton`) builds the thinnest end-to-end slice of the target system in the dev stage. An EventBridge
 Scheduler schedule in Europe/London time invokes the orchestrator Lambda, which queues one court-check message per
-catalogue court. The worker Lambda fetches the next 7 London dates of Better availability for the one catalogue court
-(`highbury-tennis`), reads what CourtAvailability already holds (AP-01) and writes only the slots that are new or
-changed (AP-02). The table's stream feeds the stream-handler Lambda, which logs every slot that opened. Nothing is
+catalogue court. For each message, the worker Lambda fetches the next 7 London dates of Better availability for that
+catalogue court (`highbury-tennis` or `tennis-court-outdoor`, D33), reads what CourtAvailability already holds (AP-01)
+and writes only the slots that are new or changed (AP-02). The table's stream feeds the stream-handler Lambda, which logs every slot that opened. Nothing is
 matched to users and no email is sent.
 
 These requirements are derived from [design.md](./design.md); decision IDs (`Dn`) refer to its Decisions table.
 Criterion IDs are written `R<n>.<m>` elsewhere (for example R7.3 is Requirement 7, criterion 3). S02 implements the
 access patterns AP-01 and AP-02 only; AP-03 (closing a slot) is S05 scope (D3, D30).
+
+Requirement 19 was added at the user's request after the close-out (D34): a root script, `npm run trigger:dev`, that
+runs the dev pipeline once on demand and reports the result, in place of the manual `aws lambda invoke` used in task
+13.3.
 
 ## Glossary
 
@@ -58,6 +62,11 @@ access patterns AP-01 and AP-02 only; AP-03 (closing a slot) is S05 scope (D3, D
   credentials files pointing at a non-existent path, `AWS_EC2_METADATA_DISABLED=true`.
 - **DynamoDB_Local**: the `amazon/dynamodb-local` container that the integration Jest project starts.
 - **Legacy_App**: the code under `legacy/`.
+- **Dev_Trigger**: the script `scripts/trigger-dev.ts`, run by the root script `npm run trigger:dev` (D34).
+- **Command_Runner**: the injectable function through which the Dev_Trigger runs the AWS CLI executable `aws`; unit
+  tests replace it with a recording fake.
+- **Dev_Resources**: the seven `TennisDev-App` resources the Dev_Trigger looks up: the Orchestrator function, the
+  Orchestrator, Worker and Stream_Handler log groups, and the three Failure_Queues.
 - **User**: the project owner, who runs every command that uses the `tennis` aws-vault profile or the live Better API.
 - **Agent**: the Kiro task agent that implements this spec.
 
@@ -97,7 +106,7 @@ prices fail where they enter the system.
 
 #### Acceptance Criteria
 
-1. THE Court_Catalogue SHALL contain exactly one court, `highbury-tennis`, with Better venue slug `islington-tennis-centre` and activity slug `highbury-tennis`.
+1. THE Court_Catalogue SHALL contain exactly two courts, in this order: `highbury-tennis`, with Better venue slug `islington-tennis-centre` and activity slug `highbury-tennis`, and `tennis-court-outdoor`, with Better venue slug `islington-tennis-centre` and activity slug `tennis-court-outdoor` (D1, amended by D33).
 2. IF `CourtCatalogue.get` is called with a court ID that is not in the Court_Catalogue, THEN THE Court_Catalogue SHALL throw a `ValidationError` whose message names that court ID.
 3. IF a `CourtCatalogue` is constructed with two courts that share a court ID, THEN THE `CourtCatalogue` constructor SHALL throw a `ValidationError`.
 4. IF `CourtId.of` receives a value that is not 1 to 64 characters of lowercase letters, digits and hyphens, THEN `CourtId.of` SHALL throw a `ValidationError`.
@@ -125,10 +134,11 @@ that the new path sees the same bookable slots.
 1. WHEN the Better_Provider fetches availability for a court and a London_Date, THE Better_Api_Client SHALL send one GET request to `https://better-admin.org.uk/api/activities/venue/{venueSlug}/activity/{activitySlug}/v2/times?date=YYYY-MM-DD` with the `Accept`, `Origin`, `Referer` and `User-Agent` header values of the legacy Better client.
 2. WHEN Better returns a valid times response, THE Better_Provider SHALL return one open Court_Slot for each entry with status `BOOK` and `spaces` greater than 0, with the start time from `starts_at.format_24_hour`, the same `spaces`, `costPence` from the formatted price and `bookingUrl` `https://bookings.better.org.uk/location/{venueSlug}/{activitySlug}/{YYYY-MM-DD}/by-time`, and SHALL return no other slot.
 3. WHEN Better returns a 2xx response with an empty `data` list, THE Better_Provider SHALL return zero slots.
-4. IF Better returns a non-2xx status, the request fails at the network level, or no response arrives within 10 seconds, THEN THE Better_Api_Client SHALL throw a `BetterApiError` whose message names the requested date and, for a non-2xx response, the HTTP status.
+4. IF Better returns a non-2xx status other than the date-error 422 of criterion 8 (including a 422 without that date error), the request fails at the network level, or no response arrives within 10 seconds, THEN THE Better_Api_Client SHALL throw a `BetterApiError` whose message names the requested date and, for a non-2xx response, the HTTP status.
 5. IF the Better response body fails the Better times schema, or an entry's `date` differs from the requested date, THEN THE Better_Api_Client SHALL throw a `BetterApiError` whose message names the requested date and the failing field.
 6. IF an entry with status `BOOK` and `spaces` greater than 0 has a price that is not `£` followed by pounds and exactly two pence digits, THEN THE Better_Provider SHALL throw a `ValidationError`.
 7. WHEN the Better_Provider parses the recorded fixture `times-highbury-tennis-2026-11-12.json`, THE Better_Provider SHALL return 6 open slots priced 1285 pence, including 13:00 and 18:00 and excluding the `FULL` 16:00 slot.
+8. WHEN Better responds with HTTP 422 and a JSON body whose `errors.date` is a non-empty list of strings (an unreleased date, D32), THE Better_Provider SHALL return zero slots for that date, without a `BetterApiError` and without a log line.
 
 ### Requirement 6: Check a court's next 7 days
 
@@ -269,6 +279,7 @@ repeatable and can't touch real resources.
 2. WHEN the integration Jest project starts, THE integration global setup SHALL start DynamoDB_Local from an exact image tag with its port bound to `127.0.0.1`, and THE integration global teardown SHALL stop that container.
 3. THE integration tests SHALL create DynamoDB clients with the DynamoDB_Local endpoint and fixed fake credentials, and each test file SHALL create its own uniquely named table.
 4. THE recorded Better fixture SHALL contain only the response body of the 2026-11-12 `highbury-tennis` times request from the HAR, with no request headers, cookies or other entries.
+5. THE recorded 422 fixture `times-not-viewable-422.json` SHALL contain only the response body of the task 13.1 live check for an unreleased date, with no headers.
 
 ### Requirement 16: Must not change
 
@@ -292,11 +303,11 @@ so that every later spec builds on a path proven in AWS.
 
 1. WHEN the User runs the unreleased 7th date `curl` check against the Better times endpoint before 22:00 London time, THE deploy task SHALL record the HTTP status, whether the body holds a `data` list and whether that list is empty.
 2. WHEN the User runs `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App` from `infrastructure/` after the Agent's `npm run build` and Verify_Command have passed, THE stacks `TennisDev-Stateful` and `TennisDev-App` SHALL reach a `*_COMPLETE` state in eu-west-2.
-3. WHEN the first scheduled run after the deploy has finished, THE Orchestrator log group SHALL hold a `court checks queued` line with `courtsQueued` 1, and THE Worker log group SHALL hold a `court checked` line for `highbury-tennis`.
-4. WHEN the first scheduled run after the deploy has finished, THE CourtAvailability_Table SHALL hold items for `highbury-tennis` on the current London date, each with exactly the DATA_MODEL.md §3.3 attributes.
+3. WHEN the first scheduled run after the deploy has finished, THE Orchestrator log group SHALL hold a `court checks queued` line with `courtsQueued` 2, and THE Worker log group SHALL hold a `court checked` line for each of `highbury-tennis` and `tennis-court-outdoor` (D33).
+4. WHEN the first scheduled run after the deploy has finished, THE CourtAvailability_Table SHALL hold items for at least one Court_Catalogue court on the current London date, each with exactly the DATA_MODEL.md §3.3 attributes (D33: `tennis-court-outdoor` was added because `highbury-tennis` listed no sessions).
 5. WHEN the first scheduled run after the deploy has finished, THE Stream_Handler log group SHALL hold at least one `slot opened` line with `eventName` `INSERT` that matches an item from criterion 17.4.
-6. IF the 7th date check in criterion 17.1 returned a non-2xx status, THEN THE Worker log group SHALL hold a `court check failed` line naming that date and status, and THE CourtAvailability_Table SHALL still hold items written for the earlier dates.
-7. IF the 7th date check in criterion 17.1 returned a 2xx status, THEN THE Failure_Queues SHALL each report `ApproximateNumberOfMessages` 0 after the first scheduled run.
+6. WHEN the first scheduled run after the deploy starts before 22:00 London time, THE Worker log group SHALL hold no `court check failed` line for that run, and each of its `court checked` lines SHALL list all 7 dates, because the unreleased 7th date's 422 date error (criterion 17.1, R5.8) counts as zero slots.
+7. WHEN the first scheduled run after the deploy has finished, THE Failure_Queues SHALL each report `ApproximateNumberOfMessages` 0.
 8. THE deploy commands in this spec SHALL name only the stacks `TennisDev-Stateful` and `TennisDev-App`.
 
 ### Requirement 18: Documentation close-out
@@ -310,3 +321,35 @@ from accurate patterns.
 2. THE INFRASTRUCTURE.md SHALL record the §12 items 2, 4, 5, 10 and 12 findings, the §5 banner result (D24), the new §8 acknowledgements and their reasons (D23), the §6.4 note that a failing court-check message expires before reaching the DLQ (D29), and the §11 SQS polling cost note.
 3. THE SPEC_IMPLEMENTATION_PLAN.md SHALL mark S02 as done and SHALL record the scope changes, including the D29 queue fix and the D30 stale-slot limitation handed to S05/S08 and the D31 7th date result.
 4. WHEN the close-out edits are finished, THE Verify_Command SHALL pass, and its summary SHALL be recorded in the final task.
+
+### Requirement 19: On-demand dev trigger
+
+**User Story:** As the project owner, I want one command that runs the dev pipeline outside the schedule and tells me
+whether it worked, so that I can test a change in dev without waiting for the next quarter-hour or assembling
+`aws lambda invoke` and log queries by hand.
+
+#### Acceptance Criteria
+
+1. THE root `package.json` SHALL define the script `trigger:dev` with the command `tsx scripts/trigger-dev.ts`.
+2. THE Dev_Trigger SHALL run every AWS command as the `aws` executable through the Command_Runner, with an argument list, no shell, the inherited environment plus `AWS_PAGER` set to an empty string, and no `aws-vault` call, `--profile` option or credential variable of its own.
+3. THE Dev_Trigger SHALL pass `--region eu-west-2` to every AWS command it runs and `--stack-name TennisDev-App` to its `describe-stack-resources` command.
+4. IF the Dev_Trigger is started with any argument other than one `--wait <seconds>` pair, THEN THE Dev_Trigger SHALL print its usage, exit with code 2 and run no AWS command.
+5. IF the `--wait` value is not an integer from 0 to 600, THEN THE Dev_Trigger SHALL print an error that names the value, exit with code 2 and run no AWS command.
+6. WHEN the Dev_Trigger starts with valid arguments, THE Dev_Trigger SHALL run `aws sts get-caller-identity` before any other AWS command.
+7. IF `aws sts get-caller-identity` fails, or returns an account other than `711801599713`, THEN THE Dev_Trigger SHALL print the returned account or the error, exit with code 2 and run no other AWS command.
+8. WHEN the caller account is `711801599713`, THE Dev_Trigger SHALL resolve the Dev_Resources from the `describe-stack-resources` output by the exact logical IDs and resource types listed in the design's dev trigger resource table.
+9. IF the `describe-stack-resources` command fails, or any Dev_Resource is missing from its output or listed more than once, THEN THE Dev_Trigger SHALL print the error or the resource's name, exit with code 2 and invoke no function.
+10. WHEN the Dev_Resources are resolved, THE Dev_Trigger SHALL invoke the Orchestrator once with invocation type `RequestResponse` and the payload `{"scheduledTime":"<YYYY-MM-DDTHH:mm:ssZ>"}`, whose time is the current UTC time truncated to whole seconds, and SHALL print the returned `courtsQueued`.
+11. IF the invoke command exits with a non-zero code, the invoke result has a `FunctionError`, or the response payload is not an object with a non-negative integer `courtsQueued`, THEN THE Dev_Trigger SHALL print the error and the response payload, exit with code 1 and read no log group or queue.
+12. WHEN the invoke succeeds, THE Dev_Trigger SHALL wait the `--wait` number of seconds, or 30 seconds when `--wait` is not given, before reading any log group or queue.
+13. WHEN the wait ends, THE Dev_Trigger SHALL print a summary that contains the Orchestrator `court checks queued` line whose `scheduledTime` equals the invoke payload's; every Worker `court checked` line with its `courtId`, `slotsFetched` and `slotsWritten`; every Worker `court check failed` line with its `messageId` and the error name and message; the number of Stream_Handler `slot opened` lines; and the `ApproximateNumberOfMessages` of each Failure_Queue, where the Worker and Stream_Handler lines are those timestamped no earlier than 5 seconds before the invoke started.
+14. IF the number of Worker lines in the summary differs from `courtsQueued`, THEN THE Dev_Trigger SHALL print a warning that gives both numbers, and SHALL keep the exit code that criteria 15 and 16 give.
+15. IF the summary holds any `court check failed` line, or any Failure_Queue with `ApproximateNumberOfMessages` above 0, THEN THE Dev_Trigger SHALL exit with code 1.
+16. WHEN the summary holds no `court check failed` line and every Failure_Queue reports `ApproximateNumberOfMessages` 0, THE Dev_Trigger SHALL exit with code 0.
+17. IF a `filter-log-events` or `get-queue-attributes` command fails, or returns output the Dev_Trigger cannot parse, THEN THE Dev_Trigger SHALL print the command and its error and exit with code 2.
+18. THE Dev_Trigger SHALL invoke the Orchestrator at most once per run, so that one run causes at most 14 Better requests (2 courts × 7 dates).
+19. WHEN `scripts/trigger-dev.ts` is imported by another module, THE Dev_Trigger SHALL start no run; only running the file as the entry script starts a run.
+20. THE Dev_Trigger unit tests SHALL run in the root `unit` Jest project with a fake Command_Runner and send no request to AWS, and THE Verify_Command step list and the R10.7 dependency lists SHALL stay unchanged.
+21. THE Dev_Trigger's account ID and region SHALL equal `ACCOUNT_ID` and `REGION` in `infrastructure/lib/config.ts`, and each Dev_Resource logical ID SHALL appear with its resource type in the `TennisDev-App` template snapshot, both checked by unit tests.
+22. WHEN the User runs `aws-vault exec tennis -- npm run trigger:dev` from the repository root against the deployed dev stacks, THE Dev_Trigger SHALL print `courtsQueued` 2 and a `court checked` line for each of `highbury-tennis` and `tennis-court-outdoor`, and SHALL exit with code 0.
+23. THE README root-scripts table and INFRASTRUCTURE.md §10 SHALL describe `npm run trigger:dev`, its fixed dev target and its exit codes, and THE SPEC_IMPLEMENTATION_PLAN.md S02 scope-changes row SHALL name `npm run trigger:dev` in place of the manual `aws lambda invoke` command.

@@ -13,7 +13,18 @@ const shared = {
   transform: {
     // tsconfig.base.json (D4) is created with the workspaces in task 2.3.
     "^.+\\.ts$": ["ts-jest", { tsconfig: "<rootDir>/tsconfig.base.json" }],
+    // fast-check 5 ships only an ESM build, and Jest's CommonJS runtime can't require() ESM without
+    // --experimental-vm-modules. Transpiling that one package to CommonJS avoids the flag; transpile-only
+    // (isolatedModules) because type-checking a dependency's JavaScript adds seconds and finds nothing.
+    // ts-jest 29.4 deprecates its own `isolatedModules` option; the tsconfig compiler option sets the same
+    // transpile-only flag (ConfigSet.isolatedModules is read from the parsed tsconfig).
+    "/node_modules/fast-check/.+\\.js$": [
+      "ts-jest",
+      { tsconfig: { allowJs: true, module: "commonjs", target: "es2022", isolatedModules: true } },
+    ],
   },
+  // Jest skips transforms for node_modules by default; fast-check is the one package that needs one.
+  transformIgnorePatterns: ["/node_modules/(?!fast-check/)"],
   testPathIgnorePatterns: ignored,
   modulePathIgnorePatterns: ignored.filter((p) => p !== "/node_modules/"),
 };
@@ -35,6 +46,10 @@ export default {
       ...shared,
       displayName: "integration",
       testMatch: ["<rootDir>/backend/test/integration/**/*.test.ts"],
+      // S02 D17: DynamoDB Local in Docker for this project only. Project-level hooks run only when a test from the
+      // project is selected, so `--selectProjects unit` never starts a container.
+      globalSetup: "<rootDir>/backend/test/integration/globalSetup.ts",
+      globalTeardown: "<rootDir>/backend/test/integration/globalTeardown.ts",
     },
   ],
 };

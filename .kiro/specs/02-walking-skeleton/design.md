@@ -4,8 +4,8 @@
 
 S02 builds the thinnest slice of the target system that runs end to end in the dev stage. An EventBridge Scheduler
 schedule in Europe/London time invokes the `orchestrator` Lambda, which queues one message per court on the
-court-check queue. The `worker` Lambda takes each message, fetches the next 7 London dates of availability for **one
-Better court**, compares them with what CourtAvailability already holds (AP-01) and writes only the slots that are new
+court-check queue. The `worker` Lambda takes each message, fetches the next 7 London dates of availability for that
+court, one of **two Better courts** (D33), compares them with what CourtAvailability already holds (AP-01) and writes only the slots that are new
 or changed (AP-02). The table's stream feeds the `stream-handler` Lambda, which logs every slot that opened. Nothing
 is matched to users and no email is sent.
 
@@ -20,9 +20,13 @@ question of whether the ESM bundles need a `createRequire` banner, with a test t
 Node. It ends with a user-run dev deploy and evidence that one scheduled run wrote items and the stream handler logged
 an INSERT (gate 5).
 
+After the close-out the user asked for one addition (D34): a root script, `npm run trigger:dev`, that runs the dev
+pipeline once on demand and prints whether it worked. It replaces the manual `aws lambda invoke` and log queries of
+task 13.3, can only reach `TennisDev-App` in eu-west-2, and is run by the user under `aws-vault`.
+
 ## Scope
 
-- **Domain (minimal):** `CourtId`, `Court`, `CourtCatalogue` (one court), `LondonDate`, `SlotId`, `CourtSlot`,
+- **Domain (minimal):** `CourtId`, `Court`, `CourtCatalogue` (two courts, D33), `LondonDate`, `SlotId`, `CourtSlot`,
   `SlotChange`, `SlotChangeDetector` (new-or-changed only), `ValidationError`.
 - **Application:** ports `BookingProvider`, `BookingProviders`, `SlotRepository` (AP-01, AP-02 only),
   `CourtCheckQueue` (with the court-check message contract), `Clock`; use cases `QueueCourtChecks` and
@@ -42,6 +46,9 @@ an INSERT (gate 5).
 - **Bundles:** check every bundle loads in Node; add the `createRequire` banner to `TennisFunction` only if a bundle
   needs it.
 - USER-RUN: dev deploy of `TennisDev-Stateful` and `TennisDev-App`, then the evidence commands.
+- **Dev trigger (D34, added after close-out):** `scripts/trigger-dev.ts` and the root script `trigger:dev`, with unit
+  tests in `scripts/test/trigger-dev.test.ts`; one USER-RUN check; README, INFRASTRUCTURE.md §10 and
+  SPEC_IMPLEMENTATION_PLAN.md updated.
 - Close-out: fold the decisions below back into `docs/architecture/*`, mark S02 done in SPEC_IMPLEMENTATION_PLAN.md.
 
 ## Out of scope
@@ -70,6 +77,7 @@ an INSERT (gate 5).
 | S01 tests | Existing test cases unchanged, except the three that encode "no code yet" (D26). New S02 cases may be added to S01 test files (for example `lint.test.ts`, `workspace.test.ts`). | Diff review of `infrastructure/test/` and `scripts/test/` |
 | `docs/reference/`, `har/`, root `SPEC.md`, `ARCHITECTURE.md` | Untouched. `har/` is only read to extract a fixture. | Diff review |
 | Physical names | None hard-coded (INFRASTRUCTURE.md §2) | CDK tests assert no `TableName`, `QueueName`, `FunctionName`, schedule `Name` |
+| Dependencies and `verify` under D34 | The dev trigger adds no dependency (D16, R10.7) and no `verify` step | `workspace.test.ts` R10.7 cases and `verify.test.ts` pass unchanged |
 
 ## References
 
@@ -100,6 +108,14 @@ Checked while writing this design, from the repo, the installed packages and npm
   `£12.85`, hourly from 13:00 to 20:00. The same HAR's `/dates` response lists **6 dates** (2026-11-12 to 2026-11-17),
   so before the 22:00 release a 7th date is outside Better's booking window. No other recorded Better times response
   exists; the legacy tests build slots by hand (`legacy/lambda/tests/betterClient.test.ts`).
+- **Unreleased date (live check, task 13.1, 2026-12-26 20:31 GMT, `date=2027-01-01` = London today + 6).** Better
+  answers **HTTP 422** with
+  `{"message":"The date should be within the valid days you are able to view.","data":"","errors":{"date":["The date should be within the valid days you are able to view."]},"status":422}`.
+  `data` is an empty string, not a list. This body is the fixture `times-not-viewable-422.json` (D32).
+- **No Highbury sessions (live check, task 13.3, 2026-12-26 about 21:40 GMT).** Better answered HTTP 200 with
+  `{"data":[]}` for `highbury-tennis` on all 7 dates, and for `tufnell-park-tennis`. `tennis-court-outdoor` (same
+  venue `islington-tennis-centre`, display name "Islington Outdoor Tennis" in `legacy/lambda/src/config.ts` and
+  `docs/reference/COURT_CONFIGURATION.md`) returned 8 entries, 6 bookable, for 2026-12-27. This led to D33.
 - **Legacy load on Better.** The live legacy worker fetches 3 courts × 7 dates every 15 minutes
   (`legacy/lambda/src/worker.ts`, `orchestrator.ts`), about 1,450 requests a day.
 - **aws-cdk-lib 2.279.0** (installed):
@@ -216,7 +232,7 @@ rules allow (SOFTWARE_ARCHITECTURE.md §8). No layer rule changes.
 ```
 backend/src/
 ├── domain/
-│   ├── courts/          CourtId.ts, Court.ts, CourtCatalogue.ts, courts.ts (the catalogue data: one court)
+│   ├── courts/          CourtId.ts, Court.ts, CourtCatalogue.ts, courts.ts (the catalogue data: two courts, D33)
 │   ├── slots/           SlotId.ts, CourtSlot.ts, SlotChange.ts, SlotChangeDetector.ts
 │   └── shared/          LondonDate.ts, errors.ts
 ├── application/
@@ -275,9 +291,9 @@ sequenceDiagram
     participant CA as CourtAvailability
     SCH->>O: { scheduledTime } (async invoke)
     O->>O: QueueCourtChecks: catalogue.all()
-    O->>Q: SendMessageBatch [{ courtId: "highbury-tennis" }]
-    O-->>SCH: { courtsQueued: 1 } (logged)
-    Q->>W: SQS batch of 1
+    O->>Q: SendMessageBatch [{ courtId: "highbury-tennis" }, { courtId: "tennis-court-outdoor" }]
+    O-->>SCH: { courtsQueued: 2 } (logged)
+    Q->>W: SQS batch of 1 (one invocation per court, up to 2 at once)
     W->>W: CourtCheckMessage.parse(body), catalogue.get(courtId)
     loop LondonDate.today(clock).next(7), one date at a time
         W->>B: GET /activities/venue/{venue}/activity/{activity}/v2/times?date=D
@@ -378,7 +394,7 @@ export class CourtCatalogue {
   /** Throws ValidationError("Unknown court …") for an ID not in the catalogue. */
   get(id: CourtId): Court;
 }
-// domain/courts/courts.ts: export const COURTS: readonly Court[]  (S02: exactly one court, D1)
+// domain/courts/courts.ts: export const COURTS: readonly Court[]  (S02: exactly two courts, D1 amended by D33)
 
 // domain/shared/LondonDate.ts
 export class LondonDate {
@@ -549,6 +565,7 @@ export function decodeSlotChange(record: DynamoDBRecord): SlotChange | null;
 
 // adapters/booking-providers/better/betterApi.ts: only the fields the adapter reads; unknown fields are stripped
 export const BetterTimesResponse: z.ZodObject<…>; // { data: BetterSlot[] }, rules in Data Models
+export const BetterDateNotViewable: z.ZodType<…>;  // { errors: { date: string[] (≥ 1) } }, non-strict (D32)
 
 // adapters/booking-providers/better/BetterApiClient.ts
 export type Fetch = (input: string, init: RequestInit) => Promise<Response>;
@@ -556,7 +573,8 @@ export class BetterApiClient {
   /** fetchImpl defaults to globalThis.fetch; tests inject a fake that serves recorded fixtures (D11). */
   constructor(options?: { fetchImpl?: Fetch; baseUrl?: string; timeoutMs?: number });
   /** GET {baseUrl}/activities/venue/{venue}/activity/{activity}/v2/times?date=YYYY-MM-DD with the legacy headers.
-   *  Throws BetterApiError on non-2xx, timeout or a body that fails BetterTimesResponse. */
+   *  Returns [] for a 422 whose JSON body matches BetterDateNotViewable (an unreleased date, D32). Throws
+   *  BetterApiError on any other non-2xx, timeout or a body that fails BetterTimesResponse. */
   fetchTimes(venue: BetterVenue, date: LondonDate): Promise<BetterTimesResponse["data"]>;
 }
 
@@ -688,6 +706,131 @@ Grants (INFRASTRUCTURE.md §7, narrowed to this path):
 | stream-handler | Stream read from `DynamoEventSource`; send to `StreamHandlerFailures` from `SqsDlq`. No table read. |
 | scheduler role | Created by `LambdaInvoke`: invoke the orchestrator, send to `ScheduleDlq` |
 
+### Dev trigger (D34)
+
+A root script in the `scripts` TypeScript project (not a workspace), run with `tsx` like `verify.ts` and `synth.ts`.
+The user runs it from the repository root as `aws-vault exec tennis -- npm run trigger:dev [-- --wait <seconds>]`.
+
+```typescript
+// scripts/trigger-dev.ts
+export const DEV_TARGET = { stackName: "TennisDev-App", region: "eu-west-2", accountId: "711801599713" } as const;
+export const DEFAULT_WAIT_SECONDS = 30;
+export const MAX_WAIT_SECONDS = 600;
+/** Log events up to this long before the invoke still count, to allow for clock skew between this machine and AWS. */
+export const LOG_SKEW_ALLOWANCE_MS = 5_000;
+
+export interface CommandResult { readonly exitCode: number; readonly stdout: string; readonly stderr: string }
+/** Runs `aws <args>` with no shell and the inherited environment plus AWS_PAGER="". A missing `aws` binary resolves
+ *  with exitCode 127 and the spawn error in stderr instead of throwing. */
+export type CommandRunner = (command: "aws", args: readonly string[]) => Promise<CommandResult>;
+
+export interface TriggerDeps {
+  readonly run: CommandRunner;
+  readonly now: () => Date;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly print: (line: string) => void;
+  /** Where `lambda invoke` writes the response payload: a fresh path in a temporary folder, read once, then removed. */
+  readonly responseFile: { create(): string; read(path: string): string; remove(path: string): void };
+}
+
+export type ParsedArgs = { readonly waitSeconds: number } | { readonly usageError: string };
+/** [] → 30 s; ["--wait", "<integer 0–600>"] → that; anything else → usageError. */
+export function parseArgs(argv: readonly string[]): ParsedArgs;
+/** `{"scheduledTime":"YYYY-MM-DDTHH:mm:ssZ"}` for `now` in UTC, truncated to whole seconds. */
+export function invokePayload(now: Date): string;
+
+export interface StackResource {
+  readonly LogicalResourceId: string; readonly PhysicalResourceId: string; readonly ResourceType: string;
+}
+export interface DevResources {
+  readonly orchestratorFunction: string; // function name
+  readonly logGroups: { readonly orchestrator: string; readonly worker: string; readonly streamHandler: string };
+  readonly failureQueues: { readonly CourtCheckDlq: string; readonly ScheduleDlq: string;
+    readonly StreamHandlerFailures: string }; // queue URLs
+}
+/** Exact logical ID and type for each row of the table below. Throws TriggerError naming every resource that is
+ *  missing, of the wrong type or listed more than once. */
+export function resolveResources(resources: readonly StackResource[]): DevResources;
+
+export interface RunObservations {
+  readonly courtsQueued: number;
+  readonly orchestratorLine: Readonly<Record<string, unknown>> | undefined;
+  readonly workerLines: readonly Readonly<Record<string, unknown>>[]; // "court checked" and "court check failed", by time
+  readonly slotsOpened: number;
+  readonly queueDepths: Readonly<Record<keyof DevResources["failureQueues"], number>>;
+}
+/** The summary lines and the exit code they imply: 1 if any "court check failed" line or any depth > 0, else 0. */
+export function summarise(observed: RunObservations): { readonly lines: readonly string[]; readonly exitCode: 0 | 1 };
+
+/** A precondition or read failure; the run exits with code 2. */
+export class TriggerError extends Error {}
+/** The whole run. Resolves to the exit code 0, 1 or 2 and never calls process.exit. */
+export function triggerDev(argv: readonly string[], deps: TriggerDeps): Promise<number>;
+// `if (require.main === module)` runs triggerDev(process.argv.slice(2), defaultDeps()) and sets process.exitCode,
+// so tests can import the module without starting a run (as verify.ts does).
+```
+
+Dev trigger resource table. The IDs are the ones in the `TennisDev-App` snapshot. R12.8 fixes the construct IDs, so
+they don't move, and a unit test checks each ID and type against the snapshot, so a rename fails a test instead of the
+script (R19.21).
+
+| Dev_Resource | `ResourceType` | `LogicalResourceId` | Used as |
+|---|---|---|---|
+| Orchestrator function | `AWS::Lambda::Function` | `NotificationEngineOrchestratorFunction83206A75` | `--function-name` |
+| Orchestrator log group | `AWS::Logs::LogGroup` | `NotificationEngineOrchestratorLogs5A80596A` | `--log-group-name` |
+| Worker log group | `AWS::Logs::LogGroup` | `NotificationEngineWorkerLogs6E10BD93` | `--log-group-name` |
+| Stream-handler log group | `AWS::Logs::LogGroup` | `NotificationEngineStreamHandlerLogs406CD058` | `--log-group-name` |
+| `CourtCheckDlq` | `AWS::SQS::Queue` | `NotificationEngineCourtCheckDlqC4171974` | `--queue-url` (the physical ID is the URL) |
+| `ScheduleDlq` | `AWS::SQS::Queue` | `NotificationEngineScheduleDlqA011E84D` | `--queue-url` |
+| `StreamHandlerFailures` | `AWS::SQS::Queue` | `NotificationEngineStreamHandlerFailures9A0F4E99` | `--queue-url` |
+
+The run, in order. Every command is `aws <args> --region eu-west-2 --output json`, passed as an argument list.
+`T` is the invoke start time in epoch milliseconds minus `LOG_SKEW_ALLOWANCE_MS`.
+
+| Step | `aws` arguments | Stops with |
+|---|---|---|
+| 1. Arguments | none: `parseArgs` | exit 2 and usage on any argument but `--wait <0–600>` |
+| 2. Account | `sts get-caller-identity` | exit 2 if it fails or `Account` ≠ `711801599713` |
+| 3. Resources | `cloudformation describe-stack-resources --stack-name TennisDev-App` | exit 2 naming a missing, mistyped or duplicate Dev_Resource |
+| 4. Invoke | `lambda invoke --function-name <orchestrator> --invocation-type RequestResponse --cli-binary-format raw-in-base64-out --payload <invokePayload(now)> <response file>` | exit 1 on a non-zero exit, a `FunctionError` or a payload without an integer `courtsQueued` ≥ 0 |
+| 5. Wait | none: `sleep(waitSeconds × 1000)` | |
+| 6. Orchestrator line | `logs filter-log-events --log-group-name <orchestrator logs> --start-time T --filter-pattern '{ $.message = "court checks queued" && $.scheduledTime = "<payload time>" }'` | exit 2 if the command fails |
+| 7. Worker lines | `logs filter-log-events --log-group-name <worker logs> --start-time T --filter-pattern '{ $.message = "court checked" \|\| $.message = "court check failed" }'` | exit 2 if the command fails |
+| 8. Openings | `logs filter-log-events --log-group-name <stream-handler logs> --start-time T --filter-pattern '{ $.message = "slot opened" }'` | exit 2 if the command fails |
+| 9. Queues | `sqs get-queue-attributes --queue-url <url> --attribute-names ApproximateNumberOfMessages`, once per failure queue | exit 2 if a command fails |
+| 10. Summary | none: `summarise`, print, exit 0 or 1 | |
+
+Choices made here:
+
+- The orchestrator line is matched by its `scheduledTime`, so it is always this run's. Worker and stream-handler lines
+  carry no run ID, so they are matched by time from `T`. If a scheduled run falls inside the window, its lines are
+  included. The summary then has more Worker lines than `courtsQueued` and prints a warning; fewer lines means the
+  workers hadn't finished, and the warning suggests a longer `--wait`. Neither warning changes the exit code
+  (R19.14).
+- A `court check failed` line has no `courtId` (D9 logs the SQS message ID), so the summary prints its `messageId` and
+  `error.name` / `error.message`.
+- The queue depths include messages left by earlier runs. Any non-zero depth exits 1, because the user should look at
+  them either way.
+- The AWS CLI v2 follows `filter-log-events` pages itself, so the script reads one JSON document per command.
+- Exit codes: **0** the run worked; **1** the run failed (invoke error, `court check failed`, a non-empty failure
+  queue); **2** the script couldn't run or check (usage, wrong account, no credentials, missing `aws`, missing
+  resource, a read command failed).
+
+Example output (values from task 13.3):
+
+```text
+Account 711801599713 · stack TennisDev-App · eu-west-2
+Invoking TennisDev-App-NotificationEngineOrchestratorFuncti-S7WxWPoq55kV with {"scheduledTime":"2026-12-27T09:12:05Z"}
+courtsQueued: 2
+Waiting 30 s for the workers…
+Orchestrator  court checks queued  2026-12-27T09:12:06.410Z  courtsQueued 2
+Worker        court checked        highbury-tennis       slotsFetched 0   slotsWritten 0
+Worker        court checked        tennis-court-outdoor  slotsFetched 13  slotsWritten 1
+Stream        slot opened          1 line
+Queues        CourtCheckDlq 0 · ScheduleDlq 0 · StreamHandlerFailures 0
+Result: OK (exit 0)
+```
+
 ## Data Models
 
 ### CourtAvailability item (DATA_MODEL.md §3.3)
@@ -731,6 +874,11 @@ orchestrator logs it, so each run's logs can be matched to its schedule slot.
 Other fields are stripped. Only `BOOK` with `spaces > 0` becomes a `CourtSlot`; `parsePence` is applied only to those,
 so an odd price on a `FULL` slot can't fail the court.
 
+A 422 response is read only for `BetterDateNotViewable`: `errors.date` must be a list of at least one string. Other
+fields, including the message text, are ignored. A match means zero entries for that date; anything else (no
+`errors.date`, an empty list, a non-string element, a body that isn't JSON) is a `BetterApiError` with status 422
+(D32).
+
 ### Stage configuration
 
 No new `StageConfig` fields (S01 D11 rule: a field arrives with the spec that first reads it). Dev polls on the same
@@ -740,10 +888,10 @@ schedule as prod (D2), so no polling field is needed.
 
 | ID | Decision | Why |
 |---|---|---|
-| D1 | The catalogue holds exactly one court: `highbury-tennis` (`islington-tennis-centre` / `highbury-tennis`). Resolves Q1. | Plan scope is one Better court. The recorded fixture and the DATA_MODEL.md examples are this court. |
+| D1 | The catalogue holds exactly one court: `highbury-tennis` (`islington-tennis-centre` / `highbury-tennis`). Resolves Q1. **Amended by D33:** a second court, `tennis-court-outdoor`, was added during the dev deploy. | Plan scope is one Better court. The recorded fixture and the DATA_MODEL.md examples are this court. |
 | D2 | Build the `Every15Minutes` schedule from INFRASTRUCTURE.md §6.4 exactly, with its final construct ID, so S05 only adds `ReleaseWindow` and no logical ID moves. Target input `{ scheduledTime }`. Orchestrator async retries set to 0, because Scheduler invokes Lambda asynchronously (§12 item 4, confirmed in the task against AWS docs; if it turns out to be synchronous, the setting is removed and the doc corrected). Dev runs the same expression as prod, with no new `StageConfig` field. Resolves Q2. | §6.4 settles the expression and target settings. A partial copy now would mean a logical-ID change in S05. |
 | D3 | The worker runs AP-01 then AP-02 for **new or changed** slots only; there is no AP-03 in S02. `SlotChangeDetector.diff` returns only `toWrite`. | DATA_MODEL.md §4 AP-02: skipping unchanged slots is what stops a stream record per slot per run. AP-03 is S05 scope. The consequence is accepted in D30. |
-| D4 | Dates are `LondonDate.today(clock.now()).next(7)`: today plus the next 6 London dates. They are fetched one after another (S05 parallelises). An HTTP error, timeout or bad body for **any** date fails the whole message, so SQS retries it; a 200 with an empty list is zero slots. Resolves Q3; what Better returns for an unreleased 7th date is checked live by the user (D31), not by a test. | DATA_MODEL.md §4 "loops over 7 dates". Simplest correct behaviour: writes are idempotent, so a retry repeats nothing harmful. Per-date isolation is S05's key criterion. |
+| D4 | Dates are `LondonDate.today(clock.now()).next(7)`: today plus the next 6 London dates. They are fetched one after another (S05 parallelises). An HTTP error, timeout or bad body for **any** date fails the whole message, so SQS retries it; a 200 with an empty list is zero slots, and so is Better's 422 date error for an unreleased date (D32, which supersedes this rule for that one response). Resolves Q3; what Better returns for an unreleased 7th date is checked live by the user (D31), not by a test. | DATA_MODEL.md §4 "loops over 7 dates". Simplest correct behaviour: writes are idempotent, so a retry repeats nothing harmful. Per-date isolation is S05's key criterion. |
 | D5 | Domain classes are the subset in Components and Interfaces. `CourtSlot` uses `isOpen` (stored as `available`). S03 replaces and extends them. | SOFTWARE_ARCHITECTURE.md §4, limited to this path (plan scope). |
 | D6 | Port signatures: `BookingProvider.fetchAvailability(court: Court, date: LondonDate)`, and `SlotRepository.save(slot, at: Date)`. | SOFTWARE_ARCHITECTURE.md is inconsistent (§5.2 passes a venue, §6.4 a court ID) and marks both sketches illustrative. Passing the catalogue `Court` keeps venue identifiers out of the use case's hands while giving the adapter what it needs without a second lookup. `save(slot, at)` mirrors `close(slotId, at)` and lets the contract tests assert `updatedAt`. Resolves Q12; folded into SOFTWARE_ARCHITECTURE.md §5.2 and §6.4 at close-out (D28). |
 | D7 | The court-check message schema (`CourtCheckMessage`, Zod) lives next to its port in `application/ports/CourtCheckQueue.ts`. `SqsCourtCheckQueue` encodes with it; the worker entrypoint decodes with it. Resolves Q4; later queues (the user-notification queue in S06) follow the same pattern. | One definition for producer and consumer without a new layer-rule exception (entrypoints may not import `adapters/sqs`). The message is the port's contract, not an SQS detail. |
@@ -767,16 +915,20 @@ schedule as prod (D2), so no polling field is needed.
 | D25 | The dev deploy and the evidence are USER-RUN (Gate 5). The agent runs `npm run verify` just before; the user runs `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App` from `infrastructure/`, waits for the next scheduled run, then runs the evidence commands in Testing Strategy. Physical names are read with `aws cloudformation describe-stack-resources`, so no stack outputs are added. | AGENTIC_WORKFLOW.md gate 5; S00 is deferred, so the agent never runs `aws-vault`. |
 | D26 | Three S01 tests encode "no code yet" and change deliberately: `app.test.ts` "contains only AWS::CDK::Metadata" (Property 3) becomes an exact per-stack resource-type list; the five snapshots are regenerated; `workspace.test.ts` "has no production source files under backend/src" is removed. No other S01 test changes. | These assertions were true for S01 only. Changing them is part of S02's diff and is reviewed at gate 4. |
 | D27 | Each task's failing tests are written first, in their own sub-task, by the normal task agent. | S00 (`test-author`) is still deferred, as in S01 D21. |
-| D28 | Close-out updates: SOFTWARE_ARCHITECTURE.md §5.2 and §6.4 (D6 signatures), §7 (entry + factory split, D8; message contract location, D7), §3 or §8 (`config/` is the only `process.env` reader, D10); INFRASTRUCTURE.md §12 items 2, 4, 5, 10, 12 with what was found, §5 banner row (D24), §8 table (new acknowledgements, D23), §11 (SQS polling note from Cost), §6.4 (the DLQ-never-reached note, D29); SPEC_IMPLEMENTATION_PLAN.md S02 done and any scope change, with the D29 fix and the D30 limitation handed to S05/S08, and the D31 live-check result. | Plan §5: architecture decisions are folded back in the spec's last task. |
+| D28 | Close-out updates: SOFTWARE_ARCHITECTURE.md §5.2 and §6.4 (D6 signatures), §7 (entry + factory split, D8; message contract location, D7), §3 or §8 (`config/` is the only `process.env` reader, D10); INFRASTRUCTURE.md §12 items 2, 4, 5, 10, 12 with what was found, §5 banner row (D24), §8 table (new acknowledgements, D23), §11 (SQS polling note from Cost), §6.4 (the DLQ-never-reached note, D29); SPEC_IMPLEMENTATION_PLAN.md S02 done and any scope change, with the D29 fix and the D30 limitation handed to S05/S08, and the D31 live-check result and the D32 rule it led to, and the D33 second court. | Plan §5: architecture decisions are folded back in the spec's last task. |
 | D29 | Keep the INFRASTRUCTURE.md §6.4 court-check queue values (visibility 1,080 s, retention 1 h, `maxReceiveCount: 5`) in S02. With them a message that keeps failing gets about 4 receives and expires before reaching `CourtCheckDlq`. S02 records this in INFRASTRUCTURE.md §6.4 and hands the fix to S05 (worker timing) and S08 (DLQ alarm), for example `maxReceiveCount: 3` or a shorter visibility once dates are fetched in parallel. Resolves Q11. | Changing the values would re-decide §6.4 inside the skeleton. The problem only matters once the S08 alarm exists. |
 | D30 | Accept that, without AP-03, a slot booked after it was written stays `available: true` until S05, and that a slot freeing up again then produces no MODIFY and no "slot opened" log. Dev data can be dropped (DESTROY) when S05 lands. Resolves Q6. | The skeleton's job is to prove the path. AP-03 and `toClose` are S05's key criteria. |
-| D31 | What Better returns for an unreleased 7th date (before 22:00 London) is checked once by the user with `curl` against the live API, just before the dev deploy, and the HTTP status and body shape are recorded in the deploy task. No test calls the live API. If it is a non-2xx, D4 still applies: dates 1–6 are written before date 7 fails, the message is retried, and the finding goes into SPEC_IMPLEMENTATION_PLAN.md as an S05 input (per-date isolation). `BetterApiError` names the date and the HTTP status, so the worker's error log shows which date failed. Resolves the live-check part of Q3. | Live calls stay out of the test suite (S01 found them flaky). The answer decides how urgent S05's per-date isolation is, not whether S02 works. |
+| D31 | What Better returns for an unreleased 7th date (before 22:00 London) is checked once by the user with `curl` against the live API, just before the dev deploy, and the HTTP status and body shape are recorded in the deploy task. No test calls the live API. If it is a non-2xx, D4 still applies: dates 1–6 are written before date 7 fails, the message is retried, and the finding goes into SPEC_IMPLEMENTATION_PLAN.md as an S05 input (per-date isolation). `BetterApiError` names the date and the HTTP status, so the worker's error log shows which date failed. Resolves the live-check part of Q3. **Outcome (task 13.1):** Better returned a 422 date error, so D32 was added and the unreleased date now counts as zero slots instead of failing the message. | Live calls stay out of the test suite (S01 found them flaky). The answer decides how urgent S05's per-date isolation is, not whether S02 works. |
+| D32 | A Better response with HTTP **422** whose JSON body has a non-empty `errors.date` list of strings (`BetterDateNotViewable`) means "date not released yet": `BetterApiClient.fetchTimes` returns `[]`, so the provider returns zero slots for that date and the check carries on. Every other non-2xx, including a 422 without that shape or with a body that isn't JSON, still throws `BetterApiError` naming the date and status, and fails the message (D4). Nothing extra is logged: the adapter doesn't log (D9), and the worker's `court checked` line already shows the lower `slotsFetched`. The rule lives in the client, the only code that sees HTTP statuses. Evidence: the task 13.1 live check (`date=2027-01-01`, 2026-12-26 20:31 GMT) returned the body now in `times-not-viewable-422.json`. Supersedes the part of Q3/D4/D31 that made an unreleased date fail the message. | Before the 22:00 release, today + 6 is always unreleased, so under D4 alone every daytime run (07:00–21:45) would fail on date 7. SQS would redeliver each failed message about 4 times, refetching all 7 dates from Better each time, and the S08 DLQ and error alarms would fire all day. Matching only the date error keeps other 422s (an API change, a bad request) visible. |
+| D33 | **Amends D1.** The catalogue holds two Better courts, in this order: `highbury-tennis` and `tennis-court-outdoor` (`islington-tennis-centre` / `tennis-court-outdoor`, display name "Islington Outdoor Tennis", as in `docs/reference/COURT_CONFIGURATION.md` and `legacy/lambda/src/config.ts`). Each run, the orchestrator queues 2 messages in one `SendMessageBatch` call (still well under the 10-entry limit), and the worker checks each court in its own invocation, up to 2 at once (`maxConcurrency: 2`). Impact: dev's Better load goes from 7 to 14 requests per run, about 900 a day instead of 450, on top of legacy's ≈ 1,450, which already polls both courts. The dev cost estimate stays ≈ $0–$0.30 a month (Cost). Nothing else changes: no infrastructure setting, schema or port. Chosen by the user during task 13.3. | Live checks on 2026-12-26 about 21:40 GMT (Confirmed facts) found Better listing no Highbury sessions on any of the 7 dates, so no scheduled run could write an item and R17.4/R17.5 couldn't be shown with real data. `tennis-court-outdoor` had bookable slots. Keeping `highbury-tennis` keeps the recorded fixture, the examples and the evidence already gathered valid. |
+| D34 | **Added at the user's request after the close-out.** A root script, `npm run trigger:dev` (`tsx scripts/trigger-dev.ts`), runs the dev pipeline once on demand and reports the result, replacing the manual `aws lambda invoke` of task 13.3. The user runs it as `aws-vault exec tennis -- npm run trigger:dev`; the script never calls `aws-vault` and uses the credentials of its environment (the project rule that the user wraps AWS commands). It shells out to the AWS CLI (`aws`) through an injectable `CommandRunner` (argument list, no shell, `AWS_PAGER=""`), so the root gains no SDK dependency and D16/R10.7 are unchanged. The target is hard-coded: stack `TennisDev-App`, region `eu-west-2`, account `711801599713`. The only option is `--wait <seconds>` (integer 0–600, default 30); any other argument is a usage error, so no run can reach `TennisProd-*`, `TennisAccount` or another region. Steps, matching rules and exit codes (0 worked, 1 run failed, 2 couldn't run or check) are in Components and Interfaces, "Dev trigger". One run invokes the orchestrator once and so causes 14 Better requests (2 courts × 7 dates); the script doesn't loop. It is not a `verify` step, because it needs credentials. Its unit tests use a fake runner and live in `scripts/test/trigger-dev.test.ts`, in the root `unit` Jest project. Adding `trigger:dev` to `EXPECTED_ROOT_SCRIPTS` adds one case to an S01 test file, which the "Must not change" rule for S01 tests allows. | Task 13.3 needed a hand-built `aws lambda invoke` plus five log and queue commands with pasted physical names. One command that can only reach dev makes the check repeatable for every later spec. Shelling out to the CLI keeps the root free of runtime dependencies, and the user already has the CLI for deploys. A fixed target with unknown arguments rejected is simpler and safer than validating a stack option. |
 
 ## Error Handling
 
 | Scenario | Condition | Response | Recovery |
 |---|---|---|---|
-| Better HTTP error or timeout | Non-2xx, network error, or no response in 10 s for any date | `BetterApiError` naming the date and HTTP status (D31); the record fails, `batchItemFailures` names it; slots already written for earlier dates stay | SQS redelivers after 1,080 s; with the §6.4 values the message expires after 4 receives instead of reaching the DLQ (D29) |
+| Unreleased date | 422 with a non-empty `errors.date` list (today + 6 before 22:00 London) | Zero slots for that date; the check continues and the record succeeds; nothing extra logged, `court checked` shows the lower `slotsFetched` (D32) | None needed; the date is fetched normally once released |
+| Better HTTP error or timeout | Any other non-2xx (including a 422 without a date error), network error, or no response in 10 s for any date | `BetterApiError` naming the date and HTTP status (D31, D32); the record fails, `batchItemFailures` names it; slots already written for earlier dates stay | SQS redelivers after 1,080 s; with the §6.4 values the message expires after 4 receives instead of reaching the DLQ (D29) |
 | Better format change | Body fails `BetterTimesResponse`, or a `BOOK` slot has an unparseable price, or `date` differs from the request | `BetterApiError` / `ValidationError` naming the field; record fails | Update the schema and fixture; the next scheduled run recovers |
 | Bad court-check message | Body isn't JSON or fails `CourtCheckMessage` | `ValidationError`; record fails; logged with the message ID | Retries can't fix it; it reaches the DLQ or expires. Acceptable at one producer we control. |
 | Unknown court | `CourtCatalogue.get` doesn't know the ID | `ValidationError("Unknown court …")`; record fails | Same as above; fix the catalogue |
@@ -788,6 +940,12 @@ schedule as prod (D2), so no polling field is needed.
 | Missing env var | A function starts without its env var | Zod error at cold start; every invocation fails | Fix the construct; `NotificationEngine.test.ts` asserts each function's env |
 | Bundle can't load | A CommonJS dependency needs `require` in ESM | `bundles.test.ts` fails before deploy | Add the `createRequire` banner (D24) |
 | Stream mapping starts late | `LATEST` begins when the mapping is enabled, a minute or so after deploy | Writes before that aren't delivered | Take the evidence from a scheduled run that starts after the deploy finished |
+| Dev trigger: bad arguments | Anything but `--wait <integer 0–600>` | Usage printed, exit 2, no AWS command (D34) | Re-run with valid arguments |
+| Dev trigger: wrong account or no credentials | `sts get-caller-identity` fails or returns another account | Account or error printed, exit 2, no other AWS command | Run under `aws-vault exec tennis --` |
+| Dev trigger: resource not found | A Dev_Resource is missing, mistyped or listed twice in `describe-stack-resources` | Resource named, exit 2, no invoke | Deploy `TennisDev-App`, or update the ID table if a construct moved (the snapshot cross-check fails first) |
+| Dev trigger: invoke fails | CLI error, `FunctionError`, or no integer `courtsQueued` | Error and payload printed, exit 1, no wait | Read the orchestrator log group |
+| Dev trigger: run failed | A `court check failed` line or a non-empty failure queue | Summary printed, exit 1 | Investigate the named message or queue |
+| Dev trigger: summary incomplete or crowded | Worker lines ≠ `courtsQueued` | Warning with both numbers; exit code unchanged | Re-run with a longer `--wait`, or avoid the minute around a scheduled quarter-hour |
 
 ## Testing Strategy
 
@@ -802,7 +960,8 @@ schedule as prod (D2), so no polling field is needed.
   rejects an unknown court. `QueueCourtChecks` enqueues every catalogue court once.
 - **Adapters:** `BetterProvider` + `BetterApiClient` against the recorded fixture (6 slots, 13:00 and 18:00 present,
   16:00 FULL absent, `costPence` 1285, booking URL), request URL, query and headers, non-2xx, timeout, malformed body,
-  date mismatch; `parsePence`; keys and mapper; `decodeSlotChange` for INSERT, MODIFY opening, MODIFY not opening,
+  date mismatch; the recorded 422 date error gives zero slots, while a 422 without a date error (no `errors.date`, an
+  empty list, a body that isn't JSON) and the same body under any other status still throw (D32); `parsePence`; keys and mapper; `decodeSlotChange` for INSERT, MODIFY opening, MODIFY not opening,
   REMOVE, missing image, invalid image; `SqsCourtCheckQueue` chunking and failed-entry error with a recording client;
   `BookingProviderRegistry`; `loadEnv`.
 - **Entrypoints with fixture events and fake use cases:** worker parses the body, calls `execute` with the court ID,
@@ -812,6 +971,14 @@ schedule as prod (D2), so no polling field is needed.
   logs it with `courtsQueued`.
 - **Lint rule:** extend `scripts/test/lint.test.ts` to show `no-restricted-properties` (`process.env`) applies to
   `backend/src/domain/x.ts` and not to `backend/src/config/env.ts`.
+- **Dev trigger (D34):** `scripts/test/trigger-dev.test.ts` with a recording fake `CommandRunner` that answers each
+  `aws` command from a script, and fake `now`, `sleep`, `print` and `responseFile`; no test spawns `aws`. Cases:
+  argument parsing and usage errors; `sts` first and the account check; resource resolution, including each resource
+  missing, mistyped or duplicated; the exact invoke arguments; invoke failures; the three filter patterns and `T`;
+  summary contents, the line-count warning and exit codes 0, 1 and 2; one invoke per run; importing the module starts
+  no run. Drift guards: `DEV_TARGET` equals `ACCOUNT_ID`/`REGION` in `infrastructure/lib/config.ts`, and each logical
+  ID in the resource table appears with its type in the `TennisDev-App` snapshot. `workspace.test.ts` gains
+  `trigger:dev` in `EXPECTED_ROOT_SCRIPTS`.
 
 ### Integration testing approach (`integration` project, DynamoDB Local)
 
@@ -856,21 +1023,30 @@ Before deploy (agent, recorded in the checkpoint task):
 USER-RUN before the deploy, before 22:00 London time (D31, no AWS credentials needed): the unreleased 7th date check.
 `curl -sS -o better-d7.json -w '%{http_code}\n' -H 'Accept: application/json' -H 'Origin: https://bookings.better.org.uk' -H 'Referer: https://bookings.better.org.uk/' 'https://better-admin.org.uk/api/activities/venue/islington-tennis-centre/activity/highbury-tennis/v2/times?date=<today + 6>'`
 (run in a temp folder, not the repo). Record the status code and whether the body has a `data` array, and whether it is
-empty.
+empty. Done in task 13.1: HTTP 422 with a date error and no `data` list, which led to D32.
 
 USER-RUN after `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App` (from `infrastructure/`):
 1. `aws-vault exec tennis -- aws cloudformation describe-stack-resources --stack-name TennisDev-Stateful --region eu-west-2`
    and the same for `TennisDev-App`: note the table name and the three log group names.
 2. After the next quarter-hour inside 07:00–21:45 or 23:00–23:45 London time:
    `aws-vault exec tennis -- aws logs filter-log-events --region eu-west-2 --log-group-name <orchestrator group> --filter-pattern '"court checks queued"'`,
-   then the same on the worker group with `'"court checked"'`.
-3. `aws-vault exec tennis -- aws dynamodb query --region eu-west-2 --table-name <table> --key-condition-expression "courtDate = :k" --expression-attribute-values '{":k":{"S":"highbury-tennis#<today>"}}'`
-   for today's London date: items present with the DATA_MODEL.md §3.3 attributes.
+   then the same on the worker group with `'"court checked"'`: `courtsQueued` 2, and one `court checked` line for
+   each catalogue court (D33).
+3. `aws-vault exec tennis -- aws dynamodb query --region eu-west-2 --table-name <table> --key-condition-expression "courtDate = :k" --expression-attribute-values '{":k":{"S":"<court>#<today>"}}'`
+   for each catalogue court and today's London date: items present for at least one court, with the DATA_MODEL.md
+   §3.3 attributes.
 4. `aws-vault exec tennis -- aws logs filter-log-events --region eu-west-2 --log-group-name <stream-handler group> --filter-pattern '"slot opened"'`:
    at least one line with `eventName` `INSERT` whose slot matches an item from step 3.
 5. `aws-vault exec tennis -- aws sqs get-queue-attributes --region eu-west-2 --queue-url <each of the three failure queues> --attribute-names ApproximateNumberOfMessages`: all 0.
-6. If the 7th date check returned a non-2xx: `aws-vault exec tennis -- aws logs filter-log-events --region eu-west-2 --log-group-name <worker group> --filter-pattern '"court check failed"'`
-   shows a `BetterApiError` with the failed date and status, and step 3 still shows items for dates 1–6 (D31). The finding is recorded for S05.
+6. `aws-vault exec tennis -- aws logs filter-log-events --region eu-west-2 --log-group-name <worker group> --filter-pattern '"court check failed"'`
+   returns no line for a run before 22:00 London (D32: the unreleased 7th date is zero slots, not a failure). The
+   `court checked` lines from step 2 each list all 7 dates, and step 3 shows items for the released dates.
+
+USER-RUN after D34 is built (task 15.3), from the repository root: `aws-vault exec tennis -- npm run trigger:dev`,
+then `echo $?`. Expect the account line for `711801599713`, `courtsQueued: 2`, a `court checked` line for each of
+`highbury-tennis` and `tennis-court-outdoor`, no `court check failed` line, all three queues at 0 and exit code 0
+(R19.22). Avoid the minute around a scheduled quarter-hour inside the polling window, so a scheduled run doesn't add
+lines.
 
 ## Correctness Properties
 
@@ -955,6 +1131,36 @@ previous, including across the March and October clock changes.
 
 **Validates: Requirements 4.2, 4.3**
 
+### Property 10: The dev trigger's payload is the invoke time in whole UTC seconds
+
+For any instant `now` between 2000 and 2100, `invokePayload(now)` parses as JSON to an object whose only key is
+`scheduledTime`; that value matches `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$`, and `Date.parse` of it equals `now`
+rounded down to the whole second.
+
+**Validates: Requirements 19.10**
+
+### Property 11: Arguments can't change the dev trigger's target
+
+For any argument list (arbitrary strings, weighted towards `--wait`, `--stack`, `--region`, `--profile`,
+`TennisProd-App` and numbers) and any scripted AWS responses: if the list is neither empty nor exactly
+`["--wait", "<integer 0–600>"]`, the run exits 2 and the fake runner records no command. In every run, every recorded
+command is `aws` with `--region eu-west-2` and no `--profile`, the first is `sts get-caller-identity`, every
+`describe-stack-resources` names `--stack-name TennisDev-App`, there is at most one `lambda invoke`, and any `sleep`
+call is `waitSeconds × 1000` ms (30,000 when no argument is given).
+
+**Validates: Requirements 19.2, 19.3, 19.4, 19.5, 19.6, 19.12, 19.18**
+
+### Property 12: The dev trigger's summary is complete and its exit code follows the failures
+
+For any `courtsQueued`, any list of Worker lines (each `court checked` with a court ID and counts, or
+`court check failed` with a message ID and error), any `slot opened` count and any three queue depths, the lines from
+`summarise` contain every `court checked` line's `courtId`, `slotsFetched` and `slotsWritten`, every failed line's
+`messageId` and error name and message, the `slot opened` count and each queue's depth next to its name; they contain
+a warning exactly when the number of Worker lines differs from `courtsQueued`; and `exitCode` is 1 exactly when there
+is at least one failed line or one depth above 0, and 0 otherwise.
+
+**Validates: Requirements 19.13, 19.14, 19.15, 19.16**
+
 ### Example-based checks (not properties)
 
 Fixed values and one-off checks are example tests: the recorded Better fixture, error paths, entrypoint event
@@ -962,8 +1168,9 @@ handling, every CDK setting, the bundle import, the lint rule, and the USER-RUN 
 
 ## Performance Considerations
 
-- Worker duration is the main variable cost (INFRASTRUCTURE.md §6.4 cost flag). One court with 7 sequential requests
-  at a few hundred milliseconds each is about 3–5 s per run, far below the 180 s timeout and the free tier.
+- Worker duration is the main variable cost (INFRASTRUCTURE.md §6.4 cost flag). Each court is one worker invocation
+  with 7 sequential requests at a few hundred milliseconds each, about 3–5 s, far below the 180 s timeout and the
+  free tier. With two courts (D33) that is two invocations per run.
 - `maxConcurrency: 2` on the worker mapping caps parallel load on Better and cost, with no reserved concurrency.
 - The bundle test uses local esbuild only; `CDK_DOCKER` stays unusable in tests as in S01.
 
@@ -977,20 +1184,29 @@ handling, every CDK setting, the bundle import, the lint rule, and the USER-RUN 
 - The HAR may contain cookies and request headers; only one response body is copied into the repo (D19).
 - All `aws-vault exec tennis --` commands are USER-RUN; the agent never deploys and never touches prod (Q2 of S01
   still applies: no hooks enforce this while S00 is deferred).
+- The dev trigger (D34) can only reach `TennisDev-App` in eu-west-2: the target is a constant, unknown arguments are
+  rejected before any AWS command, and the account is checked before the one action with an effect (the invoke).
+  It passes values to `aws` as an argument list without a shell, so log patterns and payloads need no quoting and
+  can't inject commands. Its only writes are the orchestrator invoke and the slots the pipeline itself writes.
 
 ## Cost
 
 | Item | Monthly (dev) | Basis |
 |---|---|---|
-| Lambda | $0 | About 64 runs/day: orchestrator ≈ 1 s, worker ≈ 5 s, stream handler ≈ 1 s at 256 MB ≈ 3,000 GB-s/month, against 400,000 free (shared with legacy) |
+| Lambda | $0 | About 64 runs/day: orchestrator ≈ 1 s, worker ≈ 5 s per court (2 courts, D33), stream handler ≈ 1 s at 256 MB ≈ 6,000 GB-s/month, against 400,000 free (shared with legacy) |
 | Scheduler | $0 | ≈ 1,900 invocations/month, 14 million free |
-| DynamoDB | < $0.01 | ≈ 13,500 small Queries and a few hundred PutItems a month, on-demand; stream reads by Lambda are free |
+| DynamoDB | < $0.01 | ≈ 27,000 small Queries (7 per court per run, 2 courts) and a few hundred PutItems a month, on-demand; stream reads by Lambda are free |
 | SQS | $0–$0.30 | **Flag:** an SQS event source mapping long-polls even when idle, roughly in the hundreds of thousands of requests a month per queue. The account's 1 million free requests are shared with the legacy stack's two queues. Check Cost Explorer a week after deploy and record the real figure in INFRASTRUCTURE.md §11. |
 | CloudWatch Logs | $0 | A few MB a month at INFO, inside 5 GB |
 | X-Ray | $0 | ≈ 6,000 traces a month, 100,000 free |
 | **Total** | **≈ $0–$0.30** | Nothing approaches the £5 limit |
 
-Better load: dev adds 7 requests per run, about 450 a day, on top of legacy's ≈ 1,450 (accepted in D2).
+Better load: dev adds 14 requests per run (7 dates × 2 courts), about 900 a day, on top of legacy's ≈ 1,450 (accepted
+in D2; doubled from 7 per run by D33).
+
+Each `npm run trigger:dev` run (D34) adds one scheduled-run's worth: 1 orchestrator and 2 worker invocations, 14 Better
+requests, and a handful of CloudWatch Logs, SQS and CloudFormation read calls. The script doesn't loop, so the cost
+and the Better load grow only with how often the user runs it.
 
 ## Resolved questions
 
@@ -998,9 +1214,9 @@ The user accepted the recommended answer to every question at the design gate. N
 
 | # | Question | Resolution | Decision |
 |---|---|---|---|
-| Q1 | Which Better court does the skeleton poll? | `highbury-tennis` (`islington-tennis-centre` / `highbury-tennis`) | D1 |
-| Q2 | How does dev avoid hammering Better? | Dev uses the same schedule as prod; no new `StageConfig` field. About 450 extra requests a day behind `maxConcurrency: 2`. | D2 |
-| Q3 | What does the worker do when one date fails, including an unreleased 7th date? | A 200 with an empty list is zero slots; any HTTP error, timeout or bad body fails the whole message. What Better returns for an unreleased date is a USER-RUN live check at deploy time, recorded in the deploy task, not a test. | D4, D31 |
+| Q1 | Which Better court does the skeleton poll? | `highbury-tennis` (`islington-tennis-centre` / `highbury-tennis`). **Amended during the deploy:** `tennis-court-outdoor` added as a second court, because Highbury listed no sessions (D33). | D1, D33 |
+| Q2 | How does dev avoid hammering Better? | Dev uses the same schedule as prod; no new `StageConfig` field. About 450 extra requests a day behind `maxConcurrency: 2`, about 900 with the second court (D33). | D2, D33 |
+| Q3 | What does the worker do when one date fails, including an unreleased 7th date? | A 200 with an empty list is zero slots; any HTTP error, timeout or bad body fails the whole message. What Better returns for an unreleased date is a USER-RUN live check at deploy time, recorded in the deploy task, not a test. **Amended after the check:** Better answers an unreleased date with a 422 date error, which counts as zero slots (D32); every other HTTP error still fails the message. | D4, D31, D32 |
 | Q4 | Where does a queue's message contract live? | Next to its port in `application/ports/` | D7 |
 | Q5 | Entry file plus `create<Name>Handler` factory per Lambda? | Yes; the entry file is wiring only | D8 |
 | Q6 | Is the stale-`available` data without AP-03 acceptable? | Accepted; AP-03 and `toClose` stay in S05 | D3, D30 |

@@ -23,8 +23,10 @@ The repository is being rebuilt to a new design, one Kiro spec at a time
   profile `tennis`) live in `legacy/infrastructure/` and `legacy/lambda/`. They were moved there unchanged, keep their
   own `npm install`, and are not part of the npm workspaces. See [Legacy app](#legacy-app).
 - **New design:** npm workspaces (`backend`, `infrastructure`, `packages/*`) with shared TypeScript, ESLint, Jest and
-  dependency-cruiser settings. The new CDK app has empty stacks so far; features move across in later specs. See
-  [Workspaces](#workspaces).
+  dependency-cruiser settings. Since S02 the new CDK app deploys a walking skeleton to dev: `TennisDev-Stateful` holds
+  the CourtAvailability table and `TennisDev-App` the notification engine (schedule, orchestrator, court-check queue
+  and its DLQ, worker, stream handler) for two Better courts, `highbury-tennis` and `tennis-court-outdoor`. It sends
+  no notifications yet; the other features move across in later specs. See [Workspaces](#workspaces).
 
 The target design is the [component diagram](./docs/architecture/component-architecture.drawio) together with
 [docs/architecture/](./docs/architecture/). The root `SPEC.md` and `ARCHITECTURE.md` are out of date and describe the
@@ -60,9 +62,12 @@ tennis_app/
 ├── .dependency-cruiser.cjs  # backend layer rules
 ├── scripts/
 │   ├── verify.ts            # npm run verify
-│   └── synth.ts             # npm run synth
-├── backend/                 # hexagonal layout, no source code yet
+│   ├── synth.ts             # npm run synth
+│   └── trigger-dev.ts       # npm run trigger:dev (user-run, dev only)
+├── backend/                 # hexagonal layout
 │   ├── src/{domain,application,adapters,entrypoints,composition,config}/
+│   │                        # adapters: DynamoDB, streams, Better, SQS, clock
+│   │                        # entrypoints/engine: orchestrator, worker, stream-handler
 │   └── test/{unit,integration,contract,fakes,fixtures}/
 ├── packages/
 │   └── api-contracts/       # shared API types (empty entry module for now)
@@ -72,7 +77,10 @@ tennis_app/
 │       ├── app.ts           # buildApp: stacks, tags, aspects, cdk-nag
 │       ├── config.ts        # stages: prod and dev, account 711801599713, eu-west-2
 │       ├── stacks/          # StatefulStack, AppStack, AccountStack
-│       ├── constructs/TennisFunction.ts  # shared Lambda defaults
+│       ├── constructs/
+│       │   ├── TennisFunction.ts      # shared Lambda defaults
+│       │   ├── DataTables.ts          # CourtAvailability table (StatefulStack)
+│       │   └── NotificationEngine.ts  # schedule, orchestrator, queues, worker, stream handler (AppStack)
 │       └── aspects/RequireRetention.ts   # fails synth on unretained logs or prod tables
 ├── legacy/
 │   ├── infrastructure/      # live CDK app (TennisNotifierStack)
@@ -115,10 +123,11 @@ npm install    # at the repository root; installs every workspace from the root 
 | `npm run build` | Type-checks `backend`, `packages/api-contracts`, `scripts` and `infrastructure` with `tsc --noEmit` (nothing is compiled ahead of time) |
 | `npm test` | Unit tests, then the `infrastructure` tests |
 | `npm run test:unit` | Jest `unit` project (`backend/test/{unit,contract}`, `packages/*/test`, `scripts/test`) |
-| `npm run test:integration` | Jest `integration` project (`backend/test/integration`; empty for now) |
+| `npm run test:integration` | Jest `integration` project (`backend/test/integration`). Starts DynamoDB Local (`amazon/dynamodb-local`) in Docker, so Docker must be running |
 | `npm run lint` | `eslint .` |
 | `npm run synth` | `cdk synth --strict` in `infrastructure/` with AWS credentials removed. Extra arguments are passed on, e.g. `npm run synth -- TennisDev-App` |
 | `npm run verify` | Every check below; the definition of done |
+| `npm run trigger:dev` | User-run as `aws-vault exec tennis -- npm run trigger:dev`. Runs the dev pipeline once (`TennisDev-App`, eu-west-2 only) and prints a summary; exits 0 (worked), 1 (run failed) or 2 (couldn't run or check). Needs credentials, so it isn't part of `verify`. See [Run the dev pipeline on demand](#run-the-dev-pipeline-on-demand-user-run) |
 
 ### `npm run verify`
 
@@ -149,6 +158,33 @@ aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App
 
 Don't add `--bootstrap-customer-key` to the bootstrap command: it creates a KMS key at about $1 a month. The prod
 stacks (`TennisProd-Stateful`, `TennisProd-App`) and `TennisAccount` are not deployed yet.
+
+### Run the dev pipeline on demand (user-run)
+
+With the dev stacks deployed, run this from the repository root (not from `infrastructure/`):
+
+```bash
+aws-vault exec tennis -- npm run trigger:dev                 # waits 30 s for the workers
+aws-vault exec tennis -- npm run trigger:dev -- --wait 60    # --wait takes an integer from 0 to 600
+```
+
+The script (`scripts/trigger-dev.ts`) only reaches `TennisDev-App` in eu-west-2 in account 711801599713. It checks
+the account with `sts get-caller-identity`, invokes the orchestrator once with a Scheduler-shaped
+`{"scheduledTime": …}` payload, waits, then prints the orchestrator's `court checks queued` line, each worker's
+`court checked` or `court check failed` line, the number of `slot opened` lines and the depth of the three failure
+queues. `--wait` is the only option; any other argument is a usage error and no AWS command runs. It uses the
+credentials of its environment and never calls `aws-vault` itself.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | The run worked |
+| 1 | The run failed: the invoke failed, a worker logged `court check failed`, or a failure queue isn't empty |
+| 2 | The script couldn't run or check: bad arguments, wrong account or no credentials, no `aws` CLI, a missing stack resource, or a failed log or queue read |
+
+A warning means the number of worker lines differs from `courtsQueued`: fewer means the workers hadn't finished (try
+a longer `--wait`), more means a scheduled run fell inside the window. Avoid the minute around a scheduled
+quarter-hour. Each run makes 14 Better requests (2 courts × 7 dates), so run it when needed rather than in a loop. It
+needs credentials, so it isn't a `verify` step.
 
 ## Legacy app
 
@@ -305,7 +341,10 @@ aws-vault exec tennis -- aws dynamodb scan \
 
 **Total: < $1/month**
 
-The new empty dev stacks add nothing: they contain only CDK metadata.
+The new dev stacks (S02) add about $0–$0.30 a month. Lambda, Scheduler, DynamoDB, CloudWatch Logs and X-Ray stay
+inside the free tier; the uncertain part is SQS, because the event source mapping long-polls the court-check queue
+even when idle and shares the account's 1 million free requests with the legacy queues. Dev also adds 14 Better
+requests per run (2 courts × 7 dates).
 
 ## Known Issues & Solutions
 

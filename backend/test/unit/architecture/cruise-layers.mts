@@ -44,6 +44,9 @@ const reporterOutput = await cruise(targets, {
   baseDir: REPO_ROOT,
   validate: true,
   ruleSet: { forbidden: config.layerRules(srcRoot) },
+  // As in .dependency-cruiser.cjs: an installed package is a leaf. Without this, once S02 installs the SDK and
+  // Powertools, the cruise walks their internals and reports their subpath imports as unresolved.
+  doNotFollow: { path: "(^|/)node_modules/" },
   // Type-only imports count: a domain type that names an adapter type is still a layer violation.
   tsPreCompilationDeps: true,
 });

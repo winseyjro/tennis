@@ -10,6 +10,7 @@
   "include": [
     "verify.ts",
     "synth.ts",
+    "trigger-dev.ts",
     "test/**/*.ts"
   ]
 }

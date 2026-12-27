@@ -1,0 +1,10 @@
+{
+  "message": "The date should be within the valid days you are able to view.",
+  "data": "",
+  "errors": {
+    "date": [
+      "The date should be within the valid days you are able to view."
+    ]
+  },
+  "status": 422
+}

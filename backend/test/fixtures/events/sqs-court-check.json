@@ -1,0 +1,20 @@
+{
+  "Records": [
+    {
+      "messageId": "059f36b4-87a3-44ab-83d2-661975830a7d",
+      "receiptHandle": "AQEBwJnKyrHigUMZj6rYigCgxlaS3SLy0a7fKXaWkEQX1YMr7EXAMPLEreceipthandle0001",
+      "body": "{\"courtId\":\"highbury-tennis\"}",
+      "attributes": {
+        "ApproximateReceiveCount": "1",
+        "SentTimestamp": "1798365600000",
+        "SenderId": "AROAEXAMPLEROLEID:TennisDev-App-Orchestrator",
+        "ApproximateFirstReceiveTimestamp": "1798365600010"
+      },
+      "messageAttributes": {},
+      "md5OfBody": "a39677f79288c5d9bcba027b00d224ad",
+      "eventSource": "aws:sqs",
+      "eventSourceARN": "arn:aws:sqs:eu-west-2:123456789012:TennisDev-App-CourtCheckQueue",
+      "awsRegion": "eu-west-2"
+    }
+  ]
+}
