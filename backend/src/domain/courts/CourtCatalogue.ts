@@ -33,4 +33,12 @@ export class CourtCatalogue {
     }
     return court;
   }
+
+  /**
+   * The court, or undefined. For lookups that must not throw: Preferences.create collects every unknown ID, and
+   * EmailComposer falls back to the ID for a court removed from the catalogue.
+   */
+  find(id: CourtId): Court | undefined {
+    return this.byId.get(id.value);
+  }
 }

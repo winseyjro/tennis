@@ -192,6 +192,26 @@ describe("R6.4, R6.5 / AP-02 CheckCourtAvailability writes only new or changed s
   });
 });
 
+// S03 criteria are prefixed "S03" because this file uses S02's requirement numbers. SlotChangeDetector now returns
+// toClose, but the deployed worker must not apply it until S05 adds AP-03 and dynamodb:UpdateItem (D14).
+describe("S03 R24.2 CheckCourtAvailability ignores toClose until S05", () => {
+  it("leaves a stored open slot the provider no longer returns open, and writes nothing for it", async () => {
+    const vanished: CourtSlot = slotOn("2026-12-27", "10:00", { spaces: 2 });
+    const { journal, provider, repository, useCase } = harness({ initial: [vanished] });
+    provider.respond("2026-12-27", [slotOn("2026-12-27", "13:00")]);
+
+    const result: CheckCourtAvailabilityResult = await useCase.execute(highburyId());
+
+    expect(savedIds(repository)).toEqual(["highbury-tennis#2026-12-27#13:00"]);
+    expect(journal.filter((line: string) => !line.startsWith("fetch ") && !line.startsWith("list "))).toEqual([
+      "save highbury-tennis#2026-12-27#13:00",
+    ]);
+    const stored: readonly CourtSlot[] = await repository.listForCourtDay(highburyId(), LondonDate.parse("2026-12-27"));
+    expect(stored.find((s: CourtSlot) => s.id.equals(vanished.id))).toBe(vanished);
+    expect(result.slotsWritten).toBe(1);
+  });
+});
+
 describe("R6.7 CheckCourtAvailability stops and rethrows on a provider or repository error", () => {
   it("rethrows a provider error at date 3, keeps dates 1-2 saved and fetches no later date", async () => {
     const { provider, repository, useCase } = harness();

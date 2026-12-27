@@ -24,7 +24,9 @@ export class CheckCourtAvailability {
   constructor(
     private readonly catalogue: CourtCatalogue,
     private readonly providers: BookingProviders,
-    private readonly slots: SlotRepository,
+    // Only AP-01 and AP-02, so DynamoSlotRepository can supply it until S04 (S03 D13). S05 adds "close" and applies
+    // the detector's toClose (AP-03); until then the worker writes only new or changed slots, as in S02.
+    private readonly slots: Pick<SlotRepository, "listForCourtDay" | "save">,
     private readonly clock: Clock,
     private readonly detector: SlotChangeDetector = new SlotChangeDetector(),
   ) {}

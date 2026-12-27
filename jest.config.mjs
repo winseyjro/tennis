@@ -31,6 +31,16 @@ const shared = {
 
 /** @type {import('jest').Config} */
 export default {
+  // S03 D23: coverage is collected from the two core layers and gated on the domain. Both options are global in
+  // Jest (the coverage reporter reads globalConfig), so they live here rather than in a project. They only take
+  // effect with --coverage, which the verify `unit` step passes; `npm run test:unit` and the integration project
+  // run without it, so neither collects coverage nor checks the threshold.
+  collectCoverageFrom: ["<rootDir>/backend/src/domain/**/*.ts", "<rootDir>/backend/src/application/**/*.ts"],
+  coverageThreshold: {
+    // The domain is pure and fully reachable from unit tests, so anything uncovered is a missing test. Branches
+    // allow 5 % slack for defensive branches that a test can only reach by breaking a type.
+    "./backend/src/domain/": { lines: 100, functions: 100, statements: 100, branches: 95 },
+  },
   projects: [
     {
       ...shared,

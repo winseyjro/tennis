@@ -2,10 +2,19 @@ import type { SlotRepository } from "../../src/application/ports/SlotRepository"
 import type { CourtId } from "../../src/domain/courts/CourtId";
 import type { LondonDate } from "../../src/domain/shared/LondonDate";
 import type { CourtSlot } from "../../src/domain/slots/CourtSlot";
+import type { SlotId } from "../../src/domain/slots/SlotId";
 
 export interface SavedSlot {
   readonly slot: CourtSlot;
   readonly at: Date;
+}
+
+/** One close call (AP-03) and what it returned. */
+export interface ClosedSlot {
+  readonly slotId: SlotId;
+  readonly at: Date;
+  /** True when an open stored slot was closed; false when it was missing or already closed. */
+  readonly closed: boolean;
 }
 
 export interface InMemorySlotRepositoryOptions {
@@ -22,6 +31,8 @@ export interface InMemorySlotRepositoryOptions {
 export class InMemorySlotRepository implements SlotRepository {
   /** Every save call, in call order. */
   readonly saves: SavedSlot[] = [];
+  /** Every close call, in call order, including the ones that changed nothing. */
+  readonly closes: ClosedSlot[] = [];
   private readonly journal: string[];
   private readonly slots: Map<string, CourtSlot> = new Map<string, CourtSlot>();
 
@@ -33,13 +44,16 @@ export class InMemorySlotRepository implements SlotRepository {
   }
 
   // Not `async`, and the journal entry is pushed before returning, so it is recorded at call time; subclasses in tests
-  // override this method to inject failures.
+  // override these methods to inject failures.
   listForCourtDay(courtId: CourtId, date: LondonDate): Promise<readonly CourtSlot[]> {
     this.journal.push(`list ${courtId.value} ${date.toString()}`);
-    const day: CourtSlot[] = [...this.slots.values()].filter(
-      (slot: CourtSlot) => slot.id.courtId.equals(courtId) && slot.id.date.equals(date),
-    );
-    return Promise.resolve(day);
+    return Promise.resolve(this.courtDay(courtId, date));
+  }
+
+  listOpenForCourtDay(courtId: CourtId, date: LondonDate): Promise<readonly CourtSlot[]> {
+    this.journal.push(`list-open ${courtId.value} ${date.toString()}`);
+    // AP-06 is the AP-01 query with FilterExpression available = true (DATA_MODEL.md §4), so the same court-day here.
+    return Promise.resolve(this.courtDay(courtId, date).filter((slot: CourtSlot) => slot.isOpen));
   }
 
   save(slot: CourtSlot, at: Date): Promise<void> {
@@ -48,5 +62,24 @@ export class InMemorySlotRepository implements SlotRepository {
     // Replaces any stored slot with the same SlotId, as PutItem does (AP-02).
     this.slots.set(slot.id.toString(), slot);
     return Promise.resolve();
+  }
+
+  close(slotId: SlotId, at: Date): Promise<boolean> {
+    this.journal.push(`close ${slotId.toString()}`);
+    const stored: CourtSlot | undefined = this.slots.get(slotId.toString());
+    // Only an open stored slot changes, as AP-03's `attribute_exists(courtDate) AND available = :true` condition
+    // allows; a missing slot is never created (rule 4).
+    const closed: boolean = stored?.isOpen === true;
+    if (stored !== undefined && closed) {
+      this.slots.set(slotId.toString(), stored.close());
+    }
+    this.closes.push({ slotId, at, closed });
+    return Promise.resolve(closed);
+  }
+
+  private courtDay(courtId: CourtId, date: LondonDate): CourtSlot[] {
+    return [...this.slots.values()].filter(
+      (slot: CourtSlot) => slot.id.courtId.equals(courtId) && slot.id.date.equals(date),
+    );
   }
 }

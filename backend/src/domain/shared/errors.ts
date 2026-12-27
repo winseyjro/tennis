@@ -14,3 +14,13 @@ export class ValidationError extends Error {
     super(message);
   }
 }
+
+/** A requested thing doesn't exist (GetPreferences with no saved preferences). S07 maps it to 404. */
+export class NotFoundError extends Error {
+  // Set explicitly so handlers can tell it from ValidationError (a 400) by name, as with ValidationError.
+  override readonly name: string = "NotFoundError";
+
+  constructor(message: string) {
+    super(message);
+  }
+}

@@ -60,7 +60,8 @@ export const steps: readonly VerifyStep[] = [
   { name: "typecheck", command: "npm", args: ["run", "build"] },
   { name: "lint", command: "npx", args: ["eslint", "."] },
   { name: "layer-rules", command: "npx", args: ["depcruise", "backend/src", "--config", ".dependency-cruiser.cjs"] },
-  { name: "unit", command: "npx", args: ["jest", "--selectProjects", "unit"] },
+  // --coverage enforces the domain coverage threshold in jest.config.mjs (S03 D23).
+  { name: "unit", command: "npx", args: ["jest", "--selectProjects", "unit", "--coverage"] },
   {
     name: "integration",
     command: "npx",

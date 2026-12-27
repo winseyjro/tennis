@@ -40,3 +40,24 @@ describe("R3.3 CourtCatalogue rejects duplicate court IDs", () => {
     expect(() => new CourtCatalogue([betterCourt("court-a"), betterCourt("court-a")])).toThrow(ValidationError);
   });
 });
+
+// S03 criteria are prefixed "S03" because the S02 cases above use S02's requirement numbers.
+// Preferences.create collects every unknown court and EmailComposer falls back to the ID, so neither can use get().
+describe("S03 R2.4 CourtCatalogue.find returns the court or undefined without throwing", () => {
+  const first: Court = betterCourt("court-a");
+  const second: Court = betterCourt("court-b");
+  const catalogue: CourtCatalogue = new CourtCatalogue([first, second]);
+
+  it("returns the court with an equal ID, not only the same instance", () => {
+    expect(catalogue.find(CourtId.of("court-b"))).toBe(second);
+  });
+
+  it("returns undefined for an ID not in the catalogue", () => {
+    expect(() => catalogue.find(CourtId.of("court-z"))).not.toThrow();
+    expect(catalogue.find(CourtId.of("court-z"))).toBeUndefined();
+  });
+
+  it("returns undefined for any ID in an empty catalogue", () => {
+    expect(new CourtCatalogue([]).find(CourtId.of("court-a"))).toBeUndefined();
+  });
+});

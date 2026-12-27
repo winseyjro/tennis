@@ -1,8 +1,11 @@
 # Data model and access patterns
 
-> **Status:** proposed, not yet built. Goes with
-> [`component-architecture.drawio`](./component-architecture.drawio).
-> **Last updated:** December 2026
+> **Status:** partly built. S02 (`02-walking-skeleton`) built and deployed the CourtAvailability table (§3.3) with
+> AP-01 and AP-02. S03 (`03-domain-model`) defined the domain types and ports for UserPreferences, CourtSubscription
+> and NotificationHistory (§3.1, §3.2, §3.4), tested against in-memory fakes. Their DynamoDB adapters and tables, and
+> AP-03 and AP-06 on CourtAvailability, arrive in S04; the rest of this document is still the proposed design. Goes
+> with [`component-architecture.drawio`](./component-architecture.drawio).
+> **Last updated:** December 2026 (S03)
 
 This document describes the four DynamoDB tables, every query the system runs against them, and why each one has its
 shape. If code and this document disagree, one of them is wrong: fix it, don't work around it.
@@ -36,6 +39,16 @@ deviations).
 - Timestamps are ISO 8601 strings in UTC. TTL attributes are Unix epoch **seconds**, because DynamoDB TTL ignores anything else.
 - Day of week and hour in subscription keys use **venue local time (Europe/London)**, because that's the time on the
   booking site. `day` is 0 = Sunday … 6 = Saturday. `hourEnd` is exclusive.
+- Matching rules (S03 D3–D5), used by both the subscription key (AP-04) and the notifier's filter (AP-06), so the two
+  always agree:
+  - A slot's day is the weekday of its London calendar date, worked out by calendar arithmetic
+    (`LondonDate.dayOfWeek()`). Its hour is the hour of its London wall-clock start time (`SlotId.startHour()`), so a
+    `10:30` slot is hour `10`. Neither converts to an instant, so a clock change can't move a slot's day or hour.
+  - A window `{ day, hourStart, hourEnd }` holds integers with `0 ≤ hourStart < hourEnd ≤ 24` and matches slots that
+    start at `hourStart ≤ hour < hourEnd`. `{ 0, 11, 14 }` matches Sunday 11:00 and 13:30, not 10:00 or 14:00.
+    `{ d, 0, 24 }` matches the whole day.
+  - A slot matches a user when the user is active, the slot's court is in `courts` (there is no "empty = all"), and a
+    window matches it.
 - Byte sizes marked *guess* are estimates. Correct them as real data comes in.
 - Mermaid diagrams render on GitHub. In Kiro or VS Code, the markdown preview needs a Mermaid extension.
 
@@ -83,7 +96,7 @@ erDiagram
         number ttl
     }
     COURT_CONFIG {
-        string id "lambda/src/config.ts, not DynamoDB"
+        string id "backend/src/domain/courts/courts.ts, not DynamoDB"
     }
 ```
 
@@ -94,7 +107,7 @@ erDiagram
 | Subscriptions | `CourtSubscription` | No. Derived from preferences and can be rebuilt. |
 | Slot availability | `CourtAvailability` | No. A cache of the booking APIs, rebuilt every poll. |
 | Notification log | `NotificationHistory` | Yes, for 90 days. Also used to avoid sending the same email twice. |
-| Courts | `lambda/src/config.ts` | Yes. Code, not data. |
+| Courts | `COURTS` in `backend/src/domain/courts/courts.ts` | Yes. Code, not data. |
 
 ---
 
@@ -152,9 +165,9 @@ What each user asked to be notified about. This is the only table holding data a
 |---|---|---|---|---|
 | `userId` | S | 36 | code | Cognito `sub` (UUID) |
 | `email` | S | 30 | guess | Copied from the JWT `email` claim on every save, so it follows any verified change in Cognito (`INFRASTRUCTURE.md` §6.2) |
-| `name` | S | 20 | guess | Copied from the JWT `name` claim on save |
-| `courts` | L of S | 70 | guess | 1 to N court IDs, checked against `config.ts`. "Empty = all courts" is dropped (see §8). |
-| `dayTimeWindows` | L of M | 140 | guess | `{ day, hourStart, hourEnd }` × up to 7 |
+| `name` | S | 20 | guess | Copied from the JWT `name` claim on save. Optional for now; S07 decides whether the user pool requires it (S03 D11). |
+| `courts` | L of S | 70 | guess | 1 to `maxCourts` distinct court IDs, in the order the user gave them, checked against the catalogue in `backend/src/domain/courts/courts.ts` on save (AP-10). "Empty = all courts" is dropped (§8 Q2). A stored item that names a court since removed from the catalogue still loads; it just finds no slots for that court (S03 D6). |
+| `dayTimeWindows` | L of M | 140 | guess | One or more `{ day, hourStart, hourEnd }`, sorted by `day`, then `hourStart`. A day can have several windows, as long as no two share an hour: 07–09 with 18–21, or 10–12 with 12–14, is allowed (S03 D9). The row cap bounds the total. |
 | `active` | BOOL | 1 | code | `false` pauses notifications and removes subscription rows. Preferences are kept. |
 | `createdAt` | S | 24 | code | Set once, with `if_not_exists` |
 | `updatedAt` | S | 24 | code | |
@@ -167,8 +180,8 @@ What each user asked to be notified about. This is the only table holding data a
   "name": "Alice",
   "courts": ["highbury-tennis", "tufnell-park-tennis"],
   "dayTimeWindows": [
-    { "day": 6, "hourStart": 10, "hourEnd": 14 },
-    { "day": 0, "hourStart": 10, "hourEnd": 14 }
+    { "day": 0, "hourStart": 10, "hourEnd": 14 },
+    { "day": 6, "hourStart": 10, "hourEnd": 14 }
   ],
   "active": true,
   "createdAt": "2026-12-24T10:00:00.000Z",
@@ -183,7 +196,7 @@ stream handler builds the key from the slot and reads exactly the users who want
 
 | | |
 |---|---|
-| Partition key | `courtDayHour` (S): `{courtId}#{day}#{hour}`, e.g. `highbury-tennis#6#10` |
+| Partition key | `courtDayHour` (S): `{courtId}#{day}#{hour}`, e.g. `highbury-tennis#0#10` (Sunday, 10:00–10:59 starts). Day and hour are decimal with no leading zeros (`highbury-tennis#0#9`, not `#0#09`). Only `CourtDayHour.toString()` writes this format and `CourtDayHour.parse` reads it (`backend/src/domain/preferences/CourtDayHour.ts`). |
 | Sort key | `userId` (S) |
 | GSI | `SubscriptionsByUser`: PK `userId`, SK `courtDayHour`, projection **KEYS_ONLY** (AP-12 only needs keys) |
 | Stream | off |
@@ -199,12 +212,14 @@ stream handler builds the key from the slot and reads exactly the users who want
 | `userId` | S | 36 | code | |
 | **Total** | | **~80 B** with attribute names | | Each write costs 1 unit on the table plus 1 on the GSI |
 
-Rows per user = courts × hours per week. The example in 3.1 is 2 courts × 2 days × 4 hours = **16 rows**. The upper
-bound is set by the validation cap in AP-10 (see §8).
+Rows per user = courts × distinct (day, hour) pairs the windows cover. The example in 3.1 is 2 courts × 2 days ×
+4 hours = **16 rows**. The upper bound is set by the validation cap in AP-10 (see §8). A paused user has no rows.
 
 ```json
-{ "courtDayHour": "highbury-tennis#6#10", "userId": "8c1f2e9a-3b4d-4a6e-9f10-2d7c5b8e1a23" }
+{ "courtDayHour": "highbury-tennis#0#10", "userId": "8c1f2e9a-3b4d-4a6e-9f10-2d7c5b8e1a23" }
 ```
+
+This is the row that the 10:00 slot on Sunday 2026-12-27 in the §3.3 example looks up.
 
 The partition key is not the user ID. That would break the "partition by the authorization boundary" rule for a
 user-facing table. It's acceptable here because this table has no client path at all (see §6).
@@ -384,14 +399,16 @@ sequenceDiagram
 
 ```
 Query  CourtSubscription
-  KeyConditionExpression  courtDayHour = :key             :key = "highbury-tennis#6#10"
+  KeyConditionExpression  courtDayHour = :key             :key = "highbury-tennis#0#10"
   ProjectionExpression    userId
   (paginate on LastEvaluatedKey)
 ```
 The key comes from the slot: `courtId`, the day of week of `date` (0 = Sunday), and the hour of `startTime`. A slot at
-`10:30` maps to hour `10`. One Query per opened slot replaces today's full scan of the users table. Its cost grows with
-the number of users who want that hour, not with the total number of users. The handler collects unique user IDs across
-the batch and sends one SQS message per user.
+`10:30` maps to hour `10`. `CourtDayHour.fromSlot` builds it with the same day and hour rules the notifier matches
+with (Conventions), so a user is queued exactly when the notifier would match the slot. One Query per distinct key in
+the batch replaces today's full scan of the users table: a 10:00 and a 10:30 opening on the same court-day share one.
+Its cost grows with the number of users who want that hour, not with the total number of users. The handler collects
+unique user IDs across the batch and sends one SQS message per user.
 
 ```mermaid
 sequenceDiagram
@@ -400,9 +417,9 @@ sequenceDiagram
     participant CS as CourtSubscription
     participant UQ as user-notification queue
     S->>H: batch of records<br/>pre-filtered at source: INSERT/MODIFY with NewImage.available = true
-    loop each record where the slot is new, or OldImage.available = false
-        Note over H: key = courtId # dayOfWeek(date) # hour(startTime)
-        H->>CS: Query courtDayHour = highbury-tennis#6#10
+    Note over H: keep records where the slot is new, or OldImage.available = false<br/>key = courtId # dayOfWeek(date) # hour(startTime)
+    par each distinct key in the batch
+        H->>CS: Query courtDayHour = highbury-tennis#0#10
         CS-->>H: userIds subscribed to that hour
     end
     Note over H: de-duplicate userIds across the batch
@@ -463,9 +480,10 @@ Query  NotificationHistory
   ScanIndexForward        false
   Limit                   1
 ```
-If the latest `slotIds` equals the sorted IDs of the slots found in AP-06, skip the email. This also covers SQS
-delivering the same message twice. It replaces `lastNotifiedSlots` on UserPreferences, so the notifier never writes to
-that table.
+If the latest `slotIds` holds the same set of IDs as the slots found in AP-06, skip the email
+(`Notification.coversSameSlotsAs`: set equality, ignoring order). This also covers SQS delivering the same message
+twice. It replaces `lastNotifiedSlots` on UserPreferences, so the notifier never writes to that table. Known gap,
+handed to S06: a slot that is emailed, then booked, then freed again isn't emailed a second time (§8 Q7).
 
 #### AP-08 Record a sent notification
 
@@ -474,8 +492,10 @@ PutItem  NotificationHistory
   Item                 { userId, sentAt, slotIds, slotCount, deliveryStatus, sesMessageId, ttl }
   ConditionExpression  attribute_not_exists(sentAt)
 ```
-Written after SES accepts the email. If the Lambda crashes between `SendEmail` and this write, a retry sends the email
-again. That's an accepted, rare duplicate, not worth a two-phase protocol.
+Written after SES accepts the email, with `slotIds` sorted by string. If the Lambda crashes between `SendEmail` and
+this write, a retry sends the email again. That's an accepted, rare duplicate, not worth a two-phase protocol. A
+failed condition means the user already has a notification with that `sentAt`: `NotificationRepository.record`
+returns `false` and writes nothing, rather than throwing (SOFTWARE_ARCHITECTURE.md §6.2 rule 4, S03 D12).
 
 ```mermaid
 sequenceDiagram
@@ -529,9 +549,11 @@ UpdateItem  UserPreferences
                         createdAt = if_not_exists(createdAt, :now)
 ```
 This is an upsert, because the first save creates the item, so there's no `attribute_exists` guard. `email` and `name`
-come from JWT claims, not the body. Validation happens before the write, since this is the trust boundary: court IDs
-must exist in `config.ts`; `0 ≤ day ≤ 6`; `0 ≤ hourStart < hourEnd ≤ 24`; and courts × hours must stay under the
-row cap. Saving the same body twice gives the same result, so this route needs no idempotency-key table (§6). The
+come from JWT claims, not the body. Validation happens before the write, since this is the trust boundary
+(`Preferences.create`, which reports every problem at once): at least one court and one window; court IDs in the
+catalogue (`backend/src/domain/courts/courts.ts`), with no repeats and at most `maxCourts`; integers with
+`0 ≤ day ≤ 6` and `0 ≤ hourStart < hourEnd ≤ 24`; no two windows on the same day sharing an hour; and courts ×
+distinct (day, hour) pairs no more than the row cap (`maxSubscriptionRows`). Saving the same body twice gives the same result, so this route needs no idempotency-key table (§6). The
 subscription rows update asynchronously, a few seconds later, through the stream (AP-12 and AP-13).
 
 ```mermaid
@@ -565,6 +587,15 @@ Query  NotificationHistory
 ```
 The API returns `LastEvaluatedKey` as an opaque cursor. The 90-day TTL keeps the partition small, but the query is
 paged anyway, so a heavy user can't produce an unbounded response.
+
+The cursor is base64url of the JSON of the table's primary key, `{"userId":"<uuid>","sentAt":"<ISO 8601>"}`, which
+is exactly `LastEvaluatedKey`. Before passing it back as `ExclusiveStartKey`, the repository checks that it decodes to
+exactly those two strings, with `sentAt` in `toISOString` form, and that `userId` is the caller's. Anything else is a
+`ValidationError` (400), so one user's cursor can't open another user's history (SOFTWARE_ARCHITECTURE.md §6.2
+rule 6). S03's in-memory fake (`backend/test/fakes/InMemoryNotificationRepository.ts`) uses this format, and S04's DynamoDB
+repository is to use the same one. The repository accepts page
+limits of 1 to 100; the API always asks for 20. A full page can carry a cursor to an empty next page, as DynamoDB
+does.
 
 ```mermaid
 sequenceDiagram
@@ -671,7 +702,7 @@ TTL deletions appear as REMOVE events from the principal `dynamodb.amazonaws.com
 
 ## 7. Changes from current code
 
-The current code is `lambda/src/*`, deployed by `infrastructure/lib/tennis-notifier-stack.ts`.
+The current code is `legacy/lambda/src/*`, deployed by `legacy/infrastructure/lib/tennis-notifier-stack.ts`.
 
 | Area | Today | Proposed |
 |---|---|---|
@@ -684,18 +715,34 @@ The current code is `lambda/src/*`, deployed by `infrastructure/lib/tennis-notif
 | Slot TTL | Slot date + 30 days | Slot date + 7 days |
 | Slot legacy fields | `endTime`, `costPence`, `lastSeen`, `checkRunId` | Dropped |
 | `courts: []` means all courts | Supported | Rejected by validation (see §8) |
+| `dayTimeWindows: []` | Matches nothing | Rejected by validation (see §8). Pausing is `active: false`. |
+| `hourEnd` | Exclusive in `userStore.ts`, but two `userStore.test.ts` cases, a type comment and root SPEC.md say inclusive | Exclusive everywhere (S03 D3). The two legacy cases are ported with corrected expectations. |
 | Users table name and key | `tennis-court-users`, `userId` = UUID | `UserPreferences`, `userId` = Cognito `sub`. A new table, since there are no users to migrate. |
 
 ---
 
 ## 8. Open questions
 
+`S03 Dn` and `S03 Qn` refer to the Decisions and Open questions tables of the
+[S03 design](../../.kiro/specs/03-domain-model/design.md).
+
 1. **Row cap per user.** Courts × hours per week. A suggested cap is 10 courts and 500 rows. What do you want?
+   **Handed to S07 (S03 D10).** Validation takes `maxCourts` and `maxSubscriptionRows` as parameters
+   (`PreferencePolicy`), and the domain holds no values. S07 sets them from config at its design gate.
 2. **"All courts".** Expanding it into rows means every user who picks it gets a row for every court, and the rows need
    rebuilding whenever a court is added. The proposal is to require an explicit list. OK?
+   **Answered (S03 D8): yes.** Saving rejects an empty `courts` list and an empty `dayTimeWindows` list. Pausing is
+   `active: false`.
 3. **PITR on NotificationHistory.** Off is proposed, since it's a 90-day log. Do you want it recoverable?
 4. **Account deletion.** No flow yet. When it exists, deleting the UserPreferences item removes the subscription rows
    through the stream (desired set = empty). History expires through TTL, or needs a delete job.
 5. **Half-hour slots.** `10:30` is matched to hour `10`. If a window is 10:00–11:00, should a 10:30 slot that runs
    until 11:30 count?
+   **Answered (S03 D4): yes.** A slot matches by its start hour (Conventions). It is the only rule under which the
+   hour-level subscription key decides a match on its own, so AP-04 never queues a user the notifier then rejects.
 6. **Cost estimate.** Not included yet. Once the open questions are settled, it can be calculated from the access-pattern table.
+7. **Re-freed slots.** AP-07 compares the matching set with the last email's, so a slot that is emailed, then booked,
+   then freed again isn't emailed a second time while the rest of the set is unchanged. Legacy behaves the same.
+   **Handed to S06 (S03 Q9),** which owns the notifier. Options considered: carry the opened slot IDs and their
+   opening time in the user-notification message and send when a slot opened after the latest email, or expire the
+   dedupe after a set time.
