@@ -50,6 +50,21 @@ export class CourtSlot {
   hasSameStateAs(other: CourtSlot): boolean {
     return this.isOpen === other.isOpen && this.spaces === other.spaces && this.costPence === other.costPence;
   }
+
+  /**
+   * The same slot with isOpen false. Spaces, cost and URL are kept, because AP-03 changes only `available`, so the
+   * domain value and the stored item stay the same state (D14). Always a new instance; the original is unchanged.
+   */
+  close(): CourtSlot {
+    // The other fields were validated when this slot was created, so the constructor is enough.
+    return new CourtSlot({
+      id: this.id,
+      isOpen: false,
+      spaces: this.spaces,
+      costPence: this.costPence,
+      bookingUrl: this.bookingUrl,
+    });
+  }
 }
 
 function isNonNegativeInteger(value: number): boolean {

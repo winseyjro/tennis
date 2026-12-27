@@ -71,3 +71,36 @@ describe("R6.4 CourtSlot.hasSameStateAs compares isOpen, spaces and costPence", 
     expect(slot.hasSameStateAs(buildSlot(overrides))).toBe(false);
   });
 });
+
+// S03 criteria are prefixed "S03" because the S02 cases above use S02's requirement numbers.
+// AP-03 changes only `available` in the stored item, so close() must keep every other field for the domain value and
+// the stored item to describe the same state (D14).
+describe("S03 R10.6 CourtSlot.close keeps the slot's fields and sets isOpen false", () => {
+  const otherUrl: string = "https://example.org/book/highbury";
+  const open: CourtSlot = buildSlot({ startTime: "18:30", spaces: 3, costPence: 950, bookingUrl: otherUrl });
+
+  it("returns the same SlotId, spaces, costPence and bookingUrl with isOpen false", () => {
+    const closed: CourtSlot = open.close();
+    expect(closed.id.equals(open.id)).toBe(true);
+    expect(closed.spaces).toBe(3);
+    expect(closed.costPence).toBe(950);
+    expect(closed.bookingUrl).toBe(otherUrl);
+    expect(closed.isOpen).toBe(false);
+  });
+
+  it("leaves the original slot open", () => {
+    open.close();
+    expect(open.isOpen).toBe(true);
+    expect(open.spaces).toBe(3);
+  });
+
+  it("returns a new instance", () => {
+    expect(open.close()).not.toBe(open);
+  });
+
+  it("keeps a closed slot closed", () => {
+    const alreadyClosed: CourtSlot = buildSlot({ isOpen: false, spaces: 0 });
+    expect(alreadyClosed.close().isOpen).toBe(false);
+    expect(alreadyClosed.close().spaces).toBe(0);
+  });
+});

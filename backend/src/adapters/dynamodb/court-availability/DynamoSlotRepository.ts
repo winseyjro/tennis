@@ -9,8 +9,11 @@ import { toDomain, toItem } from "./courtAvailabilityMapper";
 /**
  * The SlotRepository port on the CourtAvailability table (DATA_MODEL.md §3.3, §4). One method per access pattern
  * (rule 1); attribute names live in the item schema and mapper, the key format in courtAvailabilityKeys.
+ *
+ * Implements only AP-01 and AP-02 for now: S04 adds listOpenForCourtDay (AP-06) and close (AP-03) and restores
+ * `implements SlotRepository` (S03 D13). Nothing deployed calls the other two before then.
  */
-export class DynamoSlotRepository implements SlotRepository {
+export class DynamoSlotRepository implements Pick<SlotRepository, "listForCourtDay" | "save"> {
   constructor(private readonly table: DynamoTable) {}
 
   /**

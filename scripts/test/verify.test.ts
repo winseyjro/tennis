@@ -171,6 +171,8 @@ describe("unit and integration steps", () => {
     const segment = segmentRunning(stepNamed("unit"), "jest");
     expect(segment).toBeDefined();
     expect(hasOption(segment ?? [], "--selectProjects", "unit")).toBe(true);
+    // S03 R23.3 / D23: with --coverage, Jest exits non-zero when the domain coverage threshold isn't met.
+    expect(segment).toContain("--coverage");
   });
 
   it("integration runs the integration Jest project and passes with no tests", () => {

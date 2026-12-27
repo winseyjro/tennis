@@ -37,8 +37,12 @@ function repository(): DynamoSlotRepository {
 }
 
 // The factory runs in the contract's beforeEach, after beforeAll has created the table. Property 7 runs 25 times here
-// (D20: at least 25 on DynamoDB Local), all on this one table, each run on fresh court IDs.
-slotRepositoryContract("DynamoSlotRepository on DynamoDB Local", repository, { propertyRuns: 25 });
+// (D20: at least 25 on DynamoDB Local), all on this one table, each run on fresh court IDs. Only the AP-01/AP-02
+// cases run until S04 adds close (AP-03) and listOpenForCourtDay (AP-06) to the adapter (S03 D13, R12.6).
+slotRepositoryContract("DynamoSlotRepository on DynamoDB Local", repository, {
+  propertyRuns: 25,
+  patterns: ["AP-01", "AP-02"],
+});
 
 async function rawItem(courtDate: string, startTime: string): Promise<Record<string, unknown> | undefined> {
   const { Item: item }: GetCommandOutput = await client.send(

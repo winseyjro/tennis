@@ -2,7 +2,10 @@
 
 > **Status:** partly built. S01 (`01-foundation`) built the workspace, tooling, layer rules and empty `backend/`
 > folders (§8). S02 (`02-walking-skeleton`) built the first code in every layer for the check path (orchestrator,
-> worker, stream handler; AP-01 and AP-02). The rest of the layers' code is still the proposed plan.
+> worker, stream handler; AP-01 and AP-02). S03 (`03-domain-model`) built the whole domain (§4), every port (§5.2),
+> the six remaining use cases and `EmailComposer` (§5.1), the in-memory fakes and the repository contract suites (§9),
+> all tested against fakes and none of them wired into a Lambda yet. The DynamoDB adapters for the new ports (S04) and
+> the new Lambdas (S06, S07) are still the proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where) and
 > [`DATA_MODEL.md`](./DATA_MODEL.md) (tables and access patterns `AP-01`…`AP-13`).
@@ -141,24 +144,42 @@ dependency-cruiser rule in CI enforces this (§8).
 ## 4. Domain model
 
 These are small, behaviour-rich classes. They're immutable where practical, they check their own rules in factory
-methods, and they never touch I/O. The names describe responsibilities. Exact fields follow `DATA_MODEL.md`.
+methods, and they never touch I/O. The names describe responsibilities. Exact fields follow `DATA_MODEL.md`. All of
+them are built (S02 and S03); the code under `backend/src/domain/` is authoritative.
 
 | Class | Kind | Responsibility |
 |---|---|---|
-| `CourtId` | value object | A court ID that is valid against the court catalogue |
-| `LondonDate` | value object | A calendar date in Europe/London, with `dayOfWeek()` and `next(n)`. Removes the current UTC date bug. |
-| `SlotId` | value object | `court + date + startTime`. Equality and `toString()` for dedupe sets. |
-| `CourtDayHour` | value object | The subscription key. `fromSlot(slot)` and `toString()` are the single source of the `court#day#hour` format in the domain. |
-| `DayTimeWindow` | value object | `day`, `hourStart`, `hourEnd` with range rules, and `contains(date, time)` |
-| `CourtSlot` | entity | A slot's state: `isOpen`, `spaces`, `cost`, `bookingUrl`. `hasSameStateAs(other)` and `close()`. |
-| `SlotChangeDetector` | domain service | `diff(stored, fetched)` → `{ toWrite, toClose }`. Pure version of the worker's comparison logic. |
-| `Preferences` | aggregate root | A user's courts, windows and `active` flag. `create()` checks the rules, `subscriptionKeys()` expands to `CourtDayHour`s, `wants(slot)` matches, and `pause()`. |
-| `SubscriptionPlan` | domain service | `reconcile(desired, actual)` → `{ add, remove }` for the sync |
-| `Notification` | entity | A sent email: user, time, `SlotId` set, delivery status. `coversSameSlotsAs(slots)` for dedupe. |
-| `CourtCatalogue` | domain reference data | Court ID → display name, provider name, venue identifiers. Code, not data. |
-| Domain errors | classes | `ValidationError`, `NotFoundError`. The entrypoints map them to responses. |
+| `CourtId` | value object | A court ID's **format** only: 1–64 lowercase letters, digits and hyphens, no `#`. Whether the court exists is `CourtCatalogue.get`/`find`'s job, and `Preferences.create` checks it. |
+| `UserId` | value object | A Cognito `sub`: a lowercase UUID (8-4-4-4-12 hex digits). `equals()`, `toString()`. |
+| `LondonDate` | value object | A calendar date in Europe/London. `today(now)` (the one `Intl` lookup), `next(n)`, `plusDays(n)` and `dayOfWeek()`, which returns a `DayOfWeek` (0 = Sunday … 6 = Saturday) by calendar arithmetic on the stored date, so a clock change can't move it. Removes the legacy UTC date bug. |
+| `SlotId` | value object | `court + date + startTime`. Equality, `toString()` (`highbury-tennis#2026-12-27#10:00`) and its inverse `parse()`. `startHour()` ("10:30" → 10) is the only place a start time becomes an hour. |
+| `CourtDayHour` | value object | The subscription key. `of()`, `fromSlot(slotId)` (court, `dayOfWeek()`, `startHour()`), `parse()` and `toString()` are the single source of the `court#day#hour` format, written without leading zeros (`highbury-tennis#0#9`). |
+| `DayTimeWindow` | value object | `day`, `hourStart`, `hourEnd`, integers with `0 ≤ day ≤ 6` and `0 ≤ hourStart < hourEnd ≤ 24`. `hourEnd` is exclusive. `contains(slotId)` matches by the slot's date weekday and start hour; also `hours()` and `overlaps(other)`. |
+| `CourtSlot` | entity | A slot's state: `isOpen`, `spaces`, `costPence` (integer pence), `bookingUrl`. `hasSameStateAs(other)`, and `close()`, which returns a copy with `isOpen` false and every other field kept, as AP-03 changes only `available`. |
+| `SlotChange` | value object | A stream record's `before` and `after` slots. `opensSlot()`. |
+| `SlotChangeDetector` | domain service | `diff(stored, fetched)` → `{ toWrite, toClose }`. Pure version of the worker's comparison logic. `toWrite` is the fetched slots that are new or changed; `toClose` is the **stored** open slots (the stored instances, not `close()`d copies) with no fetched slot of the same `SlotId`, in stored order. A repeated `SlotId` in either list is a `ValidationError`. |
+| `Preferences` | aggregate root | A user's identity fields (`userId`, `email`, optional `name`), courts, windows and `active` flag. Two factories: `create(input, policy)` for new input checks every rule, including catalogue membership and the `PreferencePolicy` caps (`maxCourts`, `maxSubscriptionRows`), and reports every problem in one `ValidationError`; `restore(props)` for stored data checks only the structural rules, so a court later removed from the catalogue or a lowered cap never makes a stored item unreadable. `subscriptionKeys()` expands to `CourtDayHour`s (sorted, each once, empty when inactive), `wants(slotId)` matches, and `pause()`. |
+| `SubscriptionPlan` | domain service | `reconcile(desired, actual)` → `{ add, remove }` for the sync, each sorted, repeats in either input ignored |
+| `Notification` | entity | A sent email: user, `sentAt`, `SlotId` set (≥ 1, no repeats, stored sorted), `slotCount`, delivery status (`sent`, `failed`, `bounced`), SES message ID. `coversSameSlotsAs(slotIds)` is set equality for the AP-07 dedupe. |
+| `CourtCatalogue` | domain reference data | Court ID → `Court` (display name, venue identifiers). `all()`, `get(id)` (throws for an unknown court) and `find(id)` (returns `undefined`). Built from `COURTS` in `domain/courts/courts.ts`. Code, not data, and not a port: use cases receive it through the constructor like any other value. |
+| Domain errors | classes | `ValidationError` (with one `details` entry per problem), `NotFoundError`. The entrypoints map them to responses. |
 
 Inheritance only appears for error classes. Everything else uses composition.
+
+**Matching rules** (S03; `DATA_MODEL.md` conventions):
+- A slot's day is `slotId.date.dayOfWeek()` and its hour is `slotId.startHour()`, both London wall-clock values taken
+  from the slot's date and start time, with no instant or offset involved. A 10:30 slot counts as hour 10.
+- `hourEnd` is exclusive: `{ day: 0, hourStart: 11, hourEnd: 14 }` matches 11:00 and 13:30, not 14:00. `{ d, 0, 24 }`
+  covers the whole day. This is the legacy code's rule (the README's "`hourEnd` is now exclusive" fix). Two legacy
+  `userStore.test.ts` cases still expected an inclusive end; they were ported with corrected expectations.
+- `Preferences` needs at least one court and one window (there is no "empty means all courts"; `active: false` pauses).
+  A day may have several windows, but two windows on the same day may not share an hour.
+- `wants(slotId)` is true exactly when `subscriptionKeys()` contains `CourtDayHour.fromSlot(slotId)`, so the stream
+  handler's AP-04 lookup and the notifier's filter can't disagree. A property test checks it.
+
+**The domain imports only the domain.** No packages (not even `zod`), no `node:` modules, no other layer. Validation
+is hand-written. `backend/test/unit/architecture/domain-imports.test.ts` enforces this with a source scan, because the
+layer rules (§8) only block the AWS SDK and Powertools in `domain/`.
 
 ---
 
@@ -167,21 +188,47 @@ Inheritance only appears for error classes. Everything else uses composition.
 ### 5.1 Use cases
 
 There's one class per operation. Each class's constructor lists every port it needs, so its dependencies can be read
-straight from its constructor.
+straight from its constructor. Domain values the use case needs (`CourtCatalogue`, `PreferencePolicy`) and domain
+services (`SlotChangeDetector`, `SubscriptionPlan`, which have defaults) are constructor arguments too, but they aren't
+ports. Each `execute` returns a result object for its handler to log; no use case logs.
 
-| Use case | Triggered by (entrypoint) | Ports used | Access patterns |
-|---|---|---|---|
-| `QueueCourtChecks` | `engine/orchestrator` | `CourtCheckQueue`, `CourtCatalogue` | none |
-| `CheckCourtAvailability` | `engine/worker` | `CourtCatalogue`, `BookingProviders`, `SlotRepository`, `Clock` | AP-01, AP-02, AP-03 |
-| `FindSubscribersForOpenedSlots` | `engine/stream-handler` | `SubscriptionRepository`, `UserNotificationQueue` | AP-04 |
-| `NotifyUser` | `engine/notifier` | `PreferencesRepository`, `SlotRepository`, `NotificationRepository`, `EmailSender`, `Clock` | AP-05, AP-06, AP-07, AP-08 |
-| `SyncSubscriptions` | `engine/subscription-sync` | `SubscriptionRepository` | AP-12, AP-13 |
-| `GetPreferences` | `api/get-preferences` | `PreferencesRepository` | AP-09 |
-| `SavePreferences` | `api/put-preferences` | `PreferencesRepository`, `Clock` | AP-10 |
-| `ListNotifications` | `api/list-notifications` | `NotificationRepository` | AP-11 |
+All eight are built. S02 wired the first two; the other six were built in S03 against the in-memory fakes, and the spec
+that adds each Lambda wires it (S06: `FindSubscribersForOpenedSlots`, `NotifyUser`; S07: the other four).
 
-`EmailComposer` is a pure application service. It turns `(user, slots)` into subject, text and HTML, and `NotifyUser`
-uses it. Rendering is kept apart from sending, so the email format can be tested without SES.
+| Use case | Triggered by (entrypoint) | Ports used | Access patterns | Returns |
+|---|---|---|---|---|
+| `QueueCourtChecks` | `engine/orchestrator` | `CourtCheckQueue` | none | `{ courtsQueued }` |
+| `CheckCourtAvailability` | `engine/worker` | `BookingProviders`, `SlotRepository` (AP-01 and AP-02 only until S05), `Clock` | AP-01, AP-02; AP-03 from S05 | `{ courtId, dates, slotsFetched, slotsWritten }` |
+| `FindSubscribersForOpenedSlots` | `engine/stream-handler` | `SubscriptionRepository`, `UserNotificationQueue` | AP-04 | `{ slotsOpened, keysQueried, usersQueued }` |
+| `NotifyUser` | `engine/notifier` | `PreferencesRepository`, `SlotRepository` (AP-06 only), `NotificationRepository`, `EmailSender`, `Clock`; uses `EmailComposer` | AP-05, AP-06, AP-07, AP-08 | `{ userId, outcome: "sent", slotCount, messageId, recorded }` or `{ userId, outcome: "skipped", reason, slotCount }` |
+| `SyncSubscriptions` | `engine/subscription-sync` | `SubscriptionRepository` | AP-12, AP-13 | `{ userId, added, removed }` |
+| `GetPreferences` | `api/get-preferences` | `PreferencesRepository` | AP-09 | `Preferences`; `NotFoundError` if never saved |
+| `SavePreferences` | `api/put-preferences` | `PreferencesRepository`, `Clock` (plus a `PreferencePolicy`) | AP-10 | the saved `Preferences` |
+| `ListNotifications` | `api/list-notifications` | `NotificationRepository` | AP-11 | `Page<Notification>`, `NOTIFICATIONS_PAGE_SIZE` 20 |
+
+How the S03 use cases behave:
+- **`FindSubscribersForOpenedSlots.execute(changes)`** takes one stream batch, keeps the changes where `opensSlot()`,
+  queries each distinct `CourtDayHour` once (in parallel), and enqueues the distinct users in one call, or makes no
+  call when nobody is subscribed.
+- **`NotifyUser.execute(userId)`** skips with `no-preferences` or `inactive` before any slot read. Otherwise it reads
+  AP-06 for every court × `LondonDate.today(now).next(7)` in parallel, keeps the slots `preferences.wants`, and skips
+  with `no-matching-slots`, or `already-notified` when the latest notification `coversSameSlotsAs` the set. Then it
+  sends, and records a `sent` notification after the send. `recorded: false` means `record` found a notification
+  with the same `sentAt`. Port errors propagate, so a failed record after a successful send can repeat the email on
+  retry, as `DATA_MODEL.md` AP-08 accepts.
+- **`SyncSubscriptions.execute(userId, current)`** reconciles `current?.subscriptionKeys() ?? []` (empty when paused
+  or deleted) against `keysFor(userId)` and calls `apply` only when there is something to add or remove. `current`
+  for another user is a `ValidationError`.
+- **`SavePreferences.execute(input)`** runs `Preferences.create(input, policy)` before any write, then
+  `save(preferences, clock.now())`.
+
+`EmailComposer` (`application/services/`) is a pure application service. `compose(recipient, slots)` turns a
+`Preferences` and its slots into an `OutgoingEmail` with subject, text and HTML, and `NotifyUser` uses it. Rendering
+is kept apart from sending, so the email format can be tested without SES. It groups slots by court (display name, or
+the court ID if the catalogue no longer has the court), orders them by date and start time, prints prices as `£x.yy`
+from pence and weekdays from a fixed English table (no `Intl` or locale call), and HTML-escapes every interpolated
+value, which the legacy notifier didn't. S03 built it with structural and escaping tests; S06 adds the golden-file
+test and owns the final wording.
 
 ### 5.2 Ports
 
@@ -191,7 +238,7 @@ classDiagram
     class PreferencesRepository {
         <<interface>>
         +get(userId) Preferences
-        +save(preferences) void
+        +save(preferences, at) void
     }
     note for PreferencesRepository "get: AP-05, AP-09 (null if none)\nsave: AP-10"
     class SubscriptionRepository {
@@ -212,8 +259,8 @@ classDiagram
     class NotificationRepository {
         <<interface>>
         +latestFor(userId) Notification
-        +record(notification) void
-        +listFor(userId, page) Page~Notification~
+        +record(notification) boolean
+        +listFor(userId, pageRequest) Page~Notification~
     }
     note for NotificationRepository "latestFor: AP-07 (null if none)\nrecord: AP-08\nlistFor: AP-11"
     class BookingProvider {
@@ -226,7 +273,7 @@ classDiagram
     }
     class EmailSender {
         <<interface>>
-        +send(email) MessageId
+        +send(email) string
     }
     class CourtCheckQueue {
         <<interface>>
@@ -253,6 +300,41 @@ Signatures that S02 fixed:
   adapter.
 - `SlotRepository.save(slot: CourtSlot, at: Date)`: `at` becomes the item's `updatedAt`, as in `close(slotId, at)`.
   The use case reads `clock.now()`, so repositories never read a clock.
+
+Signatures that S03 fixed (each port is one file in `application/ports/`):
+- "None" is `null`: `PreferencesRepository.get` and `NotificationRepository.latestFor` return `null` when there is
+  nothing stored.
+- `PreferencesRepository.save(preferences, at)`: `at` becomes `updatedAt` (and `createdAt` on the first save), so
+  this repository doesn't read a clock either.
+- `NotificationRepository.record(notification)` returns `boolean`: `false` when the user already has a notification
+  with the same `sentAt`, and nothing is written. A failed `attribute_not_exists` guard is a result, not an exception
+  (§6.2 rule 4), in the same way as `SlotRepository.close`.
+- `NotificationRepository.listFor(userId, { limit, cursor? })` returns `Page<Notification>` (`{ items, nextCursor }`,
+  newest first, `nextCursor` `null` on the last page). `PageRequest` and `Page<T>` live in `ports/Page.ts`; `limit` is
+  an integer 1–100 and the cursor is opaque. A malformed cursor, or one issued for another user, is a
+  `ValidationError` (§6.2 rule 6).
+- `SlotRepository.listOpenForCourtDay` (AP-06) returns open slots only, in any order. `close(slotId, at)` (AP-03)
+  returns `true` when an open stored slot was closed, and `false` with nothing written when the slot is missing or
+  already closed.
+- `SubscriptionRepository.userIdsFor` and `keysFor` return each value once, in any order. `apply(userId, add, remove)`
+  is idempotent, and a key in both lists is a `ValidationError`.
+- `EmailSender.send(email: OutgoingEmail)` resolves to the provider's message ID and throws when the email isn't
+  accepted. `OutgoingEmail` is `{ to, subject, text, html }`; the sender address is adapter configuration.
+- `UserNotificationQueue.enqueue(userIds)` sends one message per user. Its message contract `UserNotificationMessage`
+  (`{ userId }`, strict Zod) lives in the port file, like `CourtCheckMessage` (§7).
+
+**Transition until S04 and S05.** `SlotRepository` has its full AP-01/AP-02/AP-03/AP-06 shape, but the DynamoDB
+methods for AP-03 and AP-06 are S04's. Until then the code depends on only the methods it uses:
+- `DynamoSlotRepository` declares `implements Pick<SlotRepository, "listForCourtDay" | "save">`. S04 adds
+  `listOpenForCourtDay` and `close` and restores `implements SlotRepository`.
+- `CheckCourtAvailability` takes `Pick<SlotRepository, "listForCourtDay" | "save">` and ignores the detector's
+  `toClose`, so the deployed worker writes only new or changed open slots, as in S02. S05 adds `"close"` and applies
+  `toClose` (AP-03), which also needs `dynamodb:UpdateItem` on the worker.
+- `NotifyUser` takes `Pick<SlotRepository, "listOpenForCourtDay">`, because the notifier never writes slots. Any full
+  `SlotRepository` fits, so S06 can pass `DynamoSlotRepository` once S04 has added AP-06.
+- The slot contract suite's DynamoDB Local run passes `patterns: ["AP-01", "AP-02"]` (§9). S04 drops the option.
+
+No compiled code calls a slot repository method the deployed adapter lacks.
 
 `BookingProvider` came from `legacy/lambda/types/booking-provider.ts`. It now lives in `application/ports` and returns
 domain `CourtSlot`s instead of `NormalizedSlot`.
@@ -350,8 +432,10 @@ Entrypoints call `decodeSlotChange(record)` or `decodePreferencesChange(record)`
 
 ### 6.4 Sketch
 
-The full target shape, including the parts later specs add (AP-03 and `toClose` in S05, AP-06 in S06). S02 built the
-AP-01/AP-02 subset; where a sketch and the code under `backend/src` differ, the code is authoritative.
+The full target shape, including the parts later specs add (AP-03 and AP-06 in `DynamoSlotRepository` in S04, the
+worker applying `toClose` in S05). S02 built the AP-01/AP-02 subset and S03 widened the port to the shape below (§5.2
+describes the transitional `Pick` types); where a sketch and the code under `backend/src` differ, the code is
+authoritative.
 
 ```ts
 // application/ports/SlotRepository.ts
@@ -514,7 +598,8 @@ A source-scan test in `backend/test/unit/architecture/entrypoint-layout.test.ts`
 **Queue message contracts live next to their ports.** A queue message's Zod schema and inferred type are exported
 from the port file, for example `CourtCheckMessage` in `application/ports/CourtCheckQueue.ts`. The SQS adapter encodes
 with it and the consuming entrypoint decodes with it, so producer and consumer share one definition and the
-entrypoint never imports `adapters/sqs`. Later queues follow the same pattern.
+entrypoint never imports `adapters/sqs`. `UserNotificationMessage` in `application/ports/UserNotificationQueue.ts`
+(S03) follows the same pattern.
 
 **Only entrypoints log.** Use cases return result objects (for example `{ courtId, dates, slotsFetched,
 slotsWritten }`) and the handler logs them; domain, application and adapters never log. Every handler calls
@@ -545,7 +630,7 @@ tennis_app/
 ├── package-lock.json             # the one committed lockfile; NodejsFunction bundles from it
 ├── tsconfig.base.json            # strict, ES2022, NodeNext, shared by every workspace
 ├── eslint.config.mjs             # typescript-eslint everywhere, eslint-plugin-awscdk in infrastructure/
-├── jest.config.mjs               # Jest projects: unit, integration
+├── jest.config.mjs               # Jest projects: unit, integration; coverage collection and the domain threshold (§9)
 ├── .dependency-cruiser.cjs       # enforces the layer dependency rule
 ├── scripts/
 │   ├── verify.ts                 # npm run verify (AGENTIC_WORKFLOW.md §3)
@@ -560,8 +645,8 @@ tennis_app/
 │   ├── tsconfig.json
 │   ├── src/
 │   │   ├── domain/
-│   │   │   ├── courts/           # CourtId, CourtCatalogue
-│   │   │   ├── slots/            # CourtSlot, SlotId, SlotChangeDetector
+│   │   │   ├── courts/           # CourtId, Court, CourtCatalogue, courts.ts (COURTS)
+│   │   │   ├── slots/            # CourtSlot, SlotId, SlotChange, SlotChangeDetector
 │   │   │   ├── preferences/      # Preferences, DayTimeWindow, CourtDayHour, SubscriptionPlan
 │   │   │   ├── notifications/    # Notification
 │   │   │   └── shared/           # LondonDate, UserId, errors
@@ -595,8 +680,8 @@ tennis_app/
 │   └── test/
 │       ├── unit/                          # mirrors src/domain and src/application
 │       ├── integration/                   # repositories against DynamoDB Local
-│       ├── contract/                      # one suite run against both fake and Dynamo repositories
-│       ├── fakes/                         # InMemory*Repository, FakeEmailSender, FixedClock
+│       ├── contract/                      # one suite per repository port, run against both fake and Dynamo repositories
+│       ├── fakes/                         # InMemory*Repository, Recording* queues, sender and log sink, FakeBookingProvider, FixedClock
 │       └── fixtures/                      # sample SQS, stream and HTTP API events; provider API responses
 │
 ├── packages/
@@ -646,6 +731,11 @@ Infrastructure is planned in [`INFRASTRUCTURE.md`](./INFRASTRUCTURE.md):
   `entrypoints` may import the stream decoders in `adapters/dynamodb/streams/` (§6.3).
 - `no-circular`: no circular imports anywhere in `backend/src`.
 
+These rules would still let a domain file import `zod`, a `node:` module or any other package. The stricter rule that
+the domain imports only the domain (§4) is a source-scan test, `backend/test/unit/architecture/domain-imports.test.ts`
+(S03), rather than another dependency-cruiser rule. It counts value and type imports, `export … from`, `require()` and
+`import()`.
+
 **Environment access** is enforced by ESLint rather than dependency-cruiser, because it is a property read, not an
 import: `eslint.config.mjs` sets `no-restricted-properties` (`process.env`) to `error` for `backend/src/**`, with the
 whole `backend/src/config/**` folder exempt. So `config/` is the only code that reads `process.env`; composition
@@ -667,13 +757,14 @@ function. dependency-cruiser is ESM-only, so the tests run it in a child process
 |---|---|---|---|
 | Domain unit | Value objects, entities, `SlotChangeDetector`, `Preferences.subscriptionKeys()`, `LondonDate` around clock changes | Plain Jest, no mocks | ms |
 | Use case unit | Each use case's orchestration and edge cases (empty preferences, provider error, duplicate notification) | Jest with in-memory fakes from `test/fakes`, not SDK mocks | ms |
-| Property | Rules that must hold for every input: `LondonDate` stepping, `SlotChangeDetector.diff`, key and mapper round trips, stream decoding, Better parsing, both use cases | fast-check, in `*.property.test.ts` files next to the example tests | ms to seconds |
-| Repository contract | The behaviour every implementation of a port must have, for example "`close` returns false when already closed" | One shared suite (`test/contract/slotRepository.contract.ts`), run against the in-memory fake in the unit project and against `DynamoSlotRepository` on DynamoDB Local in the integration project, so the fakes stay faithful | seconds |
+| Property | Rules that must hold for every input: `LondonDate` stepping and weekdays, `DayTimeWindow.contains`, `wants` agreeing with `subscriptionKeys()`, key expansion, preference validation, `SubscriptionPlan.reconcile`, `SlotChangeDetector.diff` (`toWrite` and `toClose`), `Notification` dedupe, key and mapper round trips, stream decoding, Better parsing, the two S02 use cases, `FindSubscribersForOpenedSlots`, `NotifyUser`, `SyncSubscriptions`, `EmailComposer` escaping | fast-check, in `*.property.test.ts` files next to the example tests. Shared generators in `test/unit/domain/arbitraries.ts` and `test/unit/domain/preferences/arbitraries.ts` | ms to seconds |
+| Repository contract | The behaviour every implementation of a port must have, for example "`close` returns false when already closed" | One shared suite per repository port in `test/contract/` (`slotRepository`, `preferencesRepository`, `subscriptionRepository`, `notificationRepository`), each with example cases and one model-based property. Each runs against its in-memory fake in the unit project; S04 runs the same suites against the DynamoDB repositories on DynamoDB Local in the integration project, as `DynamoSlotRepository` already does, so the fakes stay faithful | seconds |
 | Repository integration | Real key conditions, condition expressions, pagination, GSI queries | DynamoDB Local in Docker. The table is created from `test/fixtures/tables/court-availability.json`, which `DataTables.test.ts` compares with the CDK table. | seconds |
 | Adapter error paths | `UnprocessedItems` retries, throttling, SES failures | A real SDK client with fake credentials and endpoint `http://127.0.0.1:9`, whose `send` is replaced by a recorder that answers with scripted replies. No `aws-sdk-client-mock`. | ms |
 | Booking provider adapters | Parsing provider responses and HTTP errors | Response bodies in `test/fixtures/better/` (one folder per provider), served through the injected `fetch`. `forbidLiveFetch()` fails any test that reaches `globalThis.fetch`. | ms |
 | Entrypoint | Event parsing, auth claims, status mapping, batch-failure reporting | Fixture events, use cases replaced with fakes | ms |
-| Architecture | Layer rules (§8) and the entrypoint layout (§7) | dependency-cruiser against deliberate violations in `test/fixtures/layers/`; TypeScript source scans in `entrypoint-layout.test.ts` | seconds |
+| Architecture | Layer rules (§8), domain purity (§4) and the entrypoint layout (§7) | dependency-cruiser against deliberate violations in `test/fixtures/layers/`; TypeScript source scans in `domain-imports.test.ts` and `entrypoint-layout.test.ts` | seconds |
+| Coverage | Every line, function and statement of `backend/src/domain/`, and at least 95 % of its branches | Jest `collectCoverageFrom` (`backend/src/domain/**`, `backend/src/application/**`) and a `coverageThreshold` for `./backend/src/domain/` in `jest.config.mjs`; the `verify` `unit` step runs `jest --selectProjects unit --coverage`, so a drop fails `verify`. `application/` is reported with no threshold. | part of the unit run |
 | Infrastructure | Resources, IAM least privilege, stream filters, DLQs | `aws-cdk-lib/assertions` (project rule) | seconds |
 | Bundles | Each Lambda bundle loads as Lambda loads it | `infrastructure/test/bundles.test.ts` builds the bundles with esbuild and imports each `index.mjs` in a child Node process run with `--permission` and no `--allow-net`, so any network call fails | seconds |
 
@@ -692,6 +783,25 @@ Notes on how S02 set these up:
 - **Better fixtures:** `times-highbury-tennis-2026-11-12.json` (from the HAR) and `times-not-viewable-422.json` (a
   live 422 for an unreleased date) are recorded responses. The other Better fixtures are hand-written edge cases.
 
+Notes on how S03 set these up:
+- **Contract suite options.** Each suite is exported as a function taking the implementation's name and a factory,
+  plus options. Every suite accepts `propertyRuns` (default 100), so the DynamoDB Local run can use fewer runs (25 for
+  the slot suite). The slot suite also accepts `patterns`, a list of `"AP-01" | "AP-02" | "AP-03" | "AP-06"` that
+  defaults to all four; AP-01 and AP-02 can't be left out, because every case seeds with `save` and reads back with
+  `listForCourtDay`. The AP-03 and AP-06 cases and property operations run only when their pattern is listed. Until
+  S04, `dynamoSlotRepository.test.ts` passes `patterns: ["AP-01", "AP-02"]`, and the suite's overloads accept a
+  `Pick<SlotRepository, "listForCourtDay" | "save">` factory only with that list.
+- **Fresh IDs per case.** Every contract case and property run uses fresh court IDs or user IDs, so S04 can share one
+  DynamoDB Local table across the cases of a suite.
+- **Shared journal.** Every fake takes an optional `journal` array and pushes one entry per call at call time, so a
+  use-case test can assert call order across ports (for example `NotifyUser` sends before it records). Port failures
+  are injected by subclassing a fake, not with mocks.
+- **Legacy matching tests** from `legacy/lambda/tests/userStore.test.ts` are ported into the `DayTimeWindow` and
+  `Preferences` tests, each with a `// ported from legacy userStore.test.ts: "<case name>"` comment (§10).
+- **Time zone and locale independence** of `EmailComposer` is checked in child processes started with other `TZ`,
+  `LC_ALL` and `LANG` values, because Jest gives each test file a copy of `process.env`, so setting `TZ` inside a test
+  doesn't change the process's zone.
+
 This matches the project rules (unit tests for business logic, CDK assertion tests, edge cases) and AWS's advice that
 hexagonal architecture is what makes test-driven development practical: you can test the domain without writing adapters.
 
@@ -708,10 +818,10 @@ Since S01 the current code lives under `legacy/`: the `lambda/` paths below are 
 | `src/providers/betterProvider.ts`, `src/betterClient.ts`, `types/better-api.ts` | `adapters/booking-providers/better/` | API response types stay in the adapter |
 | `src/providers/clubsparkProvider.ts`, `src/clubsparkClient.ts`, `types/clubspark-api.ts` | `adapters/booking-providers/clubspark/` | |
 | `types/court-ids.ts`, `src/config.ts` (`COURT_CONFIGS`) | `domain/courts/` | Environment config separates out into `config/` |
-| `src/userStore.ts` (matching logic) | `domain/preferences/` (`Preferences.wants`, `DayTimeWindow.contains`) | Its DynamoDB code is replaced by repositories |
-| `src/worker.ts` | `entrypoints/engine/worker.ts` + `CheckCourtAvailability` + `SlotChangeDetector` + `DynamoSlotRepository` | |
-| `src/stream-handler.ts` | `entrypoints/engine/stream-handler.ts` + `FindSubscribersForOpenedSlots` | The scan is replaced by AP-04 |
-| `src/notifier.ts` | `entrypoints/engine/notifier.ts` + `NotifyUser` + `EmailComposer` + `SesEmailSender` | |
+| `src/userStore.ts` (matching logic) | `domain/preferences/` (`Preferences.wants`, `DayTimeWindow.contains`) | Ported in S03 with its 12 `tests/userStore.test.ts` cases. The exclusive `hourEnd` rule is kept; the two cases that expected Sunday 14:00 to match a window ending at 14 were stale (the README records the fix to exclusive) and were ported with corrected expectations. The two "empty array" cases became `create` rejections, since empty courts or windows are no longer allowed. Its DynamoDB code is replaced by repositories. |
+| `src/worker.ts` | `entrypoints/engine/worker.ts` + `CheckCourtAvailability` + `SlotChangeDetector` + `DynamoSlotRepository` | The "stored open slot missing from the response" comparison is `SlotChangeDetector`'s `toClose` (S03); the worker applies it in S05 |
+| `src/stream-handler.ts` | `entrypoints/engine/stream-handler.ts` + `FindSubscribersForOpenedSlots` | The scan is replaced by AP-04. `FindSubscribersForOpenedSlots` built in S03; S06 wires it into the stream handler |
+| `src/notifier.ts` | `entrypoints/engine/notifier.ts` + `NotifyUser` + `EmailComposer` + `SesEmailSender` | `NotifyUser` and `EmailComposer` built in S03 (the legacy email layout, plus a text part and HTML escaping); S06 adds the entrypoint, `SesEmailSender` and the email golden file |
 | `src/orchestrator.ts` | `entrypoints/engine/orchestrator.ts` + `QueueCourtChecks` | |
 | `types/state.ts` | `adapters/dynamodb/court-availability/CourtAvailabilityItem.ts` | Legacy fields dropped (`DATA_MODEL.md` §7) |
 | `src/index.ts`, `src/checker.ts`, `src/stateDiffer.ts` | delete | The legacy single-Lambda path. `index.ts` already says it's replaced. |

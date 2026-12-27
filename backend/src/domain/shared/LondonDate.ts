@@ -10,6 +10,14 @@ const LONDON_PARTS: Intl.DateTimeFormat = new Intl.DateTimeFormat("en-GB", {
   day: "2-digit",
 });
 
+/** 0 = Sunday … 6 = Saturday (DATA_MODEL.md conventions, and JavaScript's getUTCDay order). */
+export type DayOfWeek = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+
+/** True exactly for the integers 0 to 6. */
+export function isDayOfWeek(value: number): value is DayOfWeek {
+  return Number.isInteger(value) && value >= 0 && value <= 6;
+}
+
 /**
  * A calendar date in Europe/London. It holds no time or zone: once the London date of an instant is known, date
  * arithmetic is plain calendar arithmetic, which is why it is done in UTC below (UTC has no 23- or 25-hour days).
@@ -19,7 +27,7 @@ export class LondonDate {
     private readonly year: number,
     private readonly month: number,
     private readonly day: number,
-  ) {}
+  ) { }
 
   /** Strict YYYY-MM-DD that exists in the calendar. Throws ValidationError otherwise. */
   static parse(value: string): LondonDate {
@@ -64,6 +72,15 @@ export class LondonDate {
     }
     // Date normalises an out-of-range day into the right month and year.
     return LondonDate.fromUtc(utcDate(this.year, this.month, this.day + n));
+  }
+
+  /**
+   * The weekday of this calendar date. Calendar arithmetic in UTC on the stored year, month and day, with no time
+   * zone lookup, so a clock change can't move it (D5).
+   */
+  dayOfWeek(): DayOfWeek {
+    // getUTCDay is 0–6 for any valid Date, and every LondonDate is a valid calendar date, so the cast can't lie.
+    return utcDate(this.year, this.month, this.day).getUTCDay() as DayOfWeek;
   }
 
   equals(other: LondonDate): boolean {

@@ -1,7 +1,7 @@
 // LondonDate replaces the legacy worker's UTC-date bug, so the `today` cases sit on the instants where the UTC and
 // London calendar dates differ: the hour after London midnight in BST, and both 2026 clock changes
 // (29 March 01:00 UTC to BST, 25 October 01:00 UTC back to GMT).
-import { LondonDate } from "../../../../src/domain/shared/LondonDate";
+import { type DayOfWeek, isDayOfWeek, LondonDate } from "../../../../src/domain/shared/LondonDate";
 import { ValidationError } from "../../../../src/domain/shared/errors";
 
 function dates(values: readonly LondonDate[]): string[] {
@@ -121,4 +121,75 @@ describe("LondonDate equality", () => {
     expect(LondonDate.parse("2026-11-12").equals(LondonDate.parse("2026-11-13"))).toBe(false);
     expect(LondonDate.today(new Date("2026-07-15T23:30:00.000Z")).equals(LondonDate.parse("2026-07-16"))).toBe(true);
   });
+});
+
+// S03 criteria are prefixed "S03" because the S02 cases above use S02's requirement numbers.
+// The UK clock-change Sundays (S03 glossary Clock_Change_Sundays): matching must give them weekday 0 like any Sunday.
+const CLOCK_CHANGE_SUNDAYS: readonly string[] = ["2026-03-29", "2026-10-25", "2027-03-28", "2027-10-31"];
+
+describe("S03 R1.1 LondonDate.dayOfWeek is 0 for Sunday to 6 for Saturday", () => {
+  // The legacy test dates (2026-11-13 to 16) and the DATA_MODEL.md example slot date (2026-12-27).
+  it.each([
+    ["2026-12-27", 0],
+    ["2026-11-13", 5],
+    ["2026-11-14", 6],
+    ["2026-11-15", 0],
+    ["2026-11-16", 1],
+  ] as const)("%s is day %i", (value: string, expected: DayOfWeek) => {
+    expect(LondonDate.parse(value).dayOfWeek()).toBe(expected);
+  });
+});
+
+describe("S03 R1.2 LondonDate.dayOfWeek is 0 on every clock-change Sunday", () => {
+  it.each(CLOCK_CHANGE_SUNDAYS)("%s is day 0", (value: string) => {
+    expect(LondonDate.parse(value).dayOfWeek()).toBe(0);
+  });
+
+  // The weekday comes from the calendar date alone, so a date reached by arithmetic across a change agrees.
+  it.each(CLOCK_CHANGE_SUNDAYS)("the day after %s is day 1", (value: string) => {
+    expect(LondonDate.parse(value).plusDays(1).dayOfWeek()).toBe(1);
+  });
+});
+
+describe("S03 R1.4 LondonDate.today at 00:30 London on a clock-change Sunday is that Sunday", () => {
+  // 00:30 London is 00:30 UTC in GMT (spring changes happen at 01:00 UTC, after it) and 23:30 UTC the evening before
+  // in BST (autumn changes), so the UTC date is the Saturday in autumn.
+  it.each([
+    ["2026-03-29T00:30:00.000Z", "2026-03-29"],
+    ["2026-10-24T23:30:00.000Z", "2026-10-25"],
+    ["2027-03-28T00:30:00.000Z", "2027-03-28"],
+    ["2027-10-30T23:30:00.000Z", "2027-10-31"],
+  ] as const)("%s is %s, day 0", (instant: string, expected: string) => {
+    const today: LondonDate = LondonDate.today(new Date(instant));
+    expect(today.toString()).toBe(expected);
+    expect(today.dayOfWeek()).toBe(0);
+  });
+});
+
+describe("S03 R1.5 isDayOfWeek is true exactly for the integers 0 to 6", () => {
+  it.each([0, 1, 2, 3, 4, 5, 6])("accepts %p", (value: number) => {
+    expect(isDayOfWeek(value)).toBe(true);
+  });
+
+  it.each([-1, 7, 1.5, Number.NaN, Number.POSITIVE_INFINITY])("rejects %p", (value: number) => {
+    expect(isDayOfWeek(value)).toBe(false);
+  });
+});
+
+// S03 D23: the domain coverage threshold showed that no test reached the S02 argument checks in next and plusDays.
+describe("S03 D23 LondonDate.next and plusDays reject a bad day count", () => {
+  const date: LondonDate = LondonDate.parse("2026-11-12");
+
+  it.each([0, -1, 1.5, Number.NaN])("next(%p) throws a ValidationError naming n", (n: number) => {
+    expect(() => date.next(n)).toThrow(ValidationError);
+    expect(() => date.next(n)).toThrow(`got ${n}`);
+  });
+
+  it.each([0.5, -1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    "plusDays(%p) throws a ValidationError naming n",
+    (n: number) => {
+      expect(() => date.plusDays(n)).toThrow(ValidationError);
+      expect(() => date.plusDays(n)).toThrow(`got ${n}`);
+    },
+  );
 });
