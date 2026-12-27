@@ -1,14 +1,11 @@
-import type { AttributeValue as SdkAttributeValue } from "@aws-sdk/client-dynamodb";
-import { unmarshall } from "@aws-sdk/util-dynamodb";
-import type { AttributeValue, DynamoDBRecord, StreamRecord } from "aws-lambda";
+import type { DynamoDBRecord, StreamRecord } from "aws-lambda";
 
 import { ValidationError } from "../../../domain/shared/errors";
-import type { CourtSlot } from "../../../domain/slots/CourtSlot";
 import { SlotChange } from "../../../domain/slots/SlotChange";
 import { toDomain } from "../court-availability/courtAvailabilityMapper";
+import { decodeImage, describeKey } from "./streamImage";
 
-type Image = Record<string, AttributeValue>;
-type ImageName = "NewImage" | "OldImage";
+const KEY_NAMES: readonly string[] = ["courtDate", "startTime"];
 
 /**
  * The slot change a CourtAvailability stream record describes (SOFTWARE_ARCHITECTURE.md §6.3). Images are decoded
@@ -29,56 +26,19 @@ export function decodeSlotChange(record: DynamoDBRecord): SlotChange | null {
   if (stream === undefined) {
     throw new ValidationError(`Stream record ${String(record.eventID)} (${String(eventName)}) has no dynamodb section`);
   }
-  const key: string = describeKey(stream.Keys);
+  const key: string = describeKey(stream.Keys, KEY_NAMES);
 
   switch (eventName) {
     case "INSERT":
-      return new SlotChange(undefined, decodeImage(stream.NewImage, "NewImage", key));
+      return new SlotChange(undefined, decodeImage(stream.NewImage, "NewImage", key, toDomain));
     case "MODIFY":
       // A MODIFY without OldImage only happens with a stream view type other than NEW_AND_OLD_IMAGES. Treating it as
       // "no before" would report every modified open slot as an opening, so it fails loudly instead.
-      return new SlotChange(decodeImage(stream.OldImage, "OldImage", key), decodeImage(stream.NewImage, "NewImage", key));
+      return new SlotChange(
+        decodeImage(stream.OldImage, "OldImage", key, toDomain),
+        decodeImage(stream.NewImage, "NewImage", key, toDomain),
+      );
     default:
       throw new ValidationError(`Stream record ${key} has unsupported eventName ${JSON.stringify(eventName)}`);
   }
-}
-
-function decodeImage(image: Image | undefined, name: ImageName, key: string): CourtSlot {
-  if (image === undefined) {
-    throw new ValidationError(`Stream record ${key} has no ${name}`);
-  }
-  try {
-    return toDomain(toPlainObject(image));
-  } catch (error: unknown) {
-    if (error instanceof ValidationError) {
-      throw new ValidationError(`Stream record ${key} has an invalid ${name}: ${error.message}`, error.details);
-    }
-    throw error;
-  }
-}
-
-/** DynamoDB JSON → a plain object. unmarshall's own errors (for example a malformed attribute value or a number too
- *  large for a double) become ValidationErrors, so a bad record is reported on its own instead of failing the batch. */
-function toPlainObject(image: Image): Record<string, unknown> {
-  try {
-    // @types/aws-lambda and the SDK type the same wire format separately (an interface of optional members vs a
-    // tagged union), so the image is re-typed; the values are what DynamoDB Streams delivers.
-    return unmarshall(image as unknown as Record<string, SdkAttributeValue>);
-  } catch (error: unknown) {
-    const message: string = error instanceof Error ? error.message : String(error);
-    throw new ValidationError(`cannot unmarshall image: ${message}`, [message]);
-  }
-}
-
-/** The record's key from dynamodb.Keys, which every view type carries, so a record without images can still be found
- *  in the table. */
-function describeKey(keys: Image | undefined): string {
-  if (keys === undefined) return "(no Keys)";
-  let key: Record<string, unknown>;
-  try {
-    key = toPlainObject(keys);
-  } catch {
-    return "(unreadable Keys)";
-  }
-  return `courtDate=${JSON.stringify(key["courtDate"])} startTime=${JSON.stringify(key["startTime"])}`;
 }

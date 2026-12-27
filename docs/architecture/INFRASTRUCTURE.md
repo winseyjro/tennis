@@ -2,7 +2,8 @@
 
 > **Status:** partly built. S01 (`01-foundation`) built the project setup (§3), the empty stacks (§2), `TennisFunction`
 > (§5), cdk-nag and `RequireRetention` (§8). S02 (`02-walking-skeleton`) built the CourtAvailability table in
-> `DataTables` (§6.1) and the polling path of `NotificationEngine` (§6.4, §7), and deployed both to dev (§10). Each
+> `DataTables` (§6.1) and the polling path of `NotificationEngine` (§6.4, §7), and deployed both to dev (§10). S04
+> (`04-persistence-adapters`) added the other three tables to `DataTables` and deployed them to dev (§6.1, §10). Each
 > section marks what is built; everything else is still the proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where),
@@ -87,6 +88,11 @@ So after anything replaces a table, redeploy the App stack straight away. `build
 removes every reference. (`addDependency` is deprecated in aws-cdk-lib 2.279.0.) `app.test.ts` checks that each App
 stack depends on its own Stateful stack only.
 
+**As built (S04).** `StatefulTables` exposes all four tables as `ITableV2`: `courtAvailability`, `userPreferences`,
+`courtSubscription` and `notificationHistory`. AppStack still reads only `courtAvailability`, so the three new tables
+add no output to the Stateful stack and no reference to the App stack. Each one gets its outputs when S06 or S07
+first passes it to a construct.
+
 **Environments.** Each stage has `env: { account, region }` written explicitly in `infrastructure/lib/config.ts`.
 Using `CDK_DEFAULT_*` makes the synthesised template depend on whoever runs it, which CDK guidance says not to do for
 production. Only `bin/app.ts` imports config values and passes them to `buildApp()` in `lib/app.ts`; files under
@@ -135,15 +141,18 @@ environment variables set from `table.tableName` and `queue.queueUrl`.
 | Cognito user pool | RETAIN | true | n/a | Accounts can't be recreated |
 | UserPreferences | RETAIN | true | on | Only table holding data users typed in |
 | CourtSubscription | RETAIN | true | off | Can be rebuilt from UserPreferences, but rebuilding is a chore |
-| NotificationHistory | RETAIN | true | off | 90-day log |
+| NotificationHistory | RETAIN | true | off | 90-day log. Losing it at worst sends each user one repeat email, so PITR stays off (DATA_MODEL.md §8 Q3, answered in S04). |
 | CourtAvailability | RETAIN | true | off | Rebuilt by the next poll. Kept anyway, because recreating it changes the stream ARN and orphans the event source mapping. |
 | Log groups | DESTROY | n/a | n/a | Retention-limited anyway |
 | Web bucket | DESTROY + `autoDeleteObjects` | n/a | n/a | Rebuilt from git on every deploy |
 | Queues, topics, schedules | default (DESTROY) | n/a | n/a | No durable state |
 
-In the dev stage (`retainData: false`), every row uses DESTROY with no deletion protection. The CourtAvailability
-row is built (S02): `DataTables` keys both settings off `retainData`, not the stage name, and `DataTables.test.ts`
-checks all four combinations.
+In the dev stage (`retainData: false`), every row uses DESTROY with no deletion protection. The four table rows are
+built: CourtAvailability in S02, the other three in S04. `DataTables` keys `removalPolicy` and `deletionProtection`
+off `retainData`, not the stage name, and `DataTables.test.ts` checks all four `retainData`/stage combinations for
+each table. PITR doesn't follow `retainData`: it is on for UserPreferences in every stage, dev included (a table of a
+few KB costs under a cent a month, and one setting keeps dev a faithful test of prod), and off for the other three in
+every stage (S04 design D10).
 
 ---
 
@@ -178,7 +187,7 @@ infrastructure/
 │   │   └── AccountStack.ts            # CostGuardrails
 │   ├── constructs/
 │   │   ├── TennisFunction.ts          # shared Lambda defaults (§5)
-│   │   ├── DataTables.ts              # four TableV2s (§6.1); S02 built CourtAvailability
+│   │   ├── DataTables.ts              # four TableV2s (§6.1); S02 built CourtAvailability, S04 the other three
 │   │   ├── UserAuth.ts                # user pool + SPA client (§6.2)
 │   │   ├── PreferencesApi.ts          # HttpApi, authorizer, stage, three API functions (§6.3)
 │   │   ├── NotificationEngine.ts      # schedules, queues, five engine functions, event sources (§6.4); S02 built the polling path
@@ -194,8 +203,9 @@ infrastructure/
 The wiring sits in `lib/app.ts` rather than in `bin/app.ts`, so the tests build exactly the app that `cdk synth`
 produces. S01 built `config.ts`, `app.ts`, the three stacks (then empty), `TennisFunction` and `RequireRetention`.
 S02 added `DataTables` (CourtAvailability only) to `StatefulStack` and `NotificationEngine` (one schedule, four
-queues, the orchestrator, worker and stream-handler) to `AppStack`; `AccountStack` is still empty. The other
-constructs arrive with the specs that use them.
+queues, the orchestrator, worker and stream-handler) to `AppStack`; `AccountStack` is still empty. S04 added
+UserPreferences, CourtSubscription and NotificationHistory to `DataTables`. The other constructs arrive with the
+specs that use them.
 
 Each construct takes its dependencies as typed, readonly props and exposes only what other constructs need, for
 example `DataTables.userPreferences: ITableV2` and `EmailSending.grantSend(fn)`. Function permissions are granted
@@ -297,23 +307,38 @@ All tables: `deletionProtection: config.retainData` and no `tableName`.
 - **Not enabled:** Contributor Insights (a fixed monthly charge per rule) and Standard-IA (only pays off when storage
   is the main cost).
 
-**As built (S02): CourtAvailability only.** `DataTables` (construct ID `DataTables` in `StatefulStack`) creates the
-`CourtAvailability` `TableV2` with the row above and nothing else. Billing, encryption, table class and PITR stay at
-the `TableV2` defaults: on-demand, AWS-owned key, Standard, PITR off in every stage.
+**As built (S02, S04): all four tables.** `DataTables` (construct ID `DataTables` in `StatefulStack`) creates four
+`TableV2`s with the rows above and nothing else. S02 built CourtAvailability; S04 added the other three without
+changing it. Billing, encryption and table class stay at the `TableV2` defaults: on-demand, AWS-owned key, Standard.
+No table sets `tableName`.
 
-- **Resource type and logical ID:** `TableV2` synthesises `AWS::DynamoDB::GlobalTable` with one replica in the stack
-  region (§12 item 10). The logical ID is `DataTablesCourtAvailabilityDAB38167` in both Stateful stacks, because the
-  stack name isn't part of it. `DataTables.test.ts` and `app.test.ts` lock it.
-- **Retention:** prod has `DeletionPolicy` and `UpdateReplacePolicy` `Retain` and `DeletionProtectionEnabled: true`.
-  Dev has `Delete`/`Delete` and protection off.
-- **Key schema:** `DataTables.test.ts` checks that the key schema, attribute definitions and stream view type equal
-  `backend/test/fixtures/tables/court-availability.json`, the file the DynamoDB Local integration tests create their
-  tables from, so the two can't drift.
-- **cdk-nag:** the table carries an `AwsSolutions-DDB3` acknowledgement with a reason (§8). cdk-nag 3.1.0's DDB3 rule
-  only checks `CfnTable`, so it never fires on the `CfnGlobalTable` that `TableV2` emits. The acknowledgement is kept
-  because acknowledging a rule that doesn't fire adds nothing under `--strict`, and it stays correct if a later
-  cdk-nag release checks global tables.
-- The other three tables arrive in S04.
+| Construct ID | Logical ID (both Stateful stacks) | Stream | GSI | TTL | PITR | Built in |
+|---|---|---|---|---|---|---|
+| `CourtAvailability` | `DataTablesCourtAvailabilityDAB38167` | `NEW_AND_OLD_IMAGES` | none | `ttl` | off | S02 |
+| `UserPreferences` | `DataTablesUserPreferencesE5A02176` | `NEW_AND_OLD_IMAGES` | none | none | **on**, every stage | S04 |
+| `CourtSubscription` | `DataTablesCourtSubscriptionC9E73F90` | none | `SubscriptionsByUser` (`userId` HASH, `courtDayHour` RANGE, `KEYS_ONLY`) | none | off | S04 |
+| `NotificationHistory` | `DataTablesNotificationHistory5A18C1D8` | none | none | `ttl` | off | S04 |
+
+- **Resource type and logical IDs:** `TableV2` synthesises `AWS::DynamoDB::GlobalTable` with one replica in the
+  stack region (§12 item 10). The logical IDs are the same in both Stateful stacks, because the stack name isn't part
+  of them. The three S04 IDs were captured from the first synthesis (aws-cdk-lib 2.279.0). `DataTables.test.ts` and
+  `app.test.ts` lock all four, and `app.test.ts` checks that each Stateful stack's global tables are exactly these.
+- **Retention:** prod has `DeletionPolicy` and `UpdateReplacePolicy` `Retain` and `DeletionProtectionEnabled: true`
+  on every table. Dev has `Delete`/`Delete` and protection off (§2).
+- **PITR:** on for UserPreferences in every stage, because it is the only table holding data nobody can rebuild.
+  Off for the other three: CourtAvailability is rebuilt by the next poll, CourtSubscription by subscription-sync
+  from UserPreferences, and NotificationHistory is a 90-day log (§2).
+- **Key schema:** `DataTables.test.ts` checks that each table's key schema, attribute definitions, stream view type
+  and GSIs equal its fixture in `backend/test/fixtures/tables/` (`court-availability.json`, `user-preferences.json`,
+  `court-subscription.json`, `notification-history.json`). The DynamoDB Local integration tests create their tables
+  from the same files, so the two can't drift. The GSI name the adapter queries comes from
+  `courtSubscriptionKeys.ts`.
+- **cdk-nag:** the three PITR-off tables each carry an `AwsSolutions-DDB3` acknowledgement with a reason (§8), and
+  UserPreferences carries none. cdk-nag 3.1.0's DDB3 rule only checks `CfnTable`, so it never fires on the
+  `CfnGlobalTable` that `TableV2` emits. The acknowledgements are kept because acknowledging a rule that doesn't fire
+  adds nothing under `--strict`, and they stay correct if a later cdk-nag release checks global tables.
+- **Not wired yet:** no Lambda reads or writes the three S04 tables. They have no IAM grant, environment variable or
+  event source mapping; S06 and S07 add those (§7, §12 item 12).
 
 ### 6.2 UserAuth (StatefulStack)
 
@@ -670,7 +695,7 @@ per event after its 30-day trial, so its cost is unpredictable against a £5 cap
 | COG8 | Cognito Plus plan | Suppress: Plus has no free tier |
 | APIG1 | API access logging | **Comply** (§6.3) |
 | APIG4 / COG4 | Authorization on routes | **Comply** (default authorizer). Check how HTTP API JWT routes are evaluated **(verify)**. |
-| DDB3 | PITR | Comply on UserPreferences. Suppress on the other three, which can be rebuilt or are short-lived logs. S02 acknowledges it on CourtAvailability, although cdk-nag 3.1.0 doesn't check `CfnGlobalTable` (§6.1). |
+| DDB3 | PITR | Comply on UserPreferences. Suppress on the other three, which can be rebuilt or are short-lived logs. Built: acknowledged on CourtAvailability (S02), CourtSubscription and NotificationHistory (S04), although cdk-nag 3.1.0 doesn't check `CfnGlobalTable` (§6.1). |
 | IAM4 | AWS-managed policy (`AWSLambdaBasicExecutionRole`) | Suppress (decided). `TennisFunction` acknowledges `AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]` on its role: the policy is AWS-maintained and only grants the log actions. |
 | IAM5 | Wildcard permissions | Mostly avoided by §7's narrow grants. Suppress only X-Ray `*`, log-stream wildcards and CDK-generated wildcards that grant nothing extra, naming each one. `TennisFunction` acknowledges `AwsSolutions-IAM5[Resource::*]` on its role's `DefaultPolicy` for the X-Ray actions. The scheduler role's `<orchestrator ARN>:*` is acknowledged too (below). |
 | L1 | Latest Lambda runtime | **Comply** (Node 26) |
@@ -683,7 +708,7 @@ per event after its 30-day trial, so its cost is unpredictable against a £5 cap
 | CFR4 | Outdated TLS with the default certificate | Suppress until there's a custom domain |
 | CFR7 | OAC | **Comply** |
 
-**Acknowledgements as built (S02).** Each has a written reason in the code, and `NotificationEngine.test.ts` and
+**Acknowledgements as built (S02, S04).** Each has a written reason in the code, and `NotificationEngine.test.ts` and
 `DataTables.test.ts` check the list is exactly this, with each ID once per construct:
 
 | Construct | ID | Reason, in short |
@@ -691,6 +716,8 @@ per event after its 30-day trial, so its cost is unpredictable against a £5 cap
 | Each `TennisFunction` role (orchestrator, worker, stream-handler) | `AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]` | AWS-maintained, grants only the log actions |
 | Each `TennisFunction` role's `DefaultPolicy` | `AwsSolutions-IAM5[Resource::*]` | X-Ray write actions have no resource-level permissions |
 | `DataTables/CourtAvailability` | `AwsSolutions-DDB3` | The next poll rebuilds the table; doesn't fire in cdk-nag 3.1.0 (§6.1) |
+| `DataTables/CourtSubscription` (S04) | `AwsSolutions-DDB3` | Derived from UserPreferences, which has PITR; subscription-sync can rebuild every row |
+| `DataTables/NotificationHistory` (S04) | `AwsSolutions-DDB3` | 90-day log; losing it at worst sends each user one repeat email |
 | `NotificationEngine/ScheduleDlq`, `NotificationEngine/StreamHandlerFailures` | `AwsSolutions-SQS3` | Each is itself a failure destination |
 | `NotificationEngine/SchedulerRole/DefaultPolicy` | `AwsSolutions-IAM5[Resource::<{orchestrator logical ID}.Arn>:*]` | `LambdaInvoke` always grants through `fn.grantInvoke`, which adds `<ARN>:*`; that only matches versions and aliases of the one function |
 
@@ -757,7 +784,7 @@ The npm scripts run from the repo root, and the `npx cdk` commands from `infrast
 | Verify | `npm run verify` | Must pass before every deploy (project rule: build before deploying). Includes the tests, cdk-nag and `synth --strict`. |
 | Synth | `npm run synth` | Credential-free. Warnings fail the build. |
 | Diff | `aws-vault exec tennis -- npx cdk diff TennisProd-Stateful TennisProd-App` | Stop if a stateful resource shows `[-]` or "requires replacement" |
-| Deploy (dev) | `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App` | First run in S01 with the empty stacks: both reached `CREATE_COMPLETE`. S02 deployed the table and the engine: both reached `UPDATE_COMPLETE` (below). |
+| Deploy (dev) | `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App` | First run in S01 with the empty stacks: both reached `CREATE_COMPLETE`. S02 deployed the table and the engine, and S04 the three new tables: both stacks reached `UPDATE_COMPLETE` each time (below). |
 | Deploy | `aws-vault exec tennis -- npx cdk deploy TennisProd-Stateful TennisProd-App` | Run by the user only |
 | Dev loop | `aws-vault exec tennis -- npx cdk watch TennisDev-App` or `deploy --hotswap-fallback` | **Dev stage only.** Hotswap creates drift on purpose, and `cdk deploy --revert-drift` fixes it. Never use hotswap or `--express` against prod. |
 | Drift check | `aws-vault exec tennis -- npx cdk drift TennisProd-Stateful --fail` | After any console change |
@@ -808,6 +835,29 @@ section must exist and be non-empty").
   `verify` step. Use it instead of a hand-built `aws lambda invoke`. First run on 2026-12-27: `courtsQueued` 2, a
   `court checked` line for each court, all failure queues at 0, exit 0 (S02 task 15.3).
 
+**Deploy notes (S04).** S04 deployed to dev only; prod stays on the S02 templates until the user deploys it (S04
+design Q7). Evidence is in S04 tasks 12.1 to 12.4 in [`tasks.md`](../../.kiro/specs/04-persistence-adapters/tasks.md).
+- **Diff (2026-12-27):** `cdk diff TennisDev-Stateful TennisDev-App` showed three `[+] AWS::DynamoDB::GlobalTable`
+  resources in `TennisDev-Stateful` and nothing else. `DataTablesCourtAvailabilityDAB38167` didn't appear, and
+  nothing "requires replacement". `TennisDev-App` changed only `Code.S3Key` on the worker and stream-handler, whose
+  bundles import the edited `DynamoTable`, `DynamoSlotRepository` and stream-decoder files.
+- **Deploy (2026-12-27):** run after `npm run build` and `npm run verify` passed. There was no approval prompt,
+  because no IAM statement changed. `TennisDev-Stateful` took 41 s and `TennisDev-App` 16 s, and both reached
+  `UPDATE_COMPLETE`. The Stateful outputs are unchanged (still only CourtAvailability's, with the same stream label),
+  so the existing table and its stream weren't replaced.
+- **Tables:** `describe-stack-resources` gives the dev physical names
+  `TennisDev-Stateful-DataTablesUserPreferencesE5A02176-1RJ7G1A2P49S6`,
+  `TennisDev-Stateful-DataTablesCourtSubscriptionC9E73F90-U50L5AW3WW0V` and
+  `TennisDev-Stateful-DataTablesNotificationHistory5A18C1D8-L860K2KUJHII`. `describe-table`,
+  `describe-time-to-live` and `describe-continuous-backups` matched §6.1: the key schemas, the UserPreferences
+  `NEW_AND_OLD_IMAGES` stream, `SubscriptionsByUser` `KEYS_ONLY`, TTL on NotificationHistory only, PITR on
+  UserPreferences only, `PAY_PER_REQUEST`, deletion protection off.
+- **Reading PITR:** `describe-continuous-backups` reports `ContinuousBackupsStatus: ENABLED` on every table, because
+  that is DynamoDB's always-on backup capability. Check `PointInTimeRecoveryDescription.PointInTimeRecoveryStatus`
+  instead.
+- **Trigger:** one `npm run trigger:dev` afterwards gave `courtsQueued` 2, a `court checked` line per court, all
+  three failure queues at 0, and exit 0.
+
 **CI (later):** GitHub Actions with OIDC (`aws-actions/configure-aws-credentials`, `role-to-assume`). Use no stored
 keys, and a trust policy limited to this repo and branch. Pull requests run tests, `synth --strict` and `diff`. A push
 to `main` runs the deploy.
@@ -826,7 +876,7 @@ prices weren't checked separately.
 | Service | Expected | Basis |
 |---|---|---|
 | Lambda | $0 | Well inside 400,000 GB-seconds a month at 3 courts (§6.4 cost flag) |
-| DynamoDB | < $0.50 | On-demand, small items; PITR on a table of a few KB |
+| DynamoDB | < $0.50 | On-demand, small items; PITR on a table of a few KB. S04's three tables take no requests until S06 and S07 wire them, so in dev they cost only PITR on an empty UserPreferences (under $0.01). |
 | Cognito (Essentials) | $0 | 10,000 monthly active users free |
 | HTTP API | $0, then pennies | 1 million calls a month free for 12 months, then $1 per million |
 | EventBridge Scheduler | $0 | 14 million free |
@@ -904,7 +954,9 @@ found.
 12. Whether `table.grant()` on a table with a GSI adds `index/*` resources. If it does, use hand-written statements for CourtSubscription.
     **Partly settled (S02):** on CourtAvailability, which has no GSI, `table.grant(fn, "dynamodb:Query",
     "dynamodb:PutItem")` gives exactly those actions on the table ARN, with no `index/*` resource. The GSI case is
-    still open for CourtSubscription (S04).
+    still open: S04 created CourtSubscription with the `SubscriptionsByUser` GSI but granted nothing on it, so
+    whichever of S06 (stream-handler, AP-04) and S07 (subscription-sync, AP-12 and AP-13) grants on CourtSubscription
+    first settles it.
 13. CloudFront Free plan details:
     - whether this account is eligible (it must not be on the AWS Free Tier account plan);
     - whether managed response-headers policies and `priceClass` are allowed on the plan;

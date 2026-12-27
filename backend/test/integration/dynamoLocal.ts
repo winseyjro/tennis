@@ -9,6 +9,7 @@ import {
   DeleteTableCommand,
   DynamoDBClient,
   ListTablesCommand,
+  ProjectionType,
   StreamViewType,
 } from "@aws-sdk/client-dynamodb";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
@@ -138,7 +139,7 @@ async function waitUntilReady(endpoint: string): Promise<void> {
   });
   const deadline: number = Date.now() + READY_TIMEOUT_MS;
   try {
-    for (;;) {
+    for (; ;) {
       try {
         await client.send(new ListTablesCommand({}));
         return;
@@ -165,7 +166,7 @@ export function localEndpoint(): string {
   if (endpoint === undefined || !/^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint)) {
     throw new Error(
       `${ENDPOINT_VARIABLE} is ${JSON.stringify(endpoint)}; run the integration project, whose globalSetup starts ` +
-        "DynamoDB Local",
+      "DynamoDB Local",
     );
   }
   return endpoint;
@@ -176,20 +177,43 @@ export function localDocumentClient(): DynamoDBDocumentClient {
   return createDocumentClient({ endpoint: localEndpoint(), credentials: FAKE_CREDENTIALS, region: LOCAL_REGION });
 }
 
-// The table fixture (D17): the integration tables are created from it here and DataTables.test.ts (task 10.1)
-// asserts the synthesised table matches it, so the two definitions can't drift.
+// The table fixtures (D17): the integration tables are created from them here and DataTables.test.ts asserts each
+// synthesised table matches its fixture, so the two definitions can't drift. Only the fields a deployed table's
+// identity depends on are allowed, so a fixture can't quietly carry a setting DataTables doesn't check.
+const KeySchema = z
+  .array(z.object({ AttributeName: z.string(), KeyType: z.enum(["HASH", "RANGE"]) }).strict())
+  .min(1);
 const TableFixture = z
   .object({
-    KeySchema: z.array(z.object({ AttributeName: z.string(), KeyType: z.enum(["HASH", "RANGE"]) }).strict()).min(1),
+    KeySchema,
     AttributeDefinitions: z
       .array(z.object({ AttributeName: z.string(), AttributeType: z.enum(["S", "N", "B"]) }).strict())
       .min(1),
-    StreamViewType: z.enum(StreamViewType),
+    // Absent means the table has no stream.
+    StreamViewType: z.enum(StreamViewType).optional(),
+    GlobalSecondaryIndexes: z
+      .array(
+        z
+          .object({
+            IndexName: z.string(),
+            KeySchema,
+            Projection: z.object({ ProjectionType: z.enum(ProjectionType) }).strict(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .optional(),
   })
   .strict();
 export type TableFixture = z.infer<typeof TableFixture>;
 
 export const COURT_AVAILABILITY_FIXTURE: string = path.join(__dirname, "../fixtures/tables/court-availability.json");
+export const USER_PREFERENCES_FIXTURE: string = path.join(__dirname, "../fixtures/tables/user-preferences.json");
+export const COURT_SUBSCRIPTION_FIXTURE: string = path.join(__dirname, "../fixtures/tables/court-subscription.json");
+export const NOTIFICATION_HISTORY_FIXTURE: string = path.join(
+  __dirname,
+  "../fixtures/tables/notification-history.json",
+);
 
 export function readTableFixture(file: string): TableFixture {
   return TableFixture.parse(JSON.parse(readFileSync(file, "utf8")));
@@ -207,7 +231,10 @@ export async function createTable(client: DynamoDBDocumentClient, prefix: string
       KeySchema: fixture.KeySchema,
       AttributeDefinitions: fixture.AttributeDefinitions,
       BillingMode: "PAY_PER_REQUEST",
-      StreamSpecification: { StreamEnabled: true, StreamViewType: fixture.StreamViewType },
+      ...(fixture.StreamViewType === undefined
+        ? {}
+        : { StreamSpecification: { StreamEnabled: true, StreamViewType: fixture.StreamViewType } }),
+      ...(fixture.GlobalSecondaryIndexes === undefined ? {} : { GlobalSecondaryIndexes: fixture.GlobalSecondaryIndexes }),
     }),
   );
   return tableName;

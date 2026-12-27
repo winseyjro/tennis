@@ -8,6 +8,7 @@ import { CourtId } from "../../src/domain/courts/CourtId";
 import { ValidationError } from "../../src/domain/shared/errors";
 import { LondonDate } from "../../src/domain/shared/LondonDate";
 import type { CourtSlot } from "../../src/domain/slots/CourtSlot";
+import { SlotId } from "../../src/domain/slots/SlotId";
 import { slotRepositoryContract } from "../contract/slotRepository.contract";
 import { EXAMPLE_ITEM, EXAMPLE_WRITE_TIME } from "../unit/adapters/dynamodb/court-availability/exampleItem";
 import { buildSlot } from "../unit/domain/slots/buildSlot";
@@ -37,12 +38,9 @@ function repository(): DynamoSlotRepository {
 }
 
 // The factory runs in the contract's beforeEach, after beforeAll has created the table. Property 7 runs 25 times here
-// (D20: at least 25 on DynamoDB Local), all on this one table, each run on fresh court IDs. Only the AP-01/AP-02
-// cases run until S04 adds close (AP-03) and listOpenForCourtDay (AP-06) to the adapter (S03 D13, R12.6).
-slotRepositoryContract("DynamoSlotRepository on DynamoDB Local", repository, {
-  propertyRuns: 25,
-  patterns: ["AP-01", "AP-02"],
-});
+// (D20: at least 25 on DynamoDB Local), all on this one table, each run on fresh court IDs. Every access pattern
+// runs, AP-03 and AP-06 included (S04 R16.2, D14).
+slotRepositoryContract("DynamoSlotRepository on DynamoDB Local", repository, { propertyRuns: 25 });
 
 async function rawItem(courtDate: string, startTime: string): Promise<Record<string, unknown> | undefined> {
   const { Item: item }: GetCommandOutput = await client.send(
@@ -87,6 +85,84 @@ describe("R7.3 / AP-01 listForCourtDay reads only its own partition", () => {
     await repository().save(buildSlot({ courtId: "dynamo-partition-2" }), EXAMPLE_WRITE_TIME);
     const listed: readonly CourtSlot[] = await listDay("dynamo-partition", "2026-12-27");
     expect(listed.map((slot: CourtSlot) => slot.id.toString())).toEqual(["dynamo-partition#2026-12-27#13:00"]);
+  });
+});
+
+const CLOSE_AT: Date = new Date("2026-12-27T10:30:00.000Z");
+
+function close(courtId: string, startTime: string = "10:00", at: Date = CLOSE_AT): Promise<boolean> {
+  return repository().close(SlotId.of(CourtId.of(courtId), LondonDate.parse("2026-12-27"), startTime), at);
+}
+
+describe("S04 R5.1, R5.4 / AP-03 close on an open slot", () => {
+  it("sets available false and updatedAt, and leaves every other attribute as stored", async () => {
+    await repository().save(buildSlot({ courtId: "dynamo-close-open", spaces: 3 }), EXAMPLE_WRITE_TIME);
+    const before: Record<string, unknown> | undefined = await rawItem("dynamo-close-open#2026-12-27", "10:00");
+
+    expect(await close("dynamo-close-open")).toBe(true);
+
+    expect(await rawItem("dynamo-close-open#2026-12-27", "10:00")).toStrictEqual({
+      ...before,
+      available: false,
+      updatedAt: "2026-12-27T10:30:00.000Z",
+    });
+    // Spaces, cost, URL and ttl as saved; a plain literal so the check doesn't rest on the spread above alone.
+    expect(await rawItem("dynamo-close-open#2026-12-27", "10:00")).toMatchObject({
+      spaces: 3,
+      cost: 12.85,
+      ttl: 1798934400,
+    });
+  });
+});
+
+describe("S04 R5.2 / AP-03 close on a closed slot", () => {
+  it("returns false and leaves the raw item identical, updatedAt included", async () => {
+    await repository().save(buildSlot({ courtId: "dynamo-close-closed", isOpen: false, spaces: 0 }), EXAMPLE_WRITE_TIME);
+    const before: Record<string, unknown> | undefined = await rawItem("dynamo-close-closed#2026-12-27", "10:00");
+
+    expect(await close("dynamo-close-closed")).toBe(false);
+
+    expect(before).toMatchObject({ available: false, updatedAt: "2026-12-24T10:15:03.000Z" });
+    expect(await rawItem("dynamo-close-closed#2026-12-27", "10:00")).toStrictEqual(before);
+  });
+
+  it("returns false for a second close and keeps the first close's updatedAt", async () => {
+    await repository().save(buildSlot({ courtId: "dynamo-close-twice" }), EXAMPLE_WRITE_TIME);
+    expect(await close("dynamo-close-twice")).toBe(true);
+    const afterFirst: Record<string, unknown> | undefined = await rawItem("dynamo-close-twice#2026-12-27", "10:00");
+
+    expect(await close("dynamo-close-twice", "10:00", new Date("2026-12-27T11:00:00.000Z"))).toBe(false);
+
+    expect(await rawItem("dynamo-close-twice#2026-12-27", "10:00")).toStrictEqual(afterFirst);
+  });
+});
+
+describe("S04 R5.3 / AP-03 close on a missing slot", () => {
+  it("returns false and creates no item", async () => {
+    expect(await close("dynamo-close-missing")).toBe(false);
+
+    expect(await rawItem("dynamo-close-missing#2026-12-27", "10:00")).toBeUndefined();
+    expect(await listDay("dynamo-close-missing", "2026-12-27")).toEqual([]);
+  });
+});
+
+describe("S04 R6.1 / AP-06 listOpenForCourtDay reads only open slots of its own partition", () => {
+  it("ignores closed slots and items in neighbouring partitions", async () => {
+    await repository().save(buildSlot({ courtId: "dynamo-open", startTime: "13:00" }), EXAMPLE_WRITE_TIME);
+    await repository().save(buildSlot({ courtId: "dynamo-open", startTime: "10:00", isOpen: false, spaces: 0 }), EXAMPLE_WRITE_TIME);
+    await repository().save(buildSlot({ courtId: "dynamo-open", startTime: "18:00" }), EXAMPLE_WRITE_TIME);
+    await close("dynamo-open", "18:00");
+    // Open slots whose keys sort right next to "dynamo-open#2026-12-27", so a begins_with or range read would catch
+    // them.
+    await repository().save(buildSlot({ courtId: "dynamo-open", date: "2026-12-28" }), EXAMPLE_WRITE_TIME);
+    await repository().save(buildSlot({ courtId: "dynamo-open-2" }), EXAMPLE_WRITE_TIME);
+
+    const listed: readonly CourtSlot[] = await repository().listOpenForCourtDay(
+      CourtId.of("dynamo-open"),
+      LondonDate.parse("2026-12-27"),
+    );
+
+    expect(listed.map((slot: CourtSlot) => slot.id.toString())).toEqual(["dynamo-open#2026-12-27#13:00"]);
   });
 });
 
