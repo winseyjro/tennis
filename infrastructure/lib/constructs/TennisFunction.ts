@@ -66,8 +66,11 @@ export class TennisFunction extends Construct {
         mainFields: ["module", "main"],
         // Ship the SDK version the code was tested with instead of the one in the runtime.
         bundleAwsSDK: true,
-        // No createRequire banner yet: no CommonJS dependency is bundled. Add one when a dependency's bundle fails
-        // with esbuild's "Dynamic require of ... is not supported" (INFRASTRUCTURE.md §5).
+        // No createRequire banner: S02 checked its bundles, and the only CommonJS-only packages (mnemonist and
+        // obliterator, via the DynamoDB client) require just their own files, which esbuild inlines. A CommonJS
+        // require of a Node built-in would fail at load with "Dynamic require of ... is not supported";
+        // bundles.test.ts imports every bundle in Node and catches that, and the fix is the banner in
+        // INFRASTRUCTURE.md §5.
       },
       environment: {
         POWERTOOLS_SERVICE_NAME: id,

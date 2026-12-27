@@ -1,7 +1,9 @@
 # Infrastructure plan (AWS CDK)
 
 > **Status:** partly built. S01 (`01-foundation`) built the project setup (§3), the empty stacks (§2), `TennisFunction`
-> (§5), cdk-nag and `RequireRetention` (§8). Everything else is still the proposed plan.
+> (§5), cdk-nag and `RequireRetention` (§8). S02 (`02-walking-skeleton`) built the CourtAvailability table in
+> `DataTables` (§6.1) and the polling path of `NotificationEngine` (§6.4, §7), and deployed both to dev (§10). Each
+> section marks what is built; everything else is still the proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where),
 > [`DATA_MODEL.md`](./DATA_MODEL.md) (tables, access patterns `AP-xx`) and
@@ -74,6 +76,17 @@ then refuses to remove that export while the other stack still uses it (the "dea
 no export lock. Weak references no longer stop you deleting the producer stack, so termination protection on
 StatefulStack covers that gap.
 
+**As built (S02).** `StatefulStack` exposes `tables: StatefulTables`, and `buildApp()` passes it to `AppStack`
+through typed props. AppStack reads the CourtAvailability table's `Ref`, `Arn` and `StreamArn`. CDK publishes each as
+a plain (non-exported) output of the Stateful stack, and the App template reads it with `Fn::GetStackOutput`. No
+template contains `Fn::ImportValue`, and `app.test.ts` checks that. CloudFormation resolves a `Fn::GetStackOutput`
+when the App stack is created or updated, and it doesn't stop the table being deleted or replaced while App still
+uses it ([`Fn::GetStackOutput`](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/intrinsic-function-reference-getstackoutput.html)).
+So after anything replaces a table, redeploy the App stack straight away. `buildApp()` also calls
+`appStack.addStackDependency(stateful)`, so `cdk deploy <prefix>-App` deploys the tables first even if a later change
+removes every reference. (`addDependency` is deprecated in aws-cdk-lib 2.279.0.) `app.test.ts` checks that each App
+stack depends on its own Stateful stack only.
+
 **Environments.** Each stage has `env: { account, region }` written explicitly in `infrastructure/lib/config.ts`.
 Using `CDK_DEFAULT_*` makes the synthesised template depend on whoever runs it, which CDK guidance says not to do for
 production. Only `bin/app.ts` imports config values and passes them to `buildApp()` in `lib/app.ts`; files under
@@ -128,7 +141,9 @@ environment variables set from `table.tableName` and `queue.queueUrl`.
 | Web bucket | DESTROY + `autoDeleteObjects` | n/a | n/a | Rebuilt from git on every deploy |
 | Queues, topics, schedules | default (DESTROY) | n/a | n/a | No durable state |
 
-In the dev stage (`retainData: false`), every row uses DESTROY with no deletion protection.
+In the dev stage (`retainData: false`), every row uses DESTROY with no deletion protection. The CourtAvailability
+row is built (S02): `DataTables` keys both settings off `retainData`, not the stage name, and `DataTables.test.ts`
+checks all four combinations.
 
 ---
 
@@ -163,10 +178,10 @@ infrastructure/
 │   │   └── AccountStack.ts            # CostGuardrails
 │   ├── constructs/
 │   │   ├── TennisFunction.ts          # shared Lambda defaults (§5)
-│   │   ├── DataTables.ts              # four TableV2s (§6.1)
+│   │   ├── DataTables.ts              # four TableV2s (§6.1); S02 built CourtAvailability
 │   │   ├── UserAuth.ts                # user pool + SPA client (§6.2)
 │   │   ├── PreferencesApi.ts          # HttpApi, authorizer, stage, three API functions (§6.3)
-│   │   ├── NotificationEngine.ts      # schedules, queues, five engine functions, event sources (§6.4)
+│   │   ├── NotificationEngine.ts      # schedules, queues, five engine functions, event sources (§6.4); S02 built the polling path
 │   │   ├── EmailSending.ts            # identity import, configuration set, grantSend() helper (§6.5)
 │   │   ├── WebHosting.ts              # bucket, distribution, routing function, deployment (§6.6)
 │   │   ├── Monitoring.ts              # ops topic + alarms (§6.7)
@@ -177,8 +192,10 @@ infrastructure/
 ```
 
 The wiring sits in `lib/app.ts` rather than in `bin/app.ts`, so the tests build exactly the app that `cdk synth`
-produces. S01 built `config.ts`, `app.ts`, the three stacks (still empty), `TennisFunction` and `RequireRetention`.
-The other constructs arrive with the specs that use them.
+produces. S01 built `config.ts`, `app.ts`, the three stacks (then empty), `TennisFunction` and `RequireRetention`.
+S02 added `DataTables` (CourtAvailability only) to `StatefulStack` and `NotificationEngine` (one schedule, four
+queues, the orchestrator, worker and stream-handler) to `AppStack`; `AccountStack` is still empty. The other
+constructs arrive with the specs that use them.
 
 Each construct takes its dependencies as typed, readonly props and exposes only what other constructs need, for
 example `DataTables.userPreferences: ITableV2` and `EmailSending.grantSend(fn)`. Function permissions are granted
@@ -199,7 +216,7 @@ injection feature can do the same job, but for eight functions a plain wrapper i
 | `timeout` | Set per function, always explicit | The default is 3 s. Worker 180 s; notifier 30 s; others 10 s. |
 | `entry` | `backend/src/entrypoints/<area>/<name>.ts` | One bundle per function, nothing else included |
 | `projectRoot`, `depsLockFilePath` | Repo root and root `package-lock.json` | Workspace layout |
-| `bundling` | `format: OutputFormat.ESM`, `minify: true`, `sourceMap: true`, `mainFields: ['module','main']`, `bundleAwsSDK: true` | Small bundles. Bundling the SDK follows Lambda's advice to ship the SDK version you tested with. No `createRequire` banner yet, because no CommonJS dependency is bundled (§12 item 2). |
+| `bundling` | `format: OutputFormat.ESM`, `minify: true`, `sourceMap: true`, `mainFields: ['module','main']`, `bundleAwsSDK: true` | Small bundles. Bundling the SDK follows Lambda's advice to ship the SDK version you tested with. No `createRequire` banner: S02's bundles (AWS SDK v3, Powertools, Zod) load in Node without one, and `infrastructure/test/bundles.test.ts` imports every bundle to catch a future dependency that needs it (§12 item 2). |
 | `environment` | Only what that function uses, plus `POWERTOOLS_SERVICE_NAME`, `NODE_OPTIONS=--enable-source-maps` | Least knowledge. Stack traces map to TypeScript. `sourceMap: true` doesn't set `NODE_OPTIONS`, so the construct sets it (§12 item 3). |
 | `loggingFormat` | `LoggingFormat.JSON` | Powertools logs are JSON already, and Lambda doesn't double-encode them |
 | `applicationLogLevelV2` / `systemLogLevelV2` | `INFO` / `WARN` | DEBUG logging is the main risk to the 5 GB free log tier |
@@ -279,6 +296,24 @@ All tables: `deletionProtection: config.retainData` and no `tableName`.
   and MODIFY, so they're dropped before Lambda is invoked.
 - **Not enabled:** Contributor Insights (a fixed monthly charge per rule) and Standard-IA (only pays off when storage
   is the main cost).
+
+**As built (S02): CourtAvailability only.** `DataTables` (construct ID `DataTables` in `StatefulStack`) creates the
+`CourtAvailability` `TableV2` with the row above and nothing else. Billing, encryption, table class and PITR stay at
+the `TableV2` defaults: on-demand, AWS-owned key, Standard, PITR off in every stage.
+
+- **Resource type and logical ID:** `TableV2` synthesises `AWS::DynamoDB::GlobalTable` with one replica in the stack
+  region (§12 item 10). The logical ID is `DataTablesCourtAvailabilityDAB38167` in both Stateful stacks, because the
+  stack name isn't part of it. `DataTables.test.ts` and `app.test.ts` lock it.
+- **Retention:** prod has `DeletionPolicy` and `UpdateReplacePolicy` `Retain` and `DeletionProtectionEnabled: true`.
+  Dev has `Delete`/`Delete` and protection off.
+- **Key schema:** `DataTables.test.ts` checks that the key schema, attribute definitions and stream view type equal
+  `backend/test/fixtures/tables/court-availability.json`, the file the DynamoDB Local integration tests create their
+  tables from, so the two can't drift.
+- **cdk-nag:** the table carries an `AwsSolutions-DDB3` acknowledgement with a reason (§8). cdk-nag 3.1.0's DDB3 rule
+  only checks `CfnTable`, so it never fires on the `CfnGlobalTable` that `TableV2` emits. The acknowledgement is kept
+  because acknowledging a rule that doesn't fire adds nothing under `--strict`, and it stays correct if a later
+  cdk-nag release checks global tables.
+- The other three tables arrive in S04.
 
 ### 6.2 UserAuth (StatefulStack)
 
@@ -361,9 +396,24 @@ new Schedule(this, "ReleaseWindow", {
 });
 ```
 
-`timeWindow` defaults to off, so schedules fire on time. Precision is 60 seconds. If Scheduler invokes Lambda
-asynchronously, Lambda's own async retries apply on top, so set the orchestrator's async `retryAttempts: 0`
-**(verify)**. Cost: about 2,100 invocations a month, against 14 million free.
+`timeWindow` defaults to off, so schedules fire on time. Precision is 60 seconds. EventBridge Scheduler invokes
+Lambda asynchronously ([Lambda developer guide](https://docs.aws.amazon.com/lambda/latest/dg/with-eventbridge-scheduler.html),
+§12 item 4), so Lambda's own async retries would apply on top of Scheduler's. The orchestrator therefore has async
+`retryAttempts: 0`. Cost: about 2,100 invocations a month, against 14 million free.
+
+**As built (S02).** Only `Every15Minutes` exists; `ReleaseWindow` arrives in S05, so nothing polls between 22:00
+and 22:59 until then. The synthesised schedule has `ScheduleExpression` `cron(0/15 7-21,23 * * ? *)`,
+`ScheduleExpressionTimezone` `Europe/London`, `FlexibleTimeWindow.Mode` `OFF`, `State` `ENABLED` and no `Name` or
+`GroupName`. Its target is the orchestrator with a retry policy of 2 attempts and a 600 s maximum event age,
+`ScheduleDlq` as the dead-letter queue, and the input `{ "scheduledTime": "<aws.scheduler.scheduled-time>" }`, which
+the orchestrator logs. The orchestrator's `AWS::Lambda::EventInvokeConfig` has `MaximumRetryAttempts: 0`.
+
+The engine creates its own scheduler role, `NotificationEngine/SchedulerRole`, and passes it to `LambdaInvoke`.
+Without it, `LambdaInvoke` creates one at stack scope with a hashed ID (`SchedulerRoleForTarget-<hash>`), and the
+cdk-nag acknowledgement on its policy (§8) would depend on that hash. The trust policy allows
+`scheduler.amazonaws.com` with the same conditions `LambdaInvoke` adds: `StringEquals` `aws:SourceAccount` = the
+account and `aws:SourceArn` = `arn:aws:scheduler:<region>:<account>:schedule-group/default` (§7, §12 item 5).
+`LambdaInvoke` still adds the invoke and DLQ grants to it.
 
 **Queues.**
 
@@ -379,12 +429,37 @@ All queues use `encryption: QueueEncryption.SQS_MANAGED` (explicit, though it's 
 timeout, and AWS recommends 6×. DLQ retention must be longer than the source queue's, because a message keeps its
 original enqueue time when it moves to the DLQ.
 
+**As built (S02).** `CourtCheckQueue` (with `CourtCheckDlq`), `ScheduleDlq` and `StreamHandlerFailures` exist with
+the values in the table; the user-notification queue and the sync failure queue arrive in S06. Each of the four has
+SSE-SQS and exactly one queue policy, the TLS-only deny that `enforceSSL` adds.
+
+**Known problem: a failing court check never reaches its DLQ (S02 design D29).** The court-check values above don't
+fit together. A failed message becomes visible again after the 1,080 s (18 minute) visibility timeout, so it is
+received at about 0, 18, 36 and 54 minutes. The 1-hour retention then deletes it before the 5th receive, so it never
+moves to `CourtCheckDlq`, and alarm 3 (§6.7) would not see it. S02 keeps the values on purpose. The fix belongs to
+S05, which changes the worker's timing, and S08, which adds the DLQ alarm. Options include `maxReceiveCount: 3`, or a
+shorter visibility timeout once the worker fetches dates in parallel. Until then a court check that keeps failing
+shows up only in the worker's `court check failed` error logs.
+
 **SQS event sources.**
 
 | Function | `SqsEventSource` props | Handler |
 |---|---|---|
 | worker | `batchSize: 1`, `reportBatchItemFailures: true`, `maxConcurrency: 2` | Powertools `BatchProcessor(EventType.SQS)`. `maxConcurrency` limits the load on the booking APIs and caps cost without reserved concurrency. |
 | notifier | `batchSize: 10`, `reportBatchItemFailures: true`, `maxConcurrency: 2` | `processInParallel: false` while SES is in the sandbox, which allows 1 email per second |
+
+The worker row is built (S02). Its handler also passes `processInParallel: false`, so a batch larger than 1 would
+still check courts one after another.
+
+**Better load and unreleased dates (S02 design D32).** The worker fetches today plus the next 6 London dates. Before
+Better's 22:00 release, the 7th date isn't bookable yet, and Better answers it with HTTP 422 and a non-empty
+`errors.date` list (checked live on 2026-12-26). The Better client treats exactly that response as zero slots, so the
+check carries on. Every other non-2xx, including a 422 without that shape, still fails the message. Without this
+rule, every daytime run (07:00–21:45) would fail on date 7, and SQS would redeliver the message about 4 times, each
+redelivery refetching all 7 dates from Better and multiplying the load. The dev stage polls two courts (`highbury-tennis`
+and `tennis-court-outdoor`, S02 design D33), so it adds 14 Better requests per run (7 dates × 2 courts), about 900 a
+day, next to the legacy stack's 1,450 or so, which already polls both courts. The orchestrator queues one message per
+court, and the worker mapping's `maxConcurrency: 2` lets the two checks run at the same time.
 
 **DynamoDB stream event sources.**
 
@@ -405,6 +480,10 @@ shard until the 24-hour stream retention expires, and then it's lost silently. A
 only **metadata** (shard ID and sequence-number range), not the record itself. Recovering a record means reading it
 back from the stream within 24 hours. An S3 failure destination keeps the full payload; it's worth considering for
 subscription-sync **(verify the CDK class)**.
+
+The stream-handler column is built (S02) exactly as listed, on the CourtAvailability stream, with
+`StreamHandlerFailures` as the on-failure queue. The mapping starts at `LATEST` when it is enabled, a minute or so
+after the deploy, so take deploy evidence from a scheduled run that starts after the deploy finished.
 
 **Worker cost flag.** Worker duration is the biggest variable cost. Per court: 69 runs/day × 30 days × ~90 s × 0.25 GB
 ≈ 47,000 GB-seconds a month, against 400,000 free. That's about **8 courts** within the free tier at 256 MB. At 137
@@ -513,8 +592,8 @@ from `SqsDlq`.
 
 | Function | DynamoDB | Other |
 |---|---|---|
-| orchestrator | none | `sqs:SendMessage` on court-check (`grantSendMessages`) |
-| worker | CourtAvailability: `Query`, `PutItem`, `UpdateItem` | outbound HTTPS only |
+| orchestrator | none | `sqs:SendMessage` on court-check (`queue.grant(fn, "sqs:SendMessage")`) |
+| worker | CourtAvailability: `Query`, `PutItem`, `UpdateItem` (S02 grants `Query` and `PutItem`; `UpdateItem` arrives with AP-03 in S05) | outbound HTTPS only |
 | stream-handler | CourtSubscription (table only): `Query` | `sqs:SendMessage` on user-notification |
 | notifier | UserPreferences: `GetItem`. CourtAvailability: `Query`. NotificationHistory: `Query`, `PutItem` | `ses:SendEmail` (identity + configuration set, `ses:FromAddress` condition) |
 | subscription-sync | CourtSubscription: `BatchWriteItem`; index `SubscriptionsByUser`: `Query` | none. **No write access to UserPreferences**, so a stream loop is impossible. |
@@ -522,12 +601,43 @@ from `SqsDlq`.
 | put-preferences | UserPreferences: `UpdateItem` | none |
 | list-notifications | NotificationHistory: `Query` | none |
 
-Every function also gets `logs:*` on its own log group and the X-Ray write actions. X-Ray has no resource-level
-permissions, so those actions need `*`.
+Every function also gets CloudWatch Logs write access and the X-Ray write actions. The log access comes from the AWS
+managed policy `AWSLambdaBasicExecutionRole` on each function role (acknowledged as `AwsSolutions-IAM4`, §8). That
+policy allows `logs:CreateLogGroup`, `logs:CreateLogStream` and `logs:PutLogEvents` on `Resource: "*"`
+([policy reference](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AWSLambdaBasicExecutionRole.html)),
+so the permission isn't limited to the function's own log group, although each function only writes to its
+`TennisFunction` `Logs` group (`LoggingConfig.LogGroup`). A later spec could replace the managed policy with a
+statement scoped to that group's ARN; nothing has decided that. X-Ray has no resource-level permissions, so those
+actions need `*`.
+
+**As built (S02).** The orchestrator, worker and stream-handler roles each trust `lambda.amazonaws.com` and have
+`AWSLambdaBasicExecutionRole` attached, which is where their log permissions come from (§8, IAM4). Each role's
+`DefaultPolicy`, and the scheduler role's, holds exactly these statements.
+`NotificationEngine.test.ts` checks every statement set.
+
+| Role | Statements |
+|---|---|
+| orchestrator | X-Ray write on `*`; `sqs:SendMessage` on CourtCheckQueue |
+| worker | X-Ray write on `*`; `dynamodb:PutItem` and `dynamodb:Query` on the table ARN, with no `index/*` resource (§12 item 12); `sqs:ChangeMessageVisibility`, `DeleteMessage`, `GetQueueAttributes`, `GetQueueUrl` and `ReceiveMessage` on CourtCheckQueue (from `SqsEventSource`) |
+| stream-handler | X-Ray write on `*`; `dynamodb:DescribeStream`, `GetRecords`, `GetShardIterator` and `ListStreams` on the stream ARN (from `DynamoEventSource`); `sqs:GetQueueAttributes`, `GetQueueUrl` and `SendMessage` on StreamHandlerFailures (from `SqsDlq`). No table read. |
+| scheduler (`NotificationEngine/SchedulerRole`) | `lambda:InvokeFunction` on the orchestrator ARN and `<ARN>:*`; `sqs:SendMessage` on ScheduleDlq (both from `LambdaInvoke`) |
+
+Across the App stack there are no wildcard actions, `Resource: *` appears only on the X-Ray statements written into
+the template (the managed `AWSLambdaBasicExecutionRole` also grants its log actions on `*`, as above), and there is
+no `AWS::Lambda::Permission`. Three results differ from what the S02 design expected:
+
+- **Orchestrator grant narrowed.** `grantSendMessages` would also add `sqs:GetQueueAttributes` and `sqs:GetQueueUrl`.
+  The orchestrator calls only `SendMessageBatch`, which `sqs:SendMessage` authorises, and gets the queue URL from its
+  environment. So the construct grants `sqs:SendMessage` alone with `queue.grant`.
+- **`SqsDlq` grants three actions.** `SqsDlq` always grants through `grantSendMessages`, so the stream-handler also
+  has `GetQueueAttributes` and `GetQueueUrl` on StreamHandlerFailures. They are accepted as CDK-generated.
+- **`ListStreams` is scoped to the stream ARN.** With the table in another stack, `DynamoEventSource` puts
+  `dynamodb:ListStreams` on the stream ARN, not on `*`. So the stream-handler needs no wildcard acknowledgement beyond
+  `TennisFunction`'s X-Ray one (§8).
 
 **Confused-deputy protection.** CDK already sets `sourceArn` on the permissions it creates for API Gateway to invoke a
-Lambda, and on the OAC bucket policy. Check the synthesised EventBridge Scheduler role's trust policy, and add an
-`aws:SourceAccount` condition if it's missing **(verify)**.
+Lambda, and on the OAC bucket policy. The scheduler role's trust policy has both `aws:SourceAccount` and
+`aws:SourceArn` (the default schedule group) conditions (§6.4, §12 item 5).
 
 **Secrets.** None are needed. SES uses IAM, the SPA client has no secret, JWT checks need no shared secret, and the
 booking APIs are public. If provider logins are ever added, they go in SSM SecureString or Secrets Manager, and are
@@ -560,11 +670,11 @@ per event after its 30-day trial, so its cost is unpredictable against a £5 cap
 | COG8 | Cognito Plus plan | Suppress: Plus has no free tier |
 | APIG1 | API access logging | **Comply** (§6.3) |
 | APIG4 / COG4 | Authorization on routes | **Comply** (default authorizer). Check how HTTP API JWT routes are evaluated **(verify)**. |
-| DDB3 | PITR | Comply on UserPreferences. Suppress on the other three, which can be rebuilt or are short-lived logs. |
+| DDB3 | PITR | Comply on UserPreferences. Suppress on the other three, which can be rebuilt or are short-lived logs. S02 acknowledges it on CourtAvailability, although cdk-nag 3.1.0 doesn't check `CfnGlobalTable` (§6.1). |
 | IAM4 | AWS-managed policy (`AWSLambdaBasicExecutionRole`) | Suppress (decided). `TennisFunction` acknowledges `AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]` on its role: the policy is AWS-maintained and only grants the log actions. |
-| IAM5 | Wildcard permissions | Mostly avoided by §7's narrow grants. Suppress only X-Ray `*` and log-stream wildcards, naming each one. `TennisFunction` acknowledges `AwsSolutions-IAM5[Resource::*]` on its role's `DefaultPolicy` for the X-Ray actions. |
+| IAM5 | Wildcard permissions | Mostly avoided by §7's narrow grants. Suppress only X-Ray `*`, log-stream wildcards and CDK-generated wildcards that grant nothing extra, naming each one. `TennisFunction` acknowledges `AwsSolutions-IAM5[Resource::*]` on its role's `DefaultPolicy` for the X-Ray actions. The scheduler role's `<orchestrator ARN>:*` is acknowledged too (below). |
 | L1 | Latest Lambda runtime | **Comply** (Node 26) |
-| SQS3 / SQS4 | DLQ / TLS enforced | **Comply** |
+| SQS3 / SQS4 | DLQ / TLS enforced | **Comply.** SQS3 is acknowledged on the schedule DLQ and the stream on-failure queues: cdk-nag 3.1.0 treats a queue as a DLQ only when a redrive policy or a Lambda `DeadLetterConfig` points at it, and these queues are themselves failure destinations. |
 | S1 | S3 access logs | Suppress: the bucket holds public assets, and the CloudFront access logs are also skipped |
 | S2 / S10 | Public access block / TLS enforced | **Comply** |
 | CFR1 | Geo restriction | Suppress: users are in the UK, and blocking by country adds nothing here |
@@ -572,6 +682,27 @@ per event after its 30-day trial, so its cost is unpredictable against a £5 cap
 | CFR3 | CloudFront access logs | Suppress for cost and noise |
 | CFR4 | Outdated TLS with the default certificate | Suppress until there's a custom domain |
 | CFR7 | OAC | **Comply** |
+
+**Acknowledgements as built (S02).** Each has a written reason in the code, and `NotificationEngine.test.ts` and
+`DataTables.test.ts` check the list is exactly this, with each ID once per construct:
+
+| Construct | ID | Reason, in short |
+|---|---|---|
+| Each `TennisFunction` role (orchestrator, worker, stream-handler) | `AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]` | AWS-maintained, grants only the log actions |
+| Each `TennisFunction` role's `DefaultPolicy` | `AwsSolutions-IAM5[Resource::*]` | X-Ray write actions have no resource-level permissions |
+| `DataTables/CourtAvailability` | `AwsSolutions-DDB3` | The next poll rebuilds the table; doesn't fire in cdk-nag 3.1.0 (§6.1) |
+| `NotificationEngine/ScheduleDlq`, `NotificationEngine/StreamHandlerFailures` | `AwsSolutions-SQS3` | Each is itself a failure destination |
+| `NotificationEngine/SchedulerRole/DefaultPolicy` | `AwsSolutions-IAM5[Resource::<{orchestrator logical ID}.Arn>:*]` | `LambdaInvoke` always grants through `fn.grantInvoke`, which adds `<ARN>:*`; that only matches versions and aliases of the one function |
+
+The ID with the orchestrator's logical ID is built in code with `Stack.getLogicalId`, so it follows the function's
+construct path. The S02 design also expected an `AwsSolutions-IAM5[Resource::*]` acknowledgement for
+`dynamodb:ListStreams` on the stream-handler policy. It isn't needed, because `ListStreams` lands on the stream ARN
+(§7), so `TennisFunction` needs no reason prop. `npm run synth` with these acknowledgements gives a
+`validation-report.json` with no plugin reports.
+
+The same rule applies to lint suppressions: one line, with a reason. `NotificationEngine` takes `config` as a prop
+that nothing on the S02 path reads, so `awscdk/no-unused-props` is disabled on its constructor with a comment. The
+prop stays because it is part of the construct's interface and S08 reads `config.alarms` there.
 
 **Aspect.** `RequireRetention` makes synthesis fail if any `CfnLogGroup` has no retention, or any prod
 `CfnTable`/`CfnGlobalTable` isn't set to Retain for both deletion and update-replace. That's a project rule cdk-nag
@@ -588,7 +719,7 @@ Tests live in `infrastructure/test/`, one file per construct, using `aws-cdk-lib
 | What | How |
 |---|---|
 | Least privilege | For each function role, `Match.objectEquals` on the policy statements: exact actions and resources from §7. No `Action: '*'`, and no `Resource: '*'` apart from X-Ray. |
-| Logical-ID locks | `Object.keys(template.findResources('AWS::DynamoDB::GlobalTable'))` equals the expected IDs, and the same for `AWS::Cognito::UserPool`. A rename fails the test before it can replace a table. `TableV2` synthesises `GlobalTable` **(verify)**. |
+| Logical-ID locks | `Object.keys(template.findResources('AWS::DynamoDB::GlobalTable'))` equals the expected IDs, and the same for `AWS::Cognito::UserPool`. A rename fails the test before it can replace a table. `TableV2` synthesises `GlobalTable` (confirmed in S02, §12 item 10). |
 | Retention | `hasResource(..., { DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain' })` on stateful resources. Deletion protection is on. |
 | Event sources | `hasResourceProperties('AWS::Lambda::EventSourceMapping', ...)` checks `FilterCriteria`, `MaximumRetryAttempts`, `MaximumRecordAgeInSeconds`, `BisectBatchOnFunctionError`, `FunctionResponseTypes: ['ReportBatchItemFailures']`, `DestinationConfig`, and `ScalingConfig.MaximumConcurrency` |
 | Queues | Visibility timeout ≥ 6 × the function timeout (read both with `Capture`), `maxReceiveCount: 5`, SSE, and a TLS-only queue policy |
@@ -597,6 +728,7 @@ Tests live in `infrastructure/test/`, one file per construct, using `aws-cdk-lib
 | Hosting | OAC present, bucket blocks public access, policy limited to the distribution |
 | Alarms | Count and names when `alarms: true`; none in dev |
 | cdk-nag | The test synthesises with the checks and expects no errors |
+| Bundles | `bundles.test.ts` (S02) builds every function with local esbuild, imports each `index.mjs` in a child Node process with dummy env values and no network access, and checks it exports a `handler`. It also invokes the stream-handler bundle with a stream fixture. This is what would catch a bundle that needs the `createRequire` banner (§12 item 2). |
 | Snapshot | One per stack, as a safety net for unexpected changes. Not a substitute for the assertions above. |
 
 `@aws-cdk/integ-tests-alpha` (deployed integration tests) is left out for now. End-to-end checking happens in the dev stage.
@@ -613,7 +745,7 @@ AWS: every env is explicit and there are no context lookups, so `npm run synth` 
 |---|---|
 | `build` | `tsc --noEmit -p <project>` for `backend`, `packages/api-contracts`, `scripts` and `infrastructure`. A type check only, because nothing is compiled ahead of time. |
 | `test` | `jest --selectProjects unit`, then `npm test -w infrastructure` |
-| `test:unit`, `test:integration` | One Jest project each (`integration` with `--passWithNoTests` while it has no tests) |
+| `test:unit`, `test:integration` | One Jest project each. Since S02, `integration` starts DynamoDB Local in Docker through Jest's `globalSetup` and removes it in `globalTeardown`; it still passes `--passWithNoTests`. |
 | `lint` | `eslint .` |
 | `synth` | `cdk synth --strict` in `infrastructure/` with AWS credentials removed (`scripts/synth.ts`); extra arguments are passed on, e.g. `npm run synth -- TennisDev-App` |
 | `verify` | The eight checks in [AGENTIC_WORKFLOW.md §3](../development/AGENTIC_WORKFLOW.md#3-verification) (`scripts/verify.ts`) |
@@ -625,7 +757,7 @@ The npm scripts run from the repo root, and the `npx cdk` commands from `infrast
 | Verify | `npm run verify` | Must pass before every deploy (project rule: build before deploying). Includes the tests, cdk-nag and `synth --strict`. |
 | Synth | `npm run synth` | Credential-free. Warnings fail the build. |
 | Diff | `aws-vault exec tennis -- npx cdk diff TennisProd-Stateful TennisProd-App` | Stop if a stateful resource shows `[-]` or "requires replacement" |
-| Deploy (dev) | `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App` | First run in S01 with the empty stacks: both reached `CREATE_COMPLETE` |
+| Deploy (dev) | `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App` | First run in S01 with the empty stacks: both reached `CREATE_COMPLETE`. S02 deployed the table and the engine: both reached `UPDATE_COMPLETE` (below). |
 | Deploy | `aws-vault exec tennis -- npx cdk deploy TennisProd-Stateful TennisProd-App` | Run by the user only |
 | Dev loop | `aws-vault exec tennis -- npx cdk watch TennisDev-App` or `deploy --hotswap-fallback` | **Dev stage only.** Hotswap creates drift on purpose, and `cdk deploy --revert-drift` fixes it. Never use hotswap or `--express` against prod. |
 | Drift check | `aws-vault exec tennis -- npx cdk drift TennisProd-Stateful --fail` | After any console change |
@@ -635,6 +767,46 @@ only when its `Resources` section is empty. Keep version reporting on (don't pas
 `analyticsReporting: false`) while a stack has no other resource: without the metadata resource, the
 `@aws-cdk/core:validateAgainstDefaultRules` check fails synthesis with CloudFormation Validate `F0001` ("Resources
 section must exist and be non-empty").
+
+**Deploy notes (S02).**
+- Run `npx cdk` commands from `infrastructure/`, where `cdk.json` is. From the repo root the CLI stops with
+  "--app is required" and changes nothing.
+- `cdk deploy TennisDev-Stateful TennisDev-App` deploys Stateful first, then App, and selects no prod or account
+  stack. The CLI still synthesises all five stacks and bundles every function locally; only the dev assets are
+  published.
+- The default `broadening` approval prompt lists the App stack's IAM changes. For S02 it listed exactly the §7
+  statements, the Lambda and Scheduler trust statements, the four TLS-only `Deny sqs:*` queue-policy statements, and
+  `AWSLambdaBasicExecutionRole` on the three function roles. It listed nothing for the Stateful stack. Check the
+  prompt against §7 before approving.
+- Physical names (table, log groups, queue URLs) come from
+  `aws-vault exec tennis -- aws cloudformation describe-stack-resources --stack-name <stack> --region eu-west-2`;
+  the stacks add no outputs for them.
+- The functions use the JSON log format, so Lambda writes each invocation's report as a JSON `platform.report`
+  record, not a text `REPORT` line, and a `REPORT` filter pattern finds nothing. Count invocations with the
+  `AWS/Lambda` `Invocations` metric, and find log lines with quoted or JSON filter patterns, for example
+  `'{ $.message = "court checked" }'`.
+- **First S02 deploy (2026-12-26):** `TennisDev-Stateful` took 42 s and `TennisDev-App` 173 s, and both reached
+  `UPDATE_COMPLETE` in eu-west-2. The 21:00 London run logged `court checks queued` (`courtsQueued` 1) and
+  `court checked` for `highbury-tennis` with all 7 dates, the 7th counted as zero slots (§6.4). No `court check
+  failed` line was logged, and the three failure queues held 0 messages. Better listed no Highbury sessions over
+  Christmas, so no scheduled run had written an item yet. A hand-written `put-item` showed the stream path working:
+  the stream-handler logged `slot opened` for the INSERT. The evidence was completed after the D33 redeploy below,
+  by the scheduled runs from 2026-12-26 23:00 to 2026-12-27 08:45 (S02 task 13.3 in
+  [`tasks.md`](../../.kiro/specs/02-walking-skeleton/tasks.md)).
+- **Second court (S02 design D33):** a live check at about 21:40 found no Highbury sessions on any of the 7 dates,
+  while `tennis-court-outdoor` (Islington Outdoor Tennis, same venue) had bookable slots. It was added to the catalogue
+  as a second court. After the redeploy, each run logged `court checks queued` with `courtsQueued` 2 and one
+  `court checked` line per court.
+- **Trigger a dev run on demand (S02 design D34):** from the repo root,
+  `aws-vault exec tennis -- npm run trigger:dev [-- --wait <0–600>]` (default 30 s). `scripts/trigger-dev.ts` can
+  only reach `TennisDev-App` in eu-west-2 in account 711801599713: it checks the account, resolves the orchestrator,
+  log groups and failure queues from `describe-stack-resources`, invokes the orchestrator once with a
+  `{"scheduledTime": …}` payload, waits, and prints the orchestrator, worker and `slot opened` lines and the three
+  failure-queue depths. Exit 0 means the run worked; 1 means it failed (invoke error, `court check failed`, or a
+  non-empty failure queue); 2 means the script couldn't run or check (usage, wrong account or no credentials, no
+  `aws`, a missing resource, a failed read). Each run makes 14 Better requests. It needs credentials, so it isn't a
+  `verify` step. Use it instead of a hand-built `aws lambda invoke`. First run on 2026-12-27: `courtsQueued` 2, a
+  `court checked` line for each court, all failure queues at 0, exit 0 (S02 task 15.3).
 
 **CI (later):** GitHub Actions with OIDC (`aws-actions/configure-aws-credentials`, `role-to-assume`). Use no stored
 keys, and a trust policy limited to this repo and branch. Pull requests run tests, `synth --strict` and `diff`. A push
@@ -658,13 +830,23 @@ prices weren't checked separately.
 | Cognito (Essentials) | $0 | 10,000 monthly active users free |
 | HTTP API | $0, then pennies | 1 million calls a month free for 12 months, then $1 per million |
 | EventBridge Scheduler | $0 | 14 million free |
-| SQS | $0 | 1 million requests free |
+| SQS | $0–$0.30 | 1 million requests free, shared with the legacy stack's queues. Idle polling by event source mappings uses most of it (below). |
 | SES | ~$0.10 | $0.10 per 1,000 emails |
 | CloudFront + WAF | $0 | Free flat-rate plan, no overage charges (§6.6) |
 | S3 | ~$0 | A few MB of SPA assets. Invalidations: first 1,000 paths a month free. |
 | CloudWatch | ~$0.20 | 12 alarm metrics (10 free). Logs within 5 GB. X-Ray within 100,000 traces. |
 | Budgets | $0 | No actions |
 | **Total** | **≈ $1 a month** | |
+
+**SQS idle polling.** An SQS event source mapping keeps long-polling its queue even when the queue is empty. When
+traffic is low, Lambda scales back to a few pollers, as few as 2
+([SQS scaling](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-scaling.html)). With 20-second long polls,
+that comes to roughly hundreds of thousands of `ReceiveMessage` requests a month per mapped queue, whether or not any
+message arrives. The account's 1 million free requests are shared with the legacy stack's two queues. In the S02 dev
+stage only `CourtCheckQueue` has a mapping. The three failure queues have no consumer, and DynamoDB stream polling by
+Lambda is free. The dev stage's estimate stays at about $0–$0.30 a month. Check Cost Explorer for SQS a week after
+the S02 deploy (from 2027-01-02) and record the real figure here. Each later queue with a mapping (user-notification
+in S06) adds its own idle polling.
 
 **Things that would break the £5 budget, each kept out or gated:**
 - **Worker duration at many courts** (§6.4): about 8 courts fit the free tier at 256 MB. Gate any increase on parallel
@@ -694,22 +876,35 @@ found.
 2. `NodejsFunction` falls back to Docker only when local esbuild is missing. Whether ESM output needs a `createRequire` banner.
    **Docker fallback confirmed (S01):** aws-cdk-lib's bundling uses Docker only when `forceDockerBundling` is set or no
    local esbuild is found; with the `esbuild` devDependency the `TennisFunction` tests bundle with `CDK_DOCKER`
-   pointing at a missing binary. **Banner still open:** S01 bundles no CommonJS dependency, so `TennisFunction` has no
-   banner. Without one, a bundled CommonJS dependency that calls `require()` on a Node built-in fails at runtime with
-   esbuild's "Dynamic require of … is not supported". The first spec that adds a runtime dependency checks its bundle
-   and, if needed, adds
-   `banner: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);"`.
+   pointing at a missing binary. **Banner not needed (S02):** S02 added the first runtime dependencies (AWS SDK v3,
+   Powertools Logger and Batch, Zod). The only CommonJS-only packages in the bundles are `mnemonist` and
+   `obliterator`, pulled in by `@aws-sdk/client-dynamodb`, and they `require()` only their own files, which esbuild
+   inlines. All three engine bundles load in Node with no banner, and `bundles.test.ts` (§9) checks that on every
+   run. A bundled CommonJS dependency that calls `require()` on a Node built-in would fail at load with esbuild's
+   "Dynamic require of … is not supported". That test would catch it, and the fix is
+   `banner: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);"` in
+   `TennisFunction`.
 3. Whether `NODE_OPTIONS=--enable-source-maps` is set automatically when `sourceMap: true`. **No (S01):**
    `sourceMap: true` only adds `--sourcemap` to esbuild, so `TennisFunction` sets `NODE_OPTIONS` itself.
 4. Whether EventBridge Scheduler invokes Lambda asynchronously, which means the orchestrator's async retries should be 0.
-5. Whether the Scheduler execution role's trust policy includes `aws:SourceAccount`.
+   **Yes (S02):** the [Lambda developer guide](https://docs.aws.amazon.com/lambda/latest/dg/with-eventbridge-scheduler.html)
+   says Scheduler invokes Lambda asynchronously, so the orchestrator has `MaximumRetryAttempts: 0` (§6.4).
+5. Whether the Scheduler execution role's trust policy includes `aws:SourceAccount`. **Yes (S02):** in aws-cdk-lib
+   2.279.0, `LambdaInvoke`'s role trusts `scheduler.amazonaws.com` with `StringEquals` `aws:SourceAccount` and
+   `aws:SourceArn` (the schedule group). `NotificationEngine` creates its own role with the same two conditions
+   (§6.4), and `NotificationEngine.test.ts` checks them.
 6. The CDK class for an S3 on-failure destination on stream event sources.
 7. SES reputation metric names in CloudWatch.
 8. Whether CloudWatch can publish to an SNS topic encrypted with `aws/sns`.
 9. Whether `CfnBudget` deploys from a eu-west region.
-10. `TableV2` synthesises `AWS::DynamoDB::GlobalTable`, which the logical-ID tests depend on.
+10. `TableV2` synthesises `AWS::DynamoDB::GlobalTable`, which the logical-ID tests depend on. **Confirmed (S02):**
+    aws-cdk-lib 2.279.0 emits `AWS::DynamoDB::GlobalTable` with one replica in the stack region. CourtAvailability's
+    logical ID is `DataTablesCourtAvailabilityDAB38167` in both Stateful stacks (§6.1).
 11. Whether refresh-token rotation works with the Amplify JS refresh flow.
 12. Whether `table.grant()` on a table with a GSI adds `index/*` resources. If it does, use hand-written statements for CourtSubscription.
+    **Partly settled (S02):** on CourtAvailability, which has no GSI, `table.grant(fn, "dynamodb:Query",
+    "dynamodb:PutItem")` gives exactly those actions on the table ARN, with no `index/*` resource. The GSI case is
+    still open for CourtSubscription (S04).
 13. CloudFront Free plan details:
     - whether this account is eligible (it must not be on the AWS Free Tier account plan);
     - whether managed response-headers policies and `priceClass` are allowed on the plan;

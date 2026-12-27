@@ -1,0 +1,11 @@
+{
+  "KeySchema": [
+    { "AttributeName": "courtDate", "KeyType": "HASH" },
+    { "AttributeName": "startTime", "KeyType": "RANGE" }
+  ],
+  "AttributeDefinitions": [
+    { "AttributeName": "courtDate", "AttributeType": "S" },
+    { "AttributeName": "startTime", "AttributeType": "S" }
+  ],
+  "StreamViewType": "NEW_AND_OLD_IMAGES"
+}

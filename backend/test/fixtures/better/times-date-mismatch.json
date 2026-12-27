@@ -1,0 +1,18 @@
+{
+  "data": [
+    {
+      "starts_at": { "format_24_hour": "13:00" },
+      "action_to_show": { "status": "BOOK" },
+      "spaces": 4,
+      "price": { "formatted_amount": "£12.85" },
+      "date": "2026-11-12"
+    },
+    {
+      "starts_at": { "format_24_hour": "14:00" },
+      "action_to_show": { "status": "BOOK" },
+      "spaces": 2,
+      "price": { "formatted_amount": "£12.85" },
+      "date": "2026-11-13"
+    }
+  ]
+}

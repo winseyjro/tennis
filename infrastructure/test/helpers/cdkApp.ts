@@ -1,4 +1,4 @@
-// Test helpers shared by app.test.ts and nag.test.ts.
+// Test helpers shared by app.test.ts, nag.test.ts and the construct tests.
 //
 // `new App()` in a test doesn't see cdk.json: the CLI passes its context and the version-reporting setting to the app
 // through environment variables. Two of those settings change the outcome of these tests, so the helper applies them
@@ -10,7 +10,8 @@
 //   has no Resources section, which CloudFormation Validate reports as F0001 and the flag above makes fatal.
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { App } from "aws-cdk-lib";
+import { App, Validations } from "aws-cdk-lib";
+import type { IConstruct } from "constructs";
 
 const CDK_JSON: string = path.resolve(__dirname, "..", "..", "cdk.json");
 
@@ -57,6 +58,31 @@ export function synthViolations(app: App): { readonly threw: boolean; readonly v
     threw = true;
   }
   return { threw, violations: readReport(app) };
+}
+
+export interface Acknowledgement {
+  readonly path: string;
+  readonly id: string;
+  readonly reason: string;
+}
+
+/**
+ * Every cdk-nag acknowledgement recorded on `root` or below, with the namespace prefix CDK adds to the ID removed.
+ * Added in S02 for the construct tests (DataTables, NotificationEngine) that check D23's exact acknowledgement list;
+ * TennisFunction.test.ts keeps its own S01 copy so that file stays unchanged.
+ */
+export function acknowledgements(root: IConstruct): Acknowledgement[] {
+  return root.node.findAll().flatMap((c: IConstruct) =>
+    c.node.metadata
+      .filter((m) => m.type === Validations.ACKNOWLEDGED_RULES_METADATA_KEY)
+      .flatMap((m) =>
+        Object.entries(m.data as Record<string, string>).map(([id, reason]) => ({
+          path: c.node.path,
+          id: id.replace(/^(annotation|AwsSolutions)::/i, ""),
+          reason,
+        })),
+      ),
+  );
 }
 
 function readReport(app: App): ReportedViolation[] {

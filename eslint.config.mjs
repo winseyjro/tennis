@@ -56,4 +56,20 @@ export default defineConfig([
     extends: [awscdk.configs.recommended],
     languageOptions: { parserOptions: { tsconfigRootDir: import.meta.dirname } },
   },
+  {
+    // S02 D10: config/ parses each function's env with Zod once at cold start, so every other module gets typed,
+    // validated values instead of reading process.env itself (domain purity, repository rule 8).
+    files: ["backend/src/**/*.{ts,mts,cts}"],
+    ignores: ["backend/src/config/**"],
+    rules: {
+      "no-restricted-properties": [
+        "error",
+        {
+          object: "process",
+          property: "env",
+          message: "Read environment variables only in backend/src/config/ and pass the parsed values in (S02 D10).",
+        },
+      ],
+    },
+  },
 ]);

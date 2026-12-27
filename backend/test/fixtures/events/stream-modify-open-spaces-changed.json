@@ -1,0 +1,46 @@
+{
+  "Records": [
+    {
+      "eventID": "eccbc87e4b5ce2fe28308fd9f2a7baf3",
+      "eventName": "MODIFY",
+      "eventVersion": "1.1",
+      "eventSource": "aws:dynamodb",
+      "awsRegion": "eu-west-2",
+      "dynamodb": {
+        "ApproximateCreationDateTime": 1798107303,
+        "Keys": {
+          "courtDate": { "S": "highbury-tennis#2026-12-27" },
+          "startTime": { "S": "10:00" }
+        },
+        "NewImage": {
+          "courtDate": { "S": "highbury-tennis#2026-12-27" },
+          "startTime": { "S": "10:00" },
+          "courtId": { "S": "highbury-tennis" },
+          "date": { "S": "2026-12-27" },
+          "available": { "BOOL": true },
+          "spaces": { "N": "2" },
+          "cost": { "N": "12.85" },
+          "bookingUrl": { "S": "https://bookings.better.org.uk/location/islington-tennis-centre/highbury-tennis/2026-12-27/by-time" },
+          "ttl": { "N": "1798934400" },
+          "updatedAt": { "S": "2026-12-24T10:15:03.000Z" }
+        },
+        "OldImage": {
+          "courtDate": { "S": "highbury-tennis#2026-12-27" },
+          "startTime": { "S": "10:00" },
+          "courtId": { "S": "highbury-tennis" },
+          "date": { "S": "2026-12-27" },
+          "available": { "BOOL": true },
+          "spaces": { "N": "4" },
+          "cost": { "N": "12.85" },
+          "bookingUrl": { "S": "https://bookings.better.org.uk/location/islington-tennis-centre/highbury-tennis/2026-12-27/by-time" },
+          "ttl": { "N": "1798934400" },
+          "updatedAt": { "S": "2026-12-24T10:00:02.000Z" }
+        },
+        "SequenceNumber": "100000000000000000003",
+        "SizeBytes": 610,
+        "StreamViewType": "NEW_AND_OLD_IMAGES"
+      },
+      "eventSourceARN": "arn:aws:dynamodb:eu-west-2:123456789012:table/CourtAvailability/stream/2026-12-01T00:00:00.000"
+    }
+  ]
+}

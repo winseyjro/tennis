@@ -72,8 +72,13 @@ const ALLOWED: readonly string[] = [
   "config/allowed.ts",
 ];
 
-// The fixtures import these on purpose without installing them (design: package rules match the bare specifier).
-const UNINSTALLED_PACKAGES: readonly string[] = ["@aws-lambda-powertools/logger", "@aws-sdk/client-dynamodb"];
+// The packages the fixtures import. S01 had them uninstalled (so the bare-specifier half of the package rules was
+// tested); S02 installs them as backend dependencies (D16), so they now resolve into node_modules. Either way the
+// rule must fire, so the test accepts both forms (S02 task 1.2).
+const FIXTURE_PACKAGES: readonly string[] = ["@aws-lambda-powertools/logger", "@aws-sdk/client-dynamodb"];
+
+// A resolved package path such as node_modules/@aws-sdk/client-dynamodb/dist-cjs/index.js → @aws-sdk/client-dynamodb.
+const NODE_MODULES_PACKAGE = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)\//;
 
 const runCruise = async (): Promise<CruiseLayersOutput> => {
   const { stdout } = await promisify(execFile)(
@@ -84,9 +89,12 @@ const runCruise = async (): Promise<CruiseLayersOutput> => {
   return JSON.parse(stdout) as CruiseLayersOutput;
 };
 
-/** Repository-relative fixture path → path relative to FIXTURE_SRC; bare specifiers are returned unchanged. */
-const relative = (source: string): string =>
-  source.startsWith(`${FIXTURE_SRC}/`) ? source.slice(FIXTURE_SRC.length + 1) : source;
+/** Repository-relative fixture path → path relative to FIXTURE_SRC; a resolved node_modules path → its package
+ *  name; bare specifiers are returned unchanged. */
+const relative = (source: string): string => {
+  if (source.startsWith(`${FIXTURE_SRC}/`)) return source.slice(FIXTURE_SRC.length + 1);
+  return NODE_MODULES_PACKAGE.exec(source)?.[1] ?? source;
+};
 
 const fixtureFilesOnDisk = (): string[] =>
   readdirSync(path.join(REPO_ROOT, FIXTURE_SRC), { recursive: true, encoding: "utf8" })
@@ -122,7 +130,8 @@ describe("layer rules (.dependency-cruiser.cjs layerRules)", () => {
     it("cruises every fixture file and resolves every relative import", () => {
       const cruised = result.modules.map(relative);
       expect(cruised).toEqual(expect.arrayContaining(fixtureFilesOnDisk()));
-      expect([...result.unresolved].sort()).toEqual(UNINSTALLED_PACKAGES);
+      // Only the fixture packages may be unresolved (when not installed); a relative import never may.
+      expect(result.unresolved.filter((s) => !FIXTURE_PACKAGES.includes(s))).toEqual([]);
     });
   });
 

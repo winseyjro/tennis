@@ -1,0 +1,20 @@
+import { SQSClient } from "@aws-sdk/client-sqs";
+import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { createDocumentClient } from "../adapters/dynamodb/documentClient";
+
+// SDK clients are created once per execution environment and reused across invocations (rule 9), so connections
+// and resolved credentials survive warm starts. Created on first use, not at import, so a function only builds the
+// clients it needs. With no options the SDK reads region and credentials from the Lambda environment.
+
+let sharedDocumentClient: DynamoDBDocumentClient | undefined;
+let sharedSqsClient: SQSClient | undefined;
+
+export function documentClient(): DynamoDBDocumentClient {
+  sharedDocumentClient ??= createDocumentClient();
+  return sharedDocumentClient;
+}
+
+export function sqsClient(): SQSClient {
+  sharedSqsClient ??= new SQSClient({});
+  return sharedSqsClient;
+}

@@ -45,6 +45,11 @@ const TARGETS: readonly Target[] = [...LAYERS, ...PACKAGES];
 
 const isPackage = (target: Target): target is Package => (PACKAGES as readonly string[]).includes(target);
 
+// S02 installs PACKAGES as backend dependencies (D16), so dependency-cruiser reports a resolved path such as
+// node_modules/@aws-sdk/client-dynamodb/dist-cjs/index.js instead of the bare specifier. The rules match both forms;
+// the oracle compares package names (S02 task 1.2).
+const NODE_MODULES_PACKAGE = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)\//;
+
 /** True when `layer` is `parent` or a folder inside it (adapters/dynamodb/streams is inside adapters). */
 const within = (layer: Layer, parent: Layer): boolean => layer === parent || layer.startsWith(`${parent}/`);
 
@@ -106,8 +111,10 @@ describe("Property 4: each layer rule fires on its own violation and nowhere els
   let srcRel: string;
   let result: CruiseLayersOutput;
 
-  const relative = (source: string): string =>
-    source.startsWith(`${srcRel}/`) ? source.slice(srcRel.length + 1) : source;
+  const relative = (source: string): string => {
+    if (source.startsWith(`${srcRel}/`)) return source.slice(srcRel.length + 1);
+    return NODE_MODULES_PACKAGE.exec(source)?.[1] ?? source;
+  };
 
   const violationsFrom = (file: string): Found[] =>
     result.violations
@@ -161,7 +168,8 @@ describe("Property 4: each layer rule fires on its own violation and nowhere els
     it("cruises every generated file and resolves every relative import", () => {
       const cruised = result.modules.map(relative);
       expect(cruised).toEqual(expect.arrayContaining([...LAYERS.map(leafOf), ...PAIRS.map((p) => p.file)]));
-      expect([...result.unresolved].sort()).toEqual([...PACKAGES].sort());
+      // Only PACKAGES may be unresolved (when not installed); a relative import never may.
+      expect(result.unresolved.filter((s) => !isPackage(s as Target))).toEqual([]);
     });
   });
 

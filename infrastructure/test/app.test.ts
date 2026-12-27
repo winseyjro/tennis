@@ -2,7 +2,8 @@
 // and tags" table). cdk-nag registration (R9.5) is in nag.test.ts.
 //
 // Property 2: every stack is credential-free, tagged and protected per stage.
-// Property 3: empty stacks contain no billable resources.
+// Property 3: stacks contain no billable resources beyond the expected per-stack list (S02 D26 replaced the S01
+// "metadata only" check with that list; S02 adds R11.5's no-import and dependency checks).
 // Both are checked over every stack buildApp returns, for two stage lists: the real config.ts `stages`, and a variant
 // with different accounts and swapped flags. The variant catches values hard-coded in lib/ instead of read from the
 // stage config. The expected values come from an oracle written from the design tables, not from the implementation.
@@ -31,7 +32,37 @@ interface ExpectedStack {
   readonly terminationProtection: boolean;
   readonly tags: Readonly<Record<string, string>>;
   readonly requireRetainedTables: boolean;
+  /** Every resource type in the template, sorted, one entry per resource (S02 D26 replaced "only metadata"). */
+  readonly resourceTypes: readonly string[];
+  /** Stack names this stack depends on (R11.5: App on its own Stateful stack only). */
+  readonly dependsOn: readonly string[];
 }
+
+/** `n` copies of `type`, for resource lists with repeated types. */
+function times(n: number, type: string): string[] {
+  return Array.from({ length: n }, () => type);
+}
+
+// Per-kind resource lists, extended by each spec that adds resources. S02 task 10 adds the CourtAvailability table
+// (TableV2 → AWS::DynamoDB::GlobalTable) to Stateful; task 11 adds the NotificationEngine (design D22) to App:
+// 3 TennisFunctions (function, log group, role, default policy each), the scheduler role and its policy, 4 queues with
+// their TLS-only policies, the orchestrator's EventInvokeConfig, 2 event source mappings and 1 schedule.
+const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
+  stateful: ["AWS::CDK::Metadata", "AWS::DynamoDB::GlobalTable"],
+  app: [
+    "AWS::CDK::Metadata",
+    ...times(3, "AWS::Lambda::Function"),
+    ...times(3, "AWS::Logs::LogGroup"),
+    ...times(4, "AWS::IAM::Role"),
+    ...times(4, "AWS::IAM::Policy"),
+    ...times(4, "AWS::SQS::Queue"),
+    ...times(4, "AWS::SQS::QueuePolicy"),
+    "AWS::Lambda::EventInvokeConfig",
+    ...times(2, "AWS::Lambda::EventSourceMapping"),
+    "AWS::Scheduler::Schedule",
+  ],
+  account: ["AWS::CDK::Metadata"],
+};
 
 const PREFIX: Readonly<Record<StageName, string>> = { prod: "TennisProd", dev: "TennisDev" };
 
@@ -63,6 +94,8 @@ function expectedStacks(stageList: readonly StageConfig[]): ExpectedStack[] {
       terminationProtection: s.retainData,
       tags: stageTags(s.stage),
       requireRetainedTables: s.retainData,
+      resourceTypes: RESOURCE_TYPES.stateful,
+      dependsOn: [],
     });
     expected.push({
       id: `${PREFIX[s.stage]}-App`,
@@ -72,6 +105,8 @@ function expectedStacks(stageList: readonly StageConfig[]): ExpectedStack[] {
       terminationProtection: false,
       tags: stageTags(s.stage),
       requireRetainedTables: s.retainData,
+      resourceTypes: RESOURCE_TYPES.app,
+      dependsOn: [`${PREFIX[s.stage]}-Stateful`],
     });
   }
   const prod = stageList.find((s: StageConfig) => s.stage === "prod");
@@ -84,6 +119,8 @@ function expectedStacks(stageList: readonly StageConfig[]): ExpectedStack[] {
     terminationProtection: false,
     tags: stageTags("account"),
     requireRetainedTables: true,
+    resourceTypes: RESOURCE_TYPES.account,
+    dependsOn: [],
   });
   return expected;
 }
@@ -186,17 +223,31 @@ describe.each(STAGE_SETS)("buildApp(%s)", (_label: string, stageList: readonly S
     });
   });
 
-  describe("R8.4 empty stacks (Property 3)", () => {
-    it.each(cases)("%s contains only AWS::CDK::Metadata resources", (_id, e) => {
+  describe("R8.4 stack contents (Property 3, per-stack resource list since S02 D26)", () => {
+    // S01 checked "only AWS::CDK::Metadata". From S02 each stack kind has an exact list, so a resource appearing in
+    // the wrong stack (for example a table in App, R11.5) or a billable resource nobody planned fails here.
+    it.each(cases)("%s contains exactly the expected resource types", (_id, e) => {
       const resources = (artifact(e.id).template as { Resources?: Record<string, { Type: string }> }).Resources ?? {};
-      expect(Object.values(resources).map((r) => r.Type)).toEqual(
-        Object.keys(resources).map(() => "AWS::CDK::Metadata"),
-      );
+      expect(Object.values(resources).map((r) => r.Type).sort()).toEqual([...e.resourceTypes].sort());
     });
 
     it.each(cases)("%s has no error annotations", (_id, e) => {
       const errors = artifact(e.id).messages.filter((m) => m.level === SynthesisMessageLevel.ERROR);
       expect(errors).toEqual([]);
+    });
+  });
+
+  describe("R11.5 Stateful → App references", () => {
+    // Weak cross-stack references (cdk.json) pass values through stack outputs and parameters, never exports, so no
+    // template may hold Fn::ImportValue. Passes trivially until task 11 makes AppStack reference the table.
+    it.each(cases)("%s has no Fn::ImportValue", (_id, e) => {
+      expect(JSON.stringify(artifact(e.id).template)).not.toContain("Fn::ImportValue");
+    });
+
+    // AppStack depends on its own stage's StatefulStack and nothing else; nothing depends the other way, which would
+    // be a cycle (INFRASTRUCTURE.md §2).
+    it.each(cases)("%s has exactly the expected stack dependencies", (_id, e) => {
+      expect(pickStack(built, e).dependencies.map((s: Stack) => s.stackName).sort()).toEqual([...e.dependsOn].sort());
     });
   });
 });

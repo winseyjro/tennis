@@ -30,6 +30,10 @@ const INFRASTRUCTURE_FILES: readonly string[] = [
 
 const NON_INFRASTRUCTURE_FILES: readonly string[] = LINTED_FILES.filter((f) => !f.startsWith("infrastructure/"));
 
+// S02 D10: backend/src may read process.env only under backend/src/config/.
+const PROCESS_ENV_RESTRICTED_FILES: readonly string[] = ["backend/src/domain/x.ts", "backend/src/entrypoints/x.ts"];
+const PROCESS_ENV_ALLOWED_FILES: readonly string[] = ["backend/src/config/env.ts"];
+
 // One or more paths per ignore pattern in D5.
 const IGNORED_FILES: readonly string[] = [
   "legacy/infrastructure/lib/tennis-notifier-stack.ts",
@@ -72,6 +76,9 @@ interface DerivedRules {
 interface FileResult {
   readonly ignored?: boolean;
   readonly rules?: RuleSeverities | null; // null: no config object matches the file
+  // The raw no-restricted-properties entry ([severity, ...options]), kept because `rules` drops the options and the
+  // S02 R10.1 check needs to see which property is restricted. null: the rule isn't configured for the file.
+  readonly restrictedProperties?: unknown;
   readonly error?: string;
 }
 
@@ -122,7 +129,12 @@ for (const file of files) {
   try {
     const ignored = await eslint.isPathIgnored(file);
     const config = await eslint.calculateConfigForFile(file);
-    results[file] = { ignored, rules: config ? normalise(config.rules) : null };
+    const restricted = config && config.rules ? config.rules["no-restricted-properties"] : undefined;
+    results[file] = {
+      ignored,
+      rules: config ? normalise(config.rules) : null,
+      restrictedProperties: restricted === undefined ? null : restricted,
+    };
   } catch (e) {
     results[file] = { error: message(e) };
   }
@@ -151,7 +163,15 @@ function runProbe(relativeFiles: readonly string[]): ProbeOutput {
 let probe: ProbeOutput;
 
 beforeAll(() => {
-  probe = runProbe([...new Set([...LINTED_FILES, ...INFRASTRUCTURE_FILES, ...IGNORED_FILES])]);
+  probe = runProbe([
+    ...new Set([
+      ...LINTED_FILES,
+      ...INFRASTRUCTURE_FILES,
+      ...IGNORED_FILES,
+      ...PROCESS_ENV_RESTRICTED_FILES,
+      ...PROCESS_ENV_ALLOWED_FILES,
+    ]),
+  ]);
 }, 60_000);
 
 function resultFor(file: string): FileResult {
@@ -226,5 +246,38 @@ describe("R3.2 eslint-plugin-awscdk only under infrastructure/", () => {
 describe("R3.3 ignored paths", () => {
   it.each(IGNORED_FILES)("ignores %s", (file: string) => {
     expect(resultFor(file).ignored).toBe(true);
+  });
+});
+
+interface RestrictedProperty {
+  readonly object?: unknown;
+  readonly property?: unknown;
+}
+
+// Severity of the no-restricted-properties rule for a file, and whether one of its options names process.env.
+// ESLint's calculateConfigForFile returns the merged entry as [severity, ...options] (or a bare severity).
+function processEnvRestriction(file: string): { readonly severity: Severity; readonly restrictsProcessEnv: boolean } {
+  const raw = resultFor(file).restrictedProperties;
+  if (raw === null || raw === undefined) return { severity: 0, restrictsProcessEnv: false };
+  const [level, ...options] = Array.isArray(raw) ? (raw as unknown[]) : [raw];
+  const severity: Severity = level === "error" || level === 2 ? 2 : level === "warn" || level === 1 ? 1 : 0;
+  const restrictsProcessEnv = options.some((option: unknown) => {
+    const o = (option ?? {}) as RestrictedProperty;
+    return o.object === "process" && o.property === "env";
+  });
+  return { severity, restrictsProcessEnv };
+}
+
+describe("S02 R10.1 process.env is read only under backend/src/config", () => {
+  it.each(PROCESS_ENV_RESTRICTED_FILES)("reports process.env as an error in %s", (file: string) => {
+    expect(resultFor(file).ignored).toBe(false);
+    expect(processEnvRestriction(file)).toEqual({ severity: 2, restrictsProcessEnv: true });
+  });
+
+  it.each(PROCESS_ENV_ALLOWED_FILES)("allows process.env in %s", (file: string) => {
+    expect(resultFor(file).ignored).toBe(false);
+    const { severity, restrictsProcessEnv } = processEnvRestriction(file);
+    // Allowed means the rule is off for the file, or on without a process.env entry.
+    expect(severity > 0 && restrictsProcessEnv).toBe(false);
   });
 });

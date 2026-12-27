@@ -1,7 +1,8 @@
 # Software architecture and code structure
 
 > **Status:** partly built. S01 (`01-foundation`) built the workspace, tooling, layer rules and empty `backend/`
-> folders (§8). The layers' code is still the proposed plan.
+> folders (§8). S02 (`02-walking-skeleton`) built the first code in every layer for the check path (orchestrator,
+> worker, stream handler; AP-01 and AP-02). The rest of the layers' code is still the proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where) and
 > [`DATA_MODEL.md`](./DATA_MODEL.md) (tables and access patterns `AP-01`…`AP-13`).
@@ -133,6 +134,7 @@ dependency-cruiser rule in CI enforces this (§8).
 | **adapters** | Port implementations: DynamoDB repositories, the SES sender, SQS publishers, Better and ClubSpark clients. Mapping between domain objects and stored items or API payloads. Turning AWS errors into domain results | Contain business decisions |
 | **entrypoints** | One file per Lambda. Parse and validate the event (Zod), get the caller's identity, call one use case, map the result to a response or batch-failure list | Contain business logic, or call AWS directly |
 | **composition** | Create clients and adapters once per cold start and inject them into use cases | Be imported by domain, application or adapters |
+| **config** | One Zod env schema per function (`OrchestratorEnv`, `WorkerEnv` …) and `loadEnv(schema)`, which the composition builders call once per cold start. A missing or empty variable throws a `ValidationError` that names it. This is the **only** code in `backend/src` that reads `process.env` (§8). | Be imported by anything but composition |
 
 ---
 
@@ -170,7 +172,7 @@ straight from its constructor.
 | Use case | Triggered by (entrypoint) | Ports used | Access patterns |
 |---|---|---|---|
 | `QueueCourtChecks` | `engine/orchestrator` | `CourtCheckQueue`, `CourtCatalogue` | none |
-| `CheckCourtAvailability` | `engine/worker` | `BookingProviderRegistry`, `SlotRepository`, `Clock` | AP-01, AP-02, AP-03 |
+| `CheckCourtAvailability` | `engine/worker` | `CourtCatalogue`, `BookingProviders`, `SlotRepository`, `Clock` | AP-01, AP-02, AP-03 |
 | `FindSubscribersForOpenedSlots` | `engine/stream-handler` | `SubscriptionRepository`, `UserNotificationQueue` | AP-04 |
 | `NotifyUser` | `engine/notifier` | `PreferencesRepository`, `SlotRepository`, `NotificationRepository`, `EmailSender`, `Clock` | AP-05, AP-06, AP-07, AP-08 |
 | `SyncSubscriptions` | `engine/subscription-sync` | `SubscriptionRepository` | AP-12, AP-13 |
@@ -203,7 +205,7 @@ classDiagram
         <<interface>>
         +listForCourtDay(courtId, date) CourtSlot[]
         +listOpenForCourtDay(courtId, date) CourtSlot[]
-        +save(slot) void
+        +save(slot, at) void
         +close(slotId, at) boolean
     }
     note for SlotRepository "listForCourtDay: AP-01\nlistOpenForCourtDay: AP-06\nsave: AP-02\nclose: AP-03"
@@ -216,7 +218,11 @@ classDiagram
     note for NotificationRepository "latestFor: AP-07 (null if none)\nrecord: AP-08\nlistFor: AP-11"
     class BookingProvider {
         <<interface>>
-        +fetchAvailability(venue, date) CourtSlot[]
+        +fetchAvailability(court, date) CourtSlot[]
+    }
+    class BookingProviders {
+        <<interface>>
+        +forCourt(court) BookingProvider
     }
     class EmailSender {
         <<interface>>
@@ -239,8 +245,17 @@ classDiagram
 The access-pattern IDs in the notes are the link to `DATA_MODEL.md`. Adding a method to a repository means adding a
 pattern there first.
 
-`BookingProvider` already exists in `lambda/types/booking-provider.ts` and is already a port. It moves into
-`application/ports` and returns domain `CourtSlot`s instead of `NormalizedSlot`.
+Signatures that S02 fixed:
+- `BookingProvider.fetchAvailability(court: Court, date: LondonDate)` takes the catalogue `Court`, not a venue or a
+  court ID. The use case never handles venue identifiers, and the adapter gets the venue without a second catalogue
+  lookup. It returns open (bookable) `CourtSlot`s only and throws on transport or format errors.
+  `BookingProviders.forCourt(court)` picks the provider for `court.venue.system`; `BookingProviderRegistry` is its
+  adapter.
+- `SlotRepository.save(slot: CourtSlot, at: Date)`: `at` becomes the item's `updatedAt`, as in `close(slotId, at)`.
+  The use case reads `clock.now()`, so repositories never read a clock.
+
+`BookingProvider` came from `legacy/lambda/types/booking-provider.ts`. It now lives in `application/ports` and returns
+domain `CourtSlot`s instead of `NormalizedSlot`.
 
 ---
 
@@ -335,17 +350,18 @@ Entrypoints call `decodeSlotChange(record)` or `decodePreferencesChange(record)`
 
 ### 6.4 Sketch
 
-Illustrative code, not final. Exact library signatures get checked when it's built.
+The full target shape, including the parts later specs add (AP-03 and `toClose` in S05, AP-06 in S06). S02 built the
+AP-01/AP-02 subset; where a sketch and the code under `backend/src` differ, the code is authoritative.
 
 ```ts
 // application/ports/SlotRepository.ts
 export interface SlotRepository {
   /** AP-01: every stored slot for one court-day. */
-  listForCourtDay(courtId: CourtId, date: LondonDate): Promise<CourtSlot[]>;
+  listForCourtDay(courtId: CourtId, date: LondonDate): Promise<readonly CourtSlot[]>;
   /** AP-06: open slots only. */
-  listOpenForCourtDay(courtId: CourtId, date: LondonDate): Promise<CourtSlot[]>;
-  /** AP-02: create or replace a slot. */
-  save(slot: CourtSlot): Promise<void>;
+  listOpenForCourtDay(courtId: CourtId, date: LondonDate): Promise<readonly CourtSlot[]>;
+  /** AP-02: create or replace a slot; `at` becomes updatedAt. */
+  save(slot: CourtSlot, at: Date): Promise<void>;
   /** AP-03: returns false if the slot was already closed or has expired. */
   close(slotId: SlotId, at: Date): Promise<boolean>;
 }
@@ -411,51 +427,60 @@ export class DynamoTable {
 // application/use-cases/CheckCourtAvailability.ts
 export class CheckCourtAvailability {
   constructor(
-    private readonly providers: BookingProviderRegistry,
+    private readonly catalogue: CourtCatalogue,
+    private readonly providers: BookingProviders,
     private readonly slots: SlotRepository,
     private readonly clock: Clock,
     private readonly detector = new SlotChangeDetector(),
   ) {}
 
-  async execute(courtId: CourtId): Promise<CheckResult> {
-    const provider = this.providers.forCourt(courtId);
-    const result = new CheckResult(courtId);
-    for (const date of LondonDate.today(this.clock).next(7)) {
-      const [fetched, stored] = await Promise.all([
-        provider.fetchAvailability(courtId, date),
-        this.slots.listForCourtDay(courtId, date),
-      ]);
+  async execute(courtId: CourtId): Promise<CheckCourtAvailabilityResult> {
+    const court = this.catalogue.get(courtId); // unknown court: ValidationError before any I/O
+    const provider = this.providers.forCourt(court);
+    const dates = LondonDate.today(this.clock.now()).next(7);
+    for (const date of dates) {
+      const fetched = await provider.fetchAvailability(court, date);
+      const stored = await this.slots.listForCourtDay(court.id, date);
       const { toWrite, toClose } = this.detector.diff(stored, fetched);
-      await Promise.all(toWrite.map((slot) => this.slots.save(slot)));
-      for (const slot of toClose) result.recordClose(await this.slots.close(slot.id, this.clock.now()));
-      result.recordWrites(toWrite.length);
+      const at = this.clock.now();
+      await Promise.all(toWrite.map((slot) => this.slots.save(slot, at)));
+      for (const slot of toClose) await this.slots.close(slot.id, at); // S05
+      // ... count fetched and written slots
     }
-    return result;
+    return { courtId: court.id.value, dates: dates.map(String), slotsFetched, slotsWritten }; // the handler logs it
   }
 }
 ```
 
 ```ts
 // composition/checkCourtAvailability.ts (runs once per cold start)
-export function buildCheckCourtAvailability(env = loadEngineEnv()): CheckCourtAvailability {
-  const slots = new DynamoSlotRepository(new DynamoTable(documentClient(), env.COURT_AVAILABILITY_TABLE));
-  return new CheckCourtAvailability(bookingProviders(), slots, systemClock);
+export function buildCheckCourtAvailability(env: WorkerEnv = loadEnv(WorkerEnv)): CheckCourtAvailability {
+  return new CheckCourtAvailability(
+    new CourtCatalogue(COURTS),
+    new BookingProviderRegistry({ better: new BetterProvider(new BetterApiClient()) }),
+    new DynamoSlotRepository(new DynamoTable(documentClient(), env.COURT_AVAILABILITY_TABLE)),
+    systemClock,
+  );
 }
 ```
 
 ```ts
-// entrypoints/engine/worker.ts: thin. Parse, delegate, report partial failures.
-const checkCourt = buildCheckCourtAvailability();
-const processor = new BatchProcessor(EventType.SQS);
+// entrypoints/engine/worker.ts: the Lambda entry, wiring only (§7)
+export const handler: WorkerHandler = createWorkerHandler({ checkCourt: buildCheckCourtAvailability(), logger });
 
-const recordHandler = async (record: SQSRecord): Promise<void> => {
-  const { courtId } = CourtCheckMessage.parse(JSON.parse(record.body)); // Zod, at the trust boundary
-  const result = await checkCourt.execute(CourtId.of(courtId));
-  logger.info("court checked", result.summary());
-};
-
-export const handler: SQSHandler = async (event, context) =>
-  processPartialResponse(event, recordHandler, processor, { context });
+// entrypoints/engine/createWorkerHandler.ts: thin. Parse, delegate, log, report partial failures.
+export function createWorkerHandler(deps: WorkerHandlerDeps): WorkerHandler {
+  const handleRecord = async (record: SQSRecord): Promise<void> => {
+    const courtId = parseBody(record.body); // JSON.parse + CourtCheckMessage (Zod) + CourtId.of, at the trust boundary
+    const result = await deps.checkCourt.execute(courtId);
+    deps.logger.info("court checked", { ...result });
+  }; // on error: log "court check failed" with the message ID, then rethrow so the record is reported
+  return async (event, context) => {
+    deps.logger.addContext(context);
+    const processor = new BatchProcessor(EventType.SQS); // one per invocation
+    return processPartialResponse(event, handleRecord, processor, { processInParallel: false });
+  };
+}
 ```
 
 ---
@@ -473,8 +498,35 @@ export const handler: SQSHandler = async (event, context) =>
 | put-preferences | `entrypoints/api/put-preferences.ts` | HTTP API | Router with Zod body validation |
 | list-notifications | `entrypoints/api/list-notifications.ts` | HTTP API | Router, cursor in the query string |
 
+Each Lambda has two files in its folder:
+- **The entry file** (`<name>.ts`, the path in the table and the `TennisFunction` entry) is wiring only: it imports its
+  factory, its composition builder (the stream handler imports its stream decoder instead) and `logger` from
+  `entrypoints/shared/observability.ts`, and its only other statement is
+  `export const handler = create<Name>Handler({ <use case>: build<UseCase>(), logger })`. Composition runs at import,
+  once per cold start, so a missing environment variable fails the first invocation with its name.
+- **The factory** (`create<Name>Handler.ts`) takes its dependencies (the use case as `Pick<UseCase, "execute">`, or
+  the stream decoder) and a `LogSink`, and returns the handler. It holds the event parsing, logging and batch
+  handling. Tests import the factory with fakes, so they never run composition, parse the environment or build SDK
+  clients. Factories don't import `composition/`, `config/`, adapters, the AWS SDK or the Powertools Logger.
+
+A source-scan test in `backend/test/unit/architecture/entrypoint-layout.test.ts` enforces this layout.
+
+**Queue message contracts live next to their ports.** A queue message's Zod schema and inferred type are exported
+from the port file, for example `CourtCheckMessage` in `application/ports/CourtCheckQueue.ts`. The SQS adapter encodes
+with it and the consuming entrypoint decodes with it, so producer and consumer share one definition and the
+entrypoint never imports `adapters/sqs`. Later queues follow the same pattern.
+
+**Only entrypoints log.** Use cases return result objects (for example `{ courtId, dates, slotsFetched,
+slotsWritten }`) and the handler logs them; domain, application and adapters never log. Every handler calls
+`logger.addContext(context)` first. Batch handlers build a new Powertools `BatchProcessor` per invocation, so no state
+leaks between invocations, and failed records are reported in `batchItemFailures`. The worker also logs each failed
+record at error level (`court check failed`, with the SQS message ID and the error) before rethrowing it, and runs its
+records one after another (`processInParallel: false`) so a larger batch never multiplies the load on Better.
+
 Shared entrypoint code lives in `entrypoints/shared/`:
-- `observability.ts`: a single Powertools `Logger` and `Tracer`.
+- `observability.ts`: the one Powertools `Logger`, and the `LogSink` type (`Pick<Logger, "info" | "warn" | "error" |
+  "addContext">`) that factories take. It is the only file that imports `@aws-lambda-powertools/logger`. The
+  Powertools `Tracer` joins it in S08.
 - `auth.ts`: reads `sub`, `email` and `name` from the JWT authorizer claims. This is the only place identity is read.
 - `httpErrors.ts`: maps `ValidationError` → 400 and `NotFoundError` → 404. Anything else is a 500 with no internal details.
 
@@ -539,7 +591,7 @@ tennis_app/
 │   │   │   ├── engine/                    # orchestrator, worker, stream-handler, notifier, subscription-sync
 │   │   │   └── shared/                    # observability, auth, httpErrors
 │   │   ├── composition/                   # one builder per use case + shared client factories
-│   │   └── config/                        # env schemas (Zod), parsed once per cold start
+│   │   └── config/                        # env schemas (Zod), parsed once per cold start; the only process.env reader
 │   └── test/
 │       ├── unit/                          # mirrors src/domain and src/application
 │       ├── integration/                   # repositories against DynamoDB Local
@@ -594,6 +646,12 @@ Infrastructure is planned in [`INFRASTRUCTURE.md`](./INFRASTRUCTURE.md):
   `entrypoints` may import the stream decoders in `adapters/dynamodb/streams/` (§6.3).
 - `no-circular`: no circular imports anywhere in `backend/src`.
 
+**Environment access** is enforced by ESLint rather than dependency-cruiser, because it is a property read, not an
+import: `eslint.config.mjs` sets `no-restricted-properties` (`process.env`) to `error` for `backend/src/**`, with the
+whole `backend/src/config/**` folder exempt. So `config/` is the only code that reads `process.env`; composition
+passes the parsed values into adapters through their constructors. `scripts/test/lint.test.ts` checks the rule applies
+to `domain/` and `entrypoints/` and not to `config/env.ts`.
+
 Package rules match both the bare specifier and the resolved `node_modules/` path, so they fire even before the
 package is installed. `.dependency-cruiser.cjs` also exports `layerRules(srcRoot)`, which the tests in
 `backend/test/unit/architecture/` run against deliberate violations in `backend/test/fixtures/layers/` (excluded from
@@ -609,11 +667,30 @@ function. dependency-cruiser is ESM-only, so the tests run it in a child process
 |---|---|---|---|
 | Domain unit | Value objects, entities, `SlotChangeDetector`, `Preferences.subscriptionKeys()`, `LondonDate` around clock changes | Plain Jest, no mocks | ms |
 | Use case unit | Each use case's orchestration and edge cases (empty preferences, provider error, duplicate notification) | Jest with in-memory fakes from `test/fakes`, not SDK mocks | ms |
-| Repository contract | The behaviour every implementation of a port must have, for example "`close` returns false when already closed" | One shared suite, run against the in-memory fake and the Dynamo repository, so the fakes stay faithful | seconds |
-| Repository integration | Real key conditions, condition expressions, pagination, GSI queries | DynamoDB Local in Docker. Tables are created from the same definitions as CDK, where practical. | seconds |
-| Adapter error paths | `UnprocessedItems` retries, throttling, SES failures | `aws-sdk-client-mock` | ms |
+| Property | Rules that must hold for every input: `LondonDate` stepping, `SlotChangeDetector.diff`, key and mapper round trips, stream decoding, Better parsing, both use cases | fast-check, in `*.property.test.ts` files next to the example tests | ms to seconds |
+| Repository contract | The behaviour every implementation of a port must have, for example "`close` returns false when already closed" | One shared suite (`test/contract/slotRepository.contract.ts`), run against the in-memory fake in the unit project and against `DynamoSlotRepository` on DynamoDB Local in the integration project, so the fakes stay faithful | seconds |
+| Repository integration | Real key conditions, condition expressions, pagination, GSI queries | DynamoDB Local in Docker. The table is created from `test/fixtures/tables/court-availability.json`, which `DataTables.test.ts` compares with the CDK table. | seconds |
+| Adapter error paths | `UnprocessedItems` retries, throttling, SES failures | A real SDK client with fake credentials and endpoint `http://127.0.0.1:9`, whose `send` is replaced by a recorder that answers with scripted replies. No `aws-sdk-client-mock`. | ms |
+| Booking provider adapters | Parsing provider responses and HTTP errors | Response bodies in `test/fixtures/better/` (one folder per provider), served through the injected `fetch`. `forbidLiveFetch()` fails any test that reaches `globalThis.fetch`. | ms |
 | Entrypoint | Event parsing, auth claims, status mapping, batch-failure reporting | Fixture events, use cases replaced with fakes | ms |
+| Architecture | Layer rules (§8) and the entrypoint layout (§7) | dependency-cruiser against deliberate violations in `test/fixtures/layers/`; TypeScript source scans in `entrypoint-layout.test.ts` | seconds |
 | Infrastructure | Resources, IAM least privilege, stream filters, DLQs | `aws-cdk-lib/assertions` (project rule) | seconds |
+| Bundles | Each Lambda bundle loads as Lambda loads it | `infrastructure/test/bundles.test.ts` builds the bundles with esbuild and imports each `index.mjs` in a child Node process run with `--permission` and no `--allow-net`, so any network call fails | seconds |
+
+Notes on how S02 set these up:
+- **SDK clients in adapter tests** are real instances with only `send` swapped, because some SDK helpers check the
+  client's class (`paginateQuery` requires a real `DynamoDBDocumentClient`). The fake endpoint and credentials catch
+  anything that bypasses the recorder. `SqsCourtCheckQueue` takes `Pick<SQSClient, "send">`; `DynamoTable` takes the
+  whole `DynamoDBDocumentClient` because it calls `paginateQuery`. Either way the real instance needs no cast.
+- **fast-check** ships only an ESM build. The root `jest.config.mjs` transpiles that one package to CommonJS, so
+  tests import it as `import * as fc from "fast-check"` (there is no default export). `fc.record` builds
+  null-prototype objects, which `toStrictEqual` treats as different from object literals, so expected values are
+  written as plain literals.
+- **DynamoDB Local** runs only for the integration project. Its Jest `globalSetup` starts one container
+  (`docker run` of `amazon/dynamodb-local:3.3.2`, in-memory, bound to `127.0.0.1`) and `globalTeardown` removes it.
+  Every container carries a label, and the next run removes any labelled container a killed run left behind.
+- **Better fixtures:** `times-highbury-tennis-2026-11-12.json` (from the HAR) and `times-not-viewable-422.json` (a
+  live 422 for an unreleased date) are recorded responses. The other Better fixtures are hand-written edge cases.
 
 This matches the project rules (unit tests for business logic, CDK assertion tests, edge cases) and AWS's advice that
 hexagonal architecture is what makes test-driven development practical: you can test the domain without writing adapters.
@@ -679,4 +756,5 @@ Each step ends with green tests, and the existing deployed stack keeps running u
 | Dependency injection | Constructor injection, hand-written composition root | A DI container (InversifyJS, tsyringe) | Eight use cases don't need a container. Decorators and reflection add cold-start cost and hide the wiring. |
 | Validation | Zod at every trust boundary (HTTP, SQS, stream, items read back) | Types only | Types don't exist at runtime. Powertools Parser and the HTTP Router support Zod natively. |
 | API Lambdas | One per route (matches the component diagram) | One Lambda with the Powertools Router for all routes | Both work with the same use cases. Per-route gives least-privilege IAM per function. Switching later only changes the entrypoint files and CDK. |
-| Test doubles for use cases | In-memory fakes plus contract tests | SDK mocks everywhere | Fakes test behaviour, not call shapes, and contract tests keep them faithful. SDK mocks stay for adapter error paths. |
+| Test doubles for use cases | In-memory fakes plus contract tests | SDK mocks everywhere | Fakes test behaviour, not call shapes, and contract tests keep them faithful. |
+| Test doubles for adapters | A real SDK client whose `send` is replaced by a recorder (fake credentials and endpoint) | `aws-sdk-client-mock` | Adapters only call `send`, so a recorder is enough and there is one less dependency. A real instance keeps SDK helpers such as `paginateQuery` working, since they check the client's class. |

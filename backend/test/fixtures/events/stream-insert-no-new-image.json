@@ -1,0 +1,22 @@
+{
+  "Records": [
+    {
+      "eventID": "e4da3b7fbbce2345d7772b0674a318d5",
+      "eventName": "INSERT",
+      "eventVersion": "1.1",
+      "eventSource": "aws:dynamodb",
+      "awsRegion": "eu-west-2",
+      "dynamodb": {
+        "ApproximateCreationDateTime": 1798107303,
+        "Keys": {
+          "courtDate": { "S": "highbury-tennis#2026-12-27" },
+          "startTime": { "S": "10:00" }
+        },
+        "SequenceNumber": "100000000000000000005",
+        "SizeBytes": 52,
+        "StreamViewType": "KEYS_ONLY"
+      },
+      "eventSourceARN": "arn:aws:dynamodb:eu-west-2:123456789012:table/CourtAvailability/stream/2026-12-01T00:00:00.000"
+    }
+  ]
+}

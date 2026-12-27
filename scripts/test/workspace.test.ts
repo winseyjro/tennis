@@ -1,4 +1,5 @@
-// Workspace layout checks for Requirement 2 (design D2, D3, D4, D20).
+// Workspace layout checks for Requirement 2 (design D2, D3, D4, D20), plus the S02 dependency list (S02 R10.7, D16).
+// S02 D26 removed the S01 check that backend/src held no source files: S02 adds the first production code.
 // Task 9.2 extends EXPECTED_ROOT_SCRIPTS with the remaining root scripts. Keep the lists here as the single place to
 // change.
 import { spawnSync } from "node:child_process";
@@ -18,6 +19,8 @@ const EXPECTED_ROOT_SCRIPTS: readonly string[] = [
   "lint",
   "synth",
   "verify",
+  // S02 D34 / R19.1: the on-demand dev trigger. It is not a verify step, because it needs AWS credentials.
+  "trigger:dev",
 ];
 
 // TypeScript projects that are not npm workspaces but must still share the base config.
@@ -36,6 +39,38 @@ const BACKEND_FOLDERS: readonly string[] = [
   "test/fakes",
   "test/fixtures",
 ];
+
+// S02 design D16. Versions are checked for exactness, not pinned here, so a later bump doesn't need a test edit.
+const BACKEND_RUNTIME_DEPENDENCIES: readonly string[] = [
+  "@aws-sdk/client-dynamodb",
+  "@aws-sdk/lib-dynamodb",
+  "@aws-sdk/util-dynamodb",
+  "@aws-sdk/client-sqs",
+  "@aws-lambda-powertools/logger",
+  "@aws-lambda-powertools/batch",
+  "zod",
+];
+
+// The root devDependencies as S01 left them; S02 may add only S02_ROOT_DEV_DEPENDENCIES (R10.7).
+const S01_ROOT_DEV_DEPENDENCIES: readonly string[] = [
+  "@eslint/js",
+  "@types/jest",
+  "@types/node",
+  "dependency-cruiser",
+  "eslint",
+  "eslint-plugin-awscdk",
+  "jest",
+  "ts-jest",
+  "tsx",
+  "typescript",
+  "typescript-eslint",
+];
+const S02_ROOT_DEV_DEPENDENCIES: readonly string[] = ["@types/aws-lambda", "fast-check"];
+
+interface PackageJson {
+  readonly dependencies?: Readonly<Record<string, string>>;
+  readonly devDependencies?: Readonly<Record<string, string>>;
+}
 
 interface RootPackageJson {
   readonly workspaces?: readonly string[];
@@ -79,14 +114,17 @@ function workspaceDirs(patterns: readonly string[]): string[] {
   return dirs.sort();
 }
 
-function listFiles(dir: string): string[] {
-  const files: string[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) files.push(...listFiles(full));
-    else files.push(full);
-  }
-  return files;
+function readPackageJson(file: string): PackageJson {
+  return JSON.parse(readFileSync(file, "utf8")) as PackageJson;
+}
+
+// An exact pin is a plain x.y.z (optionally with a prerelease tag); ranges, tags and URLs are reported.
+const EXACT_VERSION: RegExp = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+
+function notExact(dependencies: Readonly<Record<string, string>>): string[] {
+  return Object.entries(dependencies)
+    .filter(([, version]) => !EXACT_VERSION.test(version))
+    .map(([name, version]) => `${name}@${version}`);
 }
 
 // `git check-ignore` exits 0 when ignored, 1 when not. --no-index tests the rules even for untracked paths.
@@ -158,13 +196,33 @@ describe("R2.5 backend layout", () => {
     expect(existsSync(dir) && statSync(dir).isDirectory()).toBe(true);
   });
 
-  it("has no production source files under backend/src", () => {
-    const src = path.join(backend, "src");
-    expect(existsSync(src)).toBe(true);
-    const sources = listFiles(src)
-      .filter((f) => /\.[cm]?[jt]s$/.test(f))
-      .map((f) => path.relative(REPO_ROOT, f));
-    expect(sources).toEqual([]);
+});
+
+describe("R10.7 runtime and dev dependencies", () => {
+  const backendPackage: PackageJson = readPackageJson(path.join(REPO_ROOT, "backend", "package.json"));
+  const rootPackage: PackageJson = readPackageJson(path.join(REPO_ROOT, "package.json"));
+
+  it("backend declares exactly the D16 runtime dependencies", () => {
+    expect(Object.keys(backendPackage.dependencies ?? {}).sort()).toEqual([...BACKEND_RUNTIME_DEPENDENCIES].sort());
+  });
+
+  it("pins every backend runtime dependency to an exact version", () => {
+    expect(notExact(backendPackage.dependencies ?? {})).toEqual([]);
+  });
+
+  it("root adds only @types/aws-lambda and fast-check to the S01 devDependencies", () => {
+    expect(Object.keys(rootPackage.devDependencies ?? {}).sort()).toEqual(
+      [...S01_ROOT_DEV_DEPENDENCIES, ...S02_ROOT_DEV_DEPENDENCIES].sort(),
+    );
+  });
+
+  it("pins every root devDependency to an exact version", () => {
+    expect(notExact(rootPackage.devDependencies ?? {})).toEqual([]);
+  });
+
+  it("root declares no runtime dependencies", () => {
+    // Lambda code is bundled from backend/, so a root runtime dependency would be unused or a misplaced install.
+    expect(rootPackage.dependencies ?? {}).toEqual({});
   });
 });
 
@@ -194,5 +252,11 @@ describe("R2.7 root scripts", () => {
 
   it.each(EXPECTED_ROOT_SCRIPTS)("defines a non-empty %s script", (name: string) => {
     expect(scripts[name]?.trim() ?? "").not.toBe("");
+  });
+});
+
+describe("R19.1 trigger:dev script", () => {
+  it("runs scripts/trigger-dev.ts with tsx", () => {
+    expect(readRootPackageJson().scripts?.["trigger:dev"]).toBe("tsx scripts/trigger-dev.ts");
   });
 });
