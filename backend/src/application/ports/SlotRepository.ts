@@ -5,8 +5,8 @@ import type { SlotId } from "../../domain/slots/SlotId";
 
 /**
  * Stored court slots (the CourtAvailability table), one method per access pattern (SOFTWARE_ARCHITECTURE.md §6.2
- * rule 1). Until S04 implements AP-03 and AP-06 in DynamoDB, the deployed adapter and the worker's use case depend
- * only on Pick<SlotRepository, "listForCourtDay" | "save"> (S03 D13).
+ * rule 1). CheckCourtAvailability takes AP-01, AP-02 and AP-03 (Pick<SlotRepository, "listForCourtDay" | "save" |
+ * "close">), and NotifyUser takes AP-06 (listOpenForCourtDay).
  */
 export interface SlotRepository {
   /** AP-01: every stored slot for one court-day, any order. */

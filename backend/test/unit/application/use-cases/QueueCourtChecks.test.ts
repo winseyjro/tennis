@@ -22,12 +22,12 @@ describe("R2.1 QueueCourtChecks enqueues every catalogue court once", () => {
     expect(result).toEqual({ courtsQueued: 3 });
   });
 
-  it("enqueues both S02 catalogue courts once each, in order, and reports two courts queued (D33)", async () => {
+  it("enqueues the three catalogue courts once each, in order, and reports three courts queued (D33, S05 D3)", async () => {
     const queue: RecordingCourtCheckQueue = new RecordingCourtCheckQueue();
 
     const result: QueueCourtChecksResult = await new QueueCourtChecks(new CourtCatalogue(COURTS), queue).execute();
 
-    expect(queuedIds(queue)).toEqual(["highbury-tennis", "tennis-court-outdoor"]);
-    expect(result).toEqual({ courtsQueued: 2 });
+    expect(queuedIds(queue)).toEqual(["highbury-tennis", "tennis-court-outdoor", "tufnell-park-tennis"]);
+    expect(result).toEqual({ courtsQueued: 3 });
   });
 });

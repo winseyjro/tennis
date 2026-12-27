@@ -27,7 +27,7 @@ const FAILURE_RETENTION: Duration = Duration.days(14);
 
 /**
  * The polling path (INFRASTRUCTURE.md §6.4, design D22): schedule → orchestrator → court-check queue → worker →
- * CourtAvailability → stream → stream-handler. S05 adds the ReleaseWindow schedule and S06 the notifier here.
+ * CourtAvailability → stream → stream-handler. S05 added the ReleaseWindow schedule; S06 adds the notifier here.
  *
  * Construct IDs are part of every logical ID and are never renamed (D2): a rename would replace the resource, and for
  * the stream mapping would restart it at LATEST and drop changes made in between.
@@ -42,12 +42,12 @@ export class NotificationEngine extends Construct {
 
     // --- Queues (§6.4). SQS_MANAGED is the default, set explicitly so a later default change can't drop SSE.
     const courtCheckDlq = this.queue("CourtCheckDlq", { retentionPeriod: FAILURE_RETENTION });
-    // D29: these §6.4 values let a message that keeps failing expire (1 h) before its 5th receive, so it never reaches
-    // the DLQ. Kept in S02 on purpose; S05/S08 fix it.
     const courtCheckQueue = this.queue("CourtCheckQueue", {
-      // Lambda rejects a mapping whose visibility is shorter than the function timeout; AWS recommends 6×.
-      visibilityTimeout: Duration.seconds(1080),
-      // A court check older than one polling cycle is stale.
+      // Lambda rejects a mapping whose visibility is shorter than the function timeout; AWS recommends 6×. With
+      // 180 s, (5 − 1) × 180 s stays under the worker's 15 min stale age, so every retry still runs the check.
+      visibilityTimeout: Duration.seconds(180),
+      // A court check older than one polling cycle is stale. 1 h > 5 × 180 s, so a message that keeps failing
+      // reaches the DLQ before it expires (S02 D29, fixed in S05).
       retentionPeriod: Duration.hours(1),
       deadLetterQueue: { queue: courtCheckDlq, maxReceiveCount: 5 },
     });
@@ -57,7 +57,7 @@ export class NotificationEngine extends Construct {
     // cdk-nag only treats a queue as a DLQ when a redrive policy or a Lambda DeadLetterConfig points at it, so these
     // two failure destinations (a Scheduler DLQ and a stream on-failure destination) are reported as lacking one.
     for (const [queue, what] of [
-      [scheduleDlq, "the Every15Minutes schedule's dead-letter queue"],
+      [scheduleDlq, "the dead-letter queue of the Every15Minutes and ReleaseWindow schedules"],
       [streamFailures, "the stream-handler event source mapping's on-failure destination"],
     ] as const) {
       Validations.of(queue).acknowledge({
@@ -80,7 +80,8 @@ export class NotificationEngine extends Construct {
 
     const worker = new TennisFunction(this, "Worker", {
       entry: entry("engine/worker"),
-      timeout: Duration.seconds(180),
+      // 7 parallel fetches, each with Better's 10 s client timeout, plus DynamoDB writes (S05 D2).
+      timeout: Duration.seconds(30),
       environment: { COURT_AVAILABILITY_TABLE: table.tableName },
     });
 
@@ -93,8 +94,8 @@ export class NotificationEngine extends Construct {
     // SendMessageBatch is authorised by sqs:SendMessage and the URL comes from env, so grantSendMessages's
     // GetQueueAttributes and GetQueueUrl aren't needed.
     courtCheckQueue.grant(orchestrator.fn, "sqs:SendMessage");
-    // AP-01 (Query) and AP-02 (PutItem). UpdateItem arrives with AP-03 in S05.
-    table.grant(worker.fn, "dynamodb:Query", "dynamodb:PutItem");
+    // AP-01 (Query), AP-02 (PutItem) and AP-03 (UpdateItem, closing a vanished slot).
+    table.grant(worker.fn, "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem");
 
     // --- Event sources (§6.4). Consume, stream-read and failure-destination grants come from these classes.
     worker.fn.addEventSource(
@@ -147,23 +148,34 @@ export class NotificationEngine extends Construct {
       }),
     });
 
-    new Schedule(this, "Every15Minutes", {
-      // Europe/London so polling follows local booking hours across clock changes. 22:00–22:59 is left to S05's
-      // ReleaseWindow schedule, so the orchestrator is never invoked twice for the same minute.
-      schedule: ScheduleExpression.cron({ minute: "0/15", hour: "7-21,23", timeZone: TimeZone.EUROPE_LONDON }),
-      target: new LambdaInvoke(orchestrator.fn, {
+    // One target definition for both schedules, so their role, retry policy, DLQ and input can't drift apart (S05 D19).
+    const orchestratorTarget = (): LambdaInvoke =>
+      new LambdaInvoke(orchestrator.fn, {
         role: schedulerRole,
         retryAttempts: 2,
-        // A late poll is worthless once the next one is due.
+        // A late poll is worthless once the next one is due. ReleaseWindow keeps this too, although a retried 22:00
+        // run could land after 22:05: retries follow only a failed invoke, and a duplicate run rewrites the same state.
         maxEventAge: Duration.minutes(10),
         deadLetterQueue: scheduleDlq,
         // Logged by the orchestrator, so each run's logs match their schedule slot.
         input: ScheduleTargetInput.fromObject({ scheduledTime: ContextAttribute.scheduledTime }),
-      }),
+      });
+
+    new Schedule(this, "Every15Minutes", {
+      // Europe/London so polling follows local booking hours across clock changes. 22:00–22:59 is left to the
+      // ReleaseWindow schedule, so the orchestrator is never invoked twice for the same minute.
+      schedule: ScheduleExpression.cron({ minute: "0/15", hour: "7-21,23", timeZone: TimeZone.EUROPE_LONDON }),
+      target: orchestratorTarget(),
+    });
+
+    new Schedule(this, "ReleaseWindow", {
+      // 22:00 London is Better's release time for the next day's slots; 22:05 catches a late release.
+      schedule: ScheduleExpression.cron({ minute: "0,5,15,30,45", hour: "22", timeZone: TimeZone.EUROPE_LONDON }),
+      target: orchestratorTarget(),
     });
 
     // LambdaInvoke always grants through fn.grantInvoke, which adds `<function ARN>:*` next to the ARN. The policy
-    // exists only once the schedule has bound its target, so the acknowledgement comes after the schedule.
+    // exists only once the schedules have bound their targets, so the acknowledgement comes after the last schedule.
     const schedulerPolicy = schedulerRole.node.tryFindChild("DefaultPolicy");
     if (schedulerPolicy === undefined) throw new Error("Scheduler role has no DefaultPolicy");
     const orchestratorId = stack.getLogicalId(orchestrator.fn.node.defaultChild as CfnElement);

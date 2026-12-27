@@ -139,7 +139,8 @@ export function resolveResources(resources: readonly StackResource[]): DevResour
 export interface RunObservations {
   readonly courtsQueued: number;
   readonly orchestratorLine: Readonly<Record<string, unknown>> | undefined;
-  readonly workerLines: readonly Readonly<Record<string, unknown>>[]; // "court checked" and "court check failed", by time
+  // "court checked", "court check skipped" and "court check failed", by time
+  readonly workerLines: readonly Readonly<Record<string, unknown>>[];
   readonly slotsOpened: number;
   readonly queueDepths: Readonly<Record<keyof DevResources["failureQueues"], number>>;
 }
@@ -157,8 +158,15 @@ function workerSummaryLine(line: Readonly<Record<string, unknown>>): { readonly 
       failed: true,
     };
   }
+  // A skipped message was too old to act on (S05 R8): the worker deleted it on purpose, so it doesn't fail the run.
+  if (line["message"] === "court check skipped") {
+    return {
+      text: `Worker        court check skipped  messageId ${text(line["messageId"])}  messageAge ${text(line["messageAgeSeconds"])} s`,
+      failed: false,
+    };
+  }
   return {
-    text: `Worker        court checked        ${text(line["courtId"])}  slotsFetched ${text(line["slotsFetched"])}  slotsWritten ${text(line["slotsWritten"])}`,
+    text: `Worker        court checked        ${text(line["courtId"])}  slotsFetched ${text(line["slotsFetched"])}  slotsWritten ${text(line["slotsWritten"])}  slotsClosed ${text(line["slotsClosed"])}`,
     failed: false,
   };
 }
@@ -348,7 +356,7 @@ async function observe(
     deps,
     resources.logGroups.worker,
     startTime,
-    '{ $.message = "court checked" || $.message = "court check failed" }',
+    '{ $.message = "court checked" || $.message = "court check failed" || $.message = "court check skipped" }',
   );
   const stream = await filterLogs(deps, resources.logGroups.streamHandler, startTime, '{ $.message = "slot opened" }');
   const depths: Record<QueueName, number> = { CourtCheckDlq: 0, ScheduleDlq: 0, StreamHandlerFailures: 0 };

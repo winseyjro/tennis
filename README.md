@@ -24,11 +24,14 @@ The repository is being rebuilt to a new design, one Kiro spec at a time
   own `npm install`, and are not part of the npm workspaces. See [Legacy app](#legacy-app).
 - **New design:** npm workspaces (`backend`, `infrastructure`, `packages/*`) with shared TypeScript, ESLint, Jest and
   dependency-cruiser settings. Since S02 the new CDK app deploys a walking skeleton to dev: `TennisDev-Stateful` holds
-  the CourtAvailability table and `TennisDev-App` the notification engine (schedule, orchestrator, court-check queue
-  and its DLQ, worker, stream handler) for two Better courts, `highbury-tennis` and `tennis-court-outdoor`. Since S04
-  `TennisDev-Stateful` also holds the UserPreferences, CourtSubscription and NotificationHistory tables, which no
-  Lambda uses yet. It sends no notifications yet; the other features move across in later specs. See
-  [Workspaces](#workspaces).
+  the CourtAvailability table and `TennisDev-App` the notification engine (schedules, orchestrator, court-check queue
+  and its DLQ, worker, stream handler). Since S04 `TennisDev-Stateful` also holds the UserPreferences,
+  CourtSubscription and NotificationHistory tables, which no Lambda uses yet. Since S05 the engine polls three Better
+  courts at Islington Tennis Centre: `highbury-tennis`, `tennis-court-outdoor` and `tufnell-park-tennis`
+  (`backend/src/domain/courts/courts.ts`). The `Every15Minutes` schedule runs every 15 minutes from 07:00 to 21:45 and
+  from 23:00 to 23:45, and the `ReleaseWindow` schedule at 22:00, 22:05, 22:15, 22:30 and 22:45 (London time). Each
+  run makes 21 Better requests (3 courts × 7 dates). It sends no notifications yet; the other features move across in
+  later specs. See [Workspaces](#workspaces).
 
 The target design is the [component diagram](./docs/architecture/component-architecture.drawio) together with
 [docs/architecture/](./docs/architecture/). The root `SPEC.md` and `ARCHITECTURE.md` are out of date and describe the
@@ -172,10 +175,18 @@ aws-vault exec tennis -- npm run trigger:dev -- --wait 60    # --wait takes an i
 
 The script (`scripts/trigger-dev.ts`) only reaches `TennisDev-App` in eu-west-2 in account 711801599713. It checks
 the account with `sts get-caller-identity`, invokes the orchestrator once with a Scheduler-shaped
-`{"scheduledTime": …}` payload, waits, then prints the orchestrator's `court checks queued` line, each worker's
-`court checked` or `court check failed` line, the number of `slot opened` lines and the depth of the three failure
-queues. `--wait` is the only option; any other argument is a usage error and no AWS command runs. It uses the
-credentials of its environment and never calls `aws-vault` itself.
+`{"scheduledTime": …}` payload, waits, then prints the orchestrator's `court checks queued` line, each worker line,
+the number of `slot opened` lines and the depth of the three failure queues. `--wait` is the only option; any other
+argument is a usage error and no AWS command runs. It uses the credentials of its environment and never calls
+`aws-vault` itself.
+
+The worker lines are:
+
+- `court checked` with the court ID, `slotsFetched`, `slotsWritten` and `slotsClosed` (open slots that vanished from
+  Better and were marked closed).
+- `court check skipped` with the SQS message ID and `messageAge` in seconds. The worker skips a court-check message
+  more than 15 minutes old instead of checking the court. A skip doesn't fail the run.
+- `court check failed` with the SQS message ID and the error.
 
 | Exit code | Meaning |
 |---|---|
@@ -183,10 +194,10 @@ credentials of its environment and never calls `aws-vault` itself.
 | 1 | The run failed: the invoke failed, a worker logged `court check failed`, or a failure queue isn't empty |
 | 2 | The script couldn't run or check: bad arguments, wrong account or no credentials, no `aws` CLI, a missing stack resource, or a failed log or queue read |
 
-A warning means the number of worker lines differs from `courtsQueued`: fewer means the workers hadn't finished (try
-a longer `--wait`), more means a scheduled run fell inside the window. Avoid the minute around a scheduled
-quarter-hour. Each run makes 14 Better requests (2 courts × 7 dates), so run it when needed rather than in a loop. It
-needs credentials, so it isn't a `verify` step.
+A warning means the number of worker lines (skipped lines included) differs from `courtsQueued`, which is 3: fewer
+means the workers hadn't finished (try a longer `--wait`), more means a scheduled run fell inside the window. Avoid
+the minute around a scheduled run (each quarter-hour, and 22:05). Each run makes 21 Better requests (3 courts × 7
+dates), so run it when needed rather than in a loop. It needs credentials, so it isn't a `verify` step.
 
 ## Legacy app
 
@@ -345,8 +356,8 @@ aws-vault exec tennis -- aws dynamodb scan \
 
 The new dev stacks (S02) add about $0–$0.30 a month. Lambda, Scheduler, DynamoDB, CloudWatch Logs and X-Ray stay
 inside the free tier; the uncertain part is SQS, because the event source mapping long-polls the court-check queue
-even when idle and shares the account's 1 million free requests with the legacy queues. Dev also adds 14 Better
-requests per run (2 courts × 7 dates).
+even when idle and shares the account's 1 million free requests with the legacy queues. Dev also adds 21 Better
+requests per run (3 courts × 7 dates), 69 runs a day since S05.
 
 ## Known Issues & Solutions
 

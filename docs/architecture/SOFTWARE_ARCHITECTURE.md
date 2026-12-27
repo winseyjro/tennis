@@ -5,9 +5,11 @@
 > worker, stream handler; AP-01 and AP-02). S03 (`03-domain-model`) built the whole domain (§4), every port (§5.2),
 > the six remaining use cases and `EmailComposer` (§5.1), the in-memory fakes and the repository contract suites (§9),
 > all tested against fakes and none of them wired into a Lambda yet. S04 (`04-persistence-adapters`) built the DynamoDB
-> side of every repository port and the `decodePreferencesChange` stream decoder (§6), all tested on DynamoDB Local;
-> only `DynamoSlotRepository`'s AP-01 and AP-02 are called by deployed code. The new Lambdas (S06, S07) are still the
-> proposed plan.
+> side of every repository port and the `decodePreferencesChange` stream decoder (§6), all tested on DynamoDB Local.
+> S05 (`05-court-polling`) finished the worker: `CheckCourtAvailability` checks the 7 dates in parallel, closes
+> vanished slots (AP-03) and keeps going when one date fails (§5.1, §6.4), and the worker handler skips stale
+> court-check messages (§7). Deployed code now calls `DynamoSlotRepository`'s AP-01, AP-02 and AP-03. The new Lambdas
+> (S06, S07) are still the proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where) and
 > [`DATA_MODEL.md`](./DATA_MODEL.md) (tables and access patterns `AP-01`…`AP-13`).
@@ -200,13 +202,40 @@ that adds each Lambda wires it (S06: `FindSubscribersForOpenedSlots`, `NotifyUse
 | Use case | Triggered by (entrypoint) | Ports used | Access patterns | Returns |
 |---|---|---|---|---|
 | `QueueCourtChecks` | `engine/orchestrator` | `CourtCheckQueue` | none | `{ courtsQueued }` |
-| `CheckCourtAvailability` | `engine/worker` | `BookingProviders`, `SlotRepository` (AP-01 and AP-02 only until S05), `Clock` | AP-01, AP-02; AP-03 from S05 | `{ courtId, dates, slotsFetched, slotsWritten }` |
+| `CheckCourtAvailability` | `engine/worker` | `BookingProviders`, `SlotRepository` (AP-01, AP-02, AP-03), `Clock` | AP-01, AP-02, AP-03 | `{ courtId, dates, slotsFetched, slotsWritten, slotsClosed }`; throws `CourtCheckError` if any date failed |
 | `FindSubscribersForOpenedSlots` | `engine/stream-handler` | `SubscriptionRepository`, `UserNotificationQueue` | AP-04 | `{ slotsOpened, keysQueried, usersQueued }` |
 | `NotifyUser` | `engine/notifier` | `PreferencesRepository`, `SlotRepository` (AP-06 only), `NotificationRepository`, `EmailSender`, `Clock`; uses `EmailComposer` | AP-05, AP-06, AP-07, AP-08 | `{ userId, outcome: "sent", slotCount, messageId, recorded }` or `{ userId, outcome: "skipped", reason, slotCount }` |
 | `SyncSubscriptions` | `engine/subscription-sync` | `SubscriptionRepository` | AP-12, AP-13 | `{ userId, added, removed }` |
 | `GetPreferences` | `api/get-preferences` | `PreferencesRepository` | AP-09 | `Preferences`; `NotFoundError` if never saved |
 | `SavePreferences` | `api/put-preferences` | `PreferencesRepository`, `Clock` (plus a `PreferencePolicy`) | AP-10 | the saved `Preferences` |
 | `ListNotifications` | `api/list-notifications` | `NotificationRepository` | AP-11 | `Page<Notification>`, `NOTIFICATIONS_PAGE_SIZE` 20 |
+
+How `CheckCourtAvailability.execute(courtId)` behaves (S05; sketch in §6.4):
+- **Order.** It looks the court up first, so an unknown court is a `ValidationError` before any call to Better or
+  DynamoDB. It reads the clock once for the week, `LondonDate.today(now).next(7)`, so a check that runs across
+  midnight still covers one week.
+- **Dates in parallel.** All 7 fetches start before any of them completes, so a check takes about as long as its
+  slowest date. Each date then runs its own steps: fetch, AP-01 read of that court-day (after its fetch, so the
+  comparison uses the freshest stored state), `SlotChangeDetector.diff`, then its AP-02 saves (`toWrite`) and AP-03
+  closes (`toClose`) together, all with one `clock.now()` as the write time. The result's `dates` are in date order
+  whatever order the dates finish in.
+- **Closing (AP-03).** Only the detector's `toClose` is closed: stored open slots with no fetched slot of the same
+  `SlotId`. A date Better lists nothing for, including the 422 date error for an unreleased date (which
+  `BetterProvider` turns into `[]`), has its stored open slots closed. `close` resolving `false` means the slot was
+  already closed or had expired; it is neither an error nor counted.
+- **One failing date doesn't stop the others.** A failed fetch, AP-01 read or diff means no AP-02 or AP-03 call for
+  that date. A failed save or close doesn't stop that date's other writes (`Promise.allSettled`), but the date counts
+  as failed. Once every date has finished, if any failed, `execute` throws `CourtCheckError`.
+- **`CourtCheckError`** is exported from `CheckCourtAvailability.ts` (`domain/` holds no use-case results) and has
+  `name` `"CourtCheckError"`. It holds `courtId`, `dates`, `failedDates` and `counts`. `failedDates` lists
+  `{ date, error }` in date order, with the first error raised for that date in call order (fetch, read, diff, saves,
+  closes); a thrown non-`Error` is wrapped in one. Its message names the court, how many of the 7 dates failed, and
+  each failed date with its error's name and message.
+- **Counts.** `slotsFetched` is the open slots of every fetch that succeeded, including dates whose later step failed.
+  `slotsWritten` is the saves that resolved. `slotsClosed` is the closes that resolved `true`. A result has them
+  summed over the 7 dates; a `CourtCheckError`'s `counts` hold the same sums for the work that succeeded.
+- **Retries are safe.** The worker fails the whole record and SQS redelivers it. A repeated AP-02 rewrites the same
+  state, and AP-03's guard turns a repeated close into a no-op.
 
 How the S03 use cases behave:
 - **`FindSubscribersForOpenedSlots.execute(changes)`** takes one stream batch, keeps the changes where `opensSlot()`,
@@ -325,11 +354,11 @@ Signatures that S03 fixed (each port is one file in `application/ports/`):
 - `UserNotificationQueue.enqueue(userIds)` sends one message per user. Its message contract `UserNotificationMessage`
   (`{ userId }`, strict Zod) lives in the port file, like `CourtCheckMessage` (§7).
 
-**Slot repository use until S05 and S06.** `DynamoSlotRepository` implements the whole `SlotRepository` port (AP-01,
-AP-02, AP-03, AP-06) since S04, but the use cases still depend on only the methods they call:
-- `CheckCourtAvailability` takes `Pick<SlotRepository, "listForCourtDay" | "save">` and ignores the detector's
-  `toClose`, so the deployed worker writes only new or changed open slots, as in S02. S05 adds `"close"` and applies
-  `toClose` (AP-03), which also needs `dynamodb:UpdateItem` on the worker.
+**Slot repository use.** `DynamoSlotRepository` implements the whole `SlotRepository` port (AP-01, AP-02, AP-03,
+AP-06) since S04, and each use case depends on only the methods it calls:
+- `CheckCourtAvailability` takes `Pick<SlotRepository, "listForCourtDay" | "save" | "close">` (AP-01, AP-02, AP-03),
+  and `composition/checkCourtAvailability.ts` passes `DynamoSlotRepository`. The worker's role has
+  `dynamodb:UpdateItem` for AP-03, next to `Query` and `PutItem` (`INFRASTRUCTURE.md` §7).
 - `NotifyUser` takes `Pick<SlotRepository, "listOpenForCourtDay">`, because the notifier never writes slots. Any full
   `SlotRepository` fits, so S06 can pass `DynamoSlotRepository`.
 
@@ -484,9 +513,8 @@ with its errors turned into `ValidationError`s), `readKeys` and `describeKey` (t
 
 ### 6.4 Sketch
 
-The port and the DynamoDB code are shown as built in S04 (abridged). `CheckCourtAvailability` is shown in its target
-shape, with the worker applying `toClose`, which S05 adds (§5.2 describes the `Pick` types the use cases take until
-then). Where a sketch and the code under `backend/src` differ, the code is authoritative.
+The port and the DynamoDB code are shown as built in S04, and the worker's use case, composition and handler as built
+in S05, all abridged. Where a sketch and the code under `backend/src` differ, the code is authoritative.
 
 ```ts
 // application/ports/SlotRepository.ts
@@ -567,56 +595,126 @@ export class DynamoTable {
 
 ```ts
 // application/use-cases/CheckCourtAvailability.ts
+export interface CourtCheckCounts { slotsFetched: number; slotsWritten: number; slotsClosed: number }
+export interface CheckCourtAvailabilityResult extends CourtCheckCounts { courtId: string; dates: readonly string[] }
+export interface FailedDate { date: string; error: Error } // the first error raised for that date
+
+/** Thrown after every date has finished when at least one date failed. */
+export class CourtCheckError extends Error {
+  override readonly name: string = "CourtCheckError"; // the worker logs error.name
+  constructor(
+    readonly courtId: string,
+    readonly dates: readonly string[],
+    readonly failedDates: readonly FailedDate[], // in date order
+    readonly counts: CourtCheckCounts,
+  ) {
+    super(describeFailure(courtId, dates.length, failedDates)); // "Court check for <id> failed on 2 of 7 dates: ..."
+  }
+}
+
 export class CheckCourtAvailability {
   constructor(
     private readonly catalogue: CourtCatalogue,
     private readonly providers: BookingProviders,
-    private readonly slots: SlotRepository,
+    private readonly slots: Pick<SlotRepository, "listForCourtDay" | "save" | "close">,
     private readonly clock: Clock,
-    private readonly detector = new SlotChangeDetector(),
+    private readonly detector: SlotChangeDetector = new SlotChangeDetector(),
   ) {}
 
   async execute(courtId: CourtId): Promise<CheckCourtAvailabilityResult> {
     const court = this.catalogue.get(courtId); // unknown court: ValidationError before any I/O
     const provider = this.providers.forCourt(court);
-    const dates = LondonDate.today(this.clock.now()).next(7);
-    for (const date of dates) {
-      const fetched = await provider.fetchAvailability(court, date);
-      const stored = await this.slots.listForCourtDay(court.id, date);
-      const { toWrite, toClose } = this.detector.diff(stored, fetched);
-      const at = this.clock.now();
-      await Promise.all(toWrite.map((slot) => this.slots.save(slot, at)));
-      for (const slot of toClose) await this.slots.close(slot.id, at); // S05
-      // ... count fetched and written slots
+    const dates = LondonDate.today(this.clock.now()).next(7); // one clock read for the week
+    // map() starts every date's fetch before anything is awaited; outcomes[i] belongs to dates[i].
+    const outcomes = await Promise.all(dates.map((date) => this.checkDate(provider, court, date)));
+    const counts = { slotsFetched: sum(...), slotsWritten: sum(...), slotsClosed: sum(...) }; // over the outcomes
+    const failedDates = /* { date, error } for each outcome with an error, in date order */;
+    if (failedDates.length > 0) throw new CourtCheckError(court.id.value, dateStrings, failedDates, counts);
+    return { courtId: court.id.value, dates: dateStrings, ...counts }; // the handler logs it
+  }
+
+  /** Never rejects: a failure becomes the outcome's error, with the counts of the work that succeeded. */
+  private async checkDate(provider: BookingProvider, court: Court, date: LondonDate): Promise<DateOutcome> {
+    let fetched;
+    try {
+      fetched = await provider.fetchAvailability(court, date); // Better's 422 date error arrives as []
+    } catch (error) {
+      return { slotsFetched: 0, slotsWritten: 0, slotsClosed: 0, error: asError(error) };
     }
-    return { courtId: court.id.value, dates: dates.map(String), slotsFetched, slotsWritten }; // the handler logs it
+    let diff;
+    try {
+      const stored = await this.slots.listForCourtDay(court.id, date); // AP-01, after this date's fetch
+      diff = this.detector.diff(stored, fetched);
+    } catch (error) {
+      return { slotsFetched: fetched.length, slotsWritten: 0, slotsClosed: 0, error: asError(error) }; // no writes
+    }
+    const at = this.clock.now();
+    const [saved, closed] = await Promise.all([
+      Promise.allSettled(diff.toWrite.map((slot) => this.slots.save(slot, at))), // AP-02
+      Promise.allSettled(diff.toClose.map((slot) => this.slots.close(slot.id, at))), // AP-03
+    ]);
+    const rejected = [...saved, ...closed].find(isRejected); // saves before closes: first error in call order
+    return {
+      slotsFetched: fetched.length,
+      slotsWritten: saved.filter((r) => r.status === "fulfilled").length,
+      slotsClosed: closed.filter((r) => r.status === "fulfilled" && r.value).length, // false: lost a race, not an error
+      ...(rejected === undefined ? {} : { error: asError(rejected.reason) }),
+    };
   }
 }
 ```
 
 ```ts
 // composition/checkCourtAvailability.ts (runs once per cold start)
+/** The one clock for the worker: the use case's write times and the handler's message ages read the same source. */
+export const workerClock: Clock = systemClock;
+
 export function buildCheckCourtAvailability(env: WorkerEnv = loadEnv(WorkerEnv)): CheckCourtAvailability {
   return new CheckCourtAvailability(
     new CourtCatalogue(COURTS),
     new BookingProviderRegistry({ better: new BetterProvider(new BetterApiClient()) }),
     new DynamoSlotRepository(new DynamoTable(documentClient(), env.COURT_AVAILABILITY_TABLE)),
-    systemClock,
+    workerClock,
   );
 }
 ```
 
 ```ts
 // entrypoints/engine/worker.ts: the Lambda entry, wiring only (§7)
-export const handler: WorkerHandler = createWorkerHandler({ checkCourt: buildCheckCourtAvailability(), logger });
+export const handler: WorkerHandler = createWorkerHandler({
+  checkCourt: buildCheckCourtAvailability(),
+  clock: workerClock,
+  logger,
+});
 
-// entrypoints/engine/createWorkerHandler.ts: thin. Parse, delegate, log, report partial failures.
-export function createWorkerHandler(deps: WorkerHandlerDeps): WorkerHandler {
+// entrypoints/engine/createWorkerHandler.ts: thin. Check age, parse, delegate, log, report partial failures.
+export const STALE_AGE_MS = 900_000; // one polling cycle (§7)
+
+export function createWorkerHandler(deps: WorkerHandlerDeps): WorkerHandler { // { checkCourt, clock, logger }
   const handleRecord = async (record: SQSRecord): Promise<void> => {
-    const courtId = parseBody(record.body); // JSON.parse + CourtCheckMessage (Zod) + CourtId.of, at the trust boundary
-    const result = await deps.checkCourt.execute(courtId);
-    deps.logger.info("court checked", { ...result });
-  }; // on error: log "court check failed" with the message ID, then rethrow so the record is reported
+    try {
+      const sentTimestamp = readSentTimestamp(record); // ValidationError unless the attribute is decimal digits
+      const ageMs = deps.clock.now().getTime() - Number(sentTimestamp);
+      if (ageMs > STALE_AGE_MS) {
+        deps.logger.warn("court check skipped", {
+          messageId: record.messageId,
+          sentTimestamp,
+          messageAgeSeconds: Math.floor(ageMs / 1_000),
+        });
+        return; // the record succeeds, so SQS deletes it
+      }
+      const courtId = parseBody(record.body); // JSON.parse + CourtCheckMessage (Zod) + CourtId.of, at the trust boundary
+      const result = await deps.checkCourt.execute(courtId);
+      deps.logger.info("court checked", { courtId, dates, slotsFetched, slotsWritten, slotsClosed }); // from result
+    } catch (error) {
+      deps.logger.error("court check failed", {
+        messageId: record.messageId,
+        error: asError(error),
+        ...(error instanceof CourtCheckError ? { failedDates: error.failedDates.map(describeFailedDate) } : {}),
+      });
+      throw error; // Powertools reports the record in batchItemFailures
+    }
+  };
   return async (event, context) => {
     deps.logger.addContext(context);
     const processor = new BatchProcessor(EventType.SQS); // one per invocation
@@ -644,11 +742,13 @@ Each Lambda has two files in its folder:
 - **The entry file** (`<name>.ts`, the path in the table and the `TennisFunction` entry) is wiring only: it imports its
   factory, its composition builder (the stream handler imports its stream decoder instead) and `logger` from
   `entrypoints/shared/observability.ts`, and its only other statement is
-  `export const handler = create<Name>Handler({ <use case>: build<UseCase>(), logger })`. Composition runs at import,
-  once per cold start, so a missing environment variable fails the first invocation with its name.
+  `export const handler = create<Name>Handler({ <use case>: build<UseCase>(), logger })`. The worker also passes
+  `clock: workerClock`, imported from the same composition module (§6.4), because its factory can't import the
+  `systemClock` adapter. Composition runs at import, once per cold start, so a missing environment variable fails the
+  first invocation with its name.
 - **The factory** (`create<Name>Handler.ts`) takes its dependencies (the use case as `Pick<UseCase, "execute">`, or
-  the stream decoder) and a `LogSink`, and returns the handler. It holds the event parsing, logging and batch
-  handling. Tests import the factory with fakes, so they never run composition, parse the environment or build SDK
+  the stream decoder; for the worker also a `Clock`) and a `LogSink`, and returns the handler. It holds the event
+  parsing, logging and batch handling. Tests import the factory with fakes, so they never run composition, parse the environment or build SDK
   clients. Factories don't import `composition/`, `config/`, adapters, the AWS SDK or the Powertools Logger.
 
 A source-scan test in `backend/test/unit/architecture/entrypoint-layout.test.ts` enforces this layout.
@@ -660,11 +760,40 @@ entrypoint never imports `adapters/sqs`. `UserNotificationMessage` in `applicati
 (S03) follows the same pattern.
 
 **Only entrypoints log.** Use cases return result objects (for example `{ courtId, dates, slotsFetched,
-slotsWritten }`) and the handler logs them; domain, application and adapters never log. Every handler calls
-`logger.addContext(context)` first. Batch handlers build a new Powertools `BatchProcessor` per invocation, so no state
-leaks between invocations, and failed records are reported in `batchItemFailures`. The worker also logs each failed
-record at error level (`court check failed`, with the SQS message ID and the error) before rethrowing it, and runs its
-records one after another (`processInParallel: false`) so a larger batch never multiplies the load on Better.
+slotsWritten, slotsClosed }`) and the handler logs them; domain, application and adapters never log. Every handler
+calls `logger.addContext(context)` first. Batch handlers build a new Powertools `BatchProcessor` per invocation, so no
+state leaks between invocations, and failed records are reported in `batchItemFailures`. The worker also logs each
+failed record at error level (`court check failed`) before rethrowing it, and runs its records one after another
+(`processInParallel: false`) so a larger batch never multiplies the load on Better.
+
+**Stale court-check messages (S05).** The worker handler takes each record through these steps, in this order:
+1. **`SentTimestamp`.** The record's SQS `SentTimestamp` attribute (epoch milliseconds, set when the orchestrator
+   sent the message, so it survives redeliveries) must be a string of decimal digits. Otherwise the handler throws a
+   `ValidationError` naming `SentTimestamp` and the record fails, because its age can't be judged.
+2. **Age.** The message age is `clock.now()` minus `SentTimestamp`. Above `STALE_AGE_MS` (900,000 ms, one polling
+   cycle, exported from `createWorkerHandler.ts`), the handler logs `court check skipped` and returns without running
+   the use case. The record succeeds and SQS deletes it, because the next run has already queued a fresh check for
+   that court. An age of exactly 900,000 ms, or a negative age (the worker's clock behind SQS's), is fresh.
+3. **Body and use case.** Only then is the body parsed and the use case run. Checking the age first means an old,
+   malformed message is dropped instead of cycling to the DLQ after it is already worthless.
+
+The clock is `workerClock` from `composition/checkCourtAvailability.ts`, the same `systemClock` the use case reads
+for its write times; tests pass a `FixedClock`. `NotificationEngine.test.ts` reads `STALE_AGE_MS` from the source to
+check that the court-check queue's (`maxReceiveCount` − 1) × visibility timeout stays below it, so every receive
+before the move to the DLQ runs the check instead of skipping it (`INFRASTRUCTURE.md` §6.4).
+
+Worker log lines:
+
+| Message | Level | Attributes |
+|---|---|---|
+| `court checked` | info | `courtId`, `dates` (the 7 dates), `slotsFetched`, `slotsWritten`, `slotsClosed` |
+| `court check skipped` | warn | `messageId`, `sentTimestamp` (the attribute string), `messageAgeSeconds` (⌊age / 1000⌋) |
+| `court check failed` | error | `messageId`, `error` (name, message, stack); for a `CourtCheckError` also `failedDates`: `[{ date, error: { name, message } }]` in date order |
+
+`failedDates` holds plain `{ name, message }` objects rather than `Error`s, so the line's shape doesn't depend on how
+Powertools serialises errors nested in arrays, and no stack is logged per date. A `court check failed` line comes
+from an invalid `SentTimestamp`, an invalid body, an unknown court, a `CourtCheckError` or any other error from the
+use case, and in every case the record is reported in `batchItemFailures`.
 
 Shared entrypoint code lives in `entrypoints/shared/`:
 - `observability.ts`: the one Powertools `Logger`, and the `LogSink` type (`Pick<Logger, "info" | "warn" | "error" |
@@ -875,7 +1004,7 @@ Since S01 the current code lives under `legacy/`: the `lambda/` paths below are 
 | `src/providers/clubsparkProvider.ts`, `src/clubsparkClient.ts`, `types/clubspark-api.ts` | `adapters/booking-providers/clubspark/` | |
 | `types/court-ids.ts`, `src/config.ts` (`COURT_CONFIGS`) | `domain/courts/` | Environment config separates out into `config/` |
 | `src/userStore.ts` (matching logic) | `domain/preferences/` (`Preferences.wants`, `DayTimeWindow.contains`) | Ported in S03 with its 12 `tests/userStore.test.ts` cases. The exclusive `hourEnd` rule is kept; the two cases that expected Sunday 14:00 to match a window ending at 14 were stale (the README records the fix to exclusive) and were ported with corrected expectations. The two "empty array" cases became `create` rejections, since empty courts or windows are no longer allowed. Its DynamoDB code is replaced by repositories. |
-| `src/worker.ts` | `entrypoints/engine/worker.ts` + `CheckCourtAvailability` + `SlotChangeDetector` + `DynamoSlotRepository` | The "stored open slot missing from the response" comparison is `SlotChangeDetector`'s `toClose` (S03); the worker applies it in S05 |
+| `src/worker.ts` | `entrypoints/engine/worker.ts` + `CheckCourtAvailability` + `SlotChangeDetector` + `DynamoSlotRepository` | The "stored open slot missing from the response" comparison is `SlotChangeDetector`'s `toClose` (S03); since S05 the worker closes those slots with AP-03 |
 | `src/stream-handler.ts` | `entrypoints/engine/stream-handler.ts` + `FindSubscribersForOpenedSlots` | The scan is replaced by AP-04. `FindSubscribersForOpenedSlots` built in S03; S06 wires it into the stream handler |
 | `src/notifier.ts` | `entrypoints/engine/notifier.ts` + `NotifyUser` + `EmailComposer` + `SesEmailSender` | `NotifyUser` and `EmailComposer` built in S03 (the legacy email layout, plus a text part and HTML escaping); S06 adds the entrypoint, `SesEmailSender` and the email golden file |
 | `src/orchestrator.ts` | `entrypoints/engine/orchestrator.ts` + `QueueCourtChecks` | |

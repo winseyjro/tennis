@@ -144,7 +144,8 @@ const QUEUE_NAMES = ["CourtCheckDlq", "ScheduleDlq", "StreamHandlerFailures"] as
 type QueueName = (typeof QUEUE_NAMES)[number];
 
 const ORCHESTRATOR_PATTERN = `{ $.message = "court checks queued" && $.scheduledTime = "${PAYLOAD_TIME}" }`;
-const WORKER_PATTERN = '{ $.message = "court checked" || $.message = "court check failed" }';
+const WORKER_PATTERN =
+  '{ $.message = "court checked" || $.message = "court check failed" || $.message = "court check skipped" }';
 const STREAM_PATTERN = '{ $.message = "slot opened" }';
 
 function stackResource(row: ResourceRow): StackResource {
@@ -187,7 +188,13 @@ function checksQueued(scheduledTime: string, courtsQueued: number, timestamp: st
   };
 }
 
-function courtChecked(courtId: string, slotsFetched: number, slotsWritten: number, timestamp: string): LogLine {
+function courtChecked(
+  courtId: string,
+  slotsFetched: number,
+  slotsWritten: number,
+  slotsClosed: number,
+  timestamp: string,
+): LogLine {
   return {
     level: "INFO",
     message: "court checked",
@@ -198,6 +205,22 @@ function courtChecked(courtId: string, slotsFetched: number, slotsWritten: numbe
     dates: ["2026-12-27", "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"],
     slotsFetched,
     slotsWritten,
+    slotsClosed,
+  };
+}
+
+// The S05 stale-message line (S05 design "Log lines"): sentTimestamp is the SQS attribute string, and
+// messageAgeSeconds is the whole seconds between it and the worker's clock.
+function courtCheckSkipped(messageId: string, sentTimestamp: string, messageAgeSeconds: number, timestamp: string): LogLine {
+  return {
+    level: "WARN",
+    message: "court check skipped",
+    timestamp,
+    service: "Worker",
+    cold_start: false,
+    messageId,
+    sentTimestamp,
+    messageAgeSeconds,
   };
 }
 
@@ -332,8 +355,8 @@ class FakeAws {
     [ROWS.workerLogs.physicalId]: () =>
       ok(
         logEvents([
-          courtChecked("highbury-tennis", 0, 0, at(2_603)),
-          courtChecked("tennis-court-outdoor", 13, 1, at(3_081)),
+          courtChecked("highbury-tennis", 0, 0, 0, at(2_603)),
+          courtChecked("tennis-court-outdoor", 13, 1, 2, at(3_081)),
         ]),
       ),
     [ROWS.streamHandlerLogs.physicalId]: () => ok(logEvents([slotOpened("11:00", at(3_300))])),
@@ -908,7 +931,7 @@ describe("R19.13 log and queue reads", () => {
   it("prints the Worker lines in time order", async () => {
     const aws = new FakeAws();
     aws.logs[ROWS.workerLogs.physicalId] = () =>
-      ok(logEvents([courtChecked("court-b", 1, 0, at(3_000)), courtChecked("court-a", 2, 0, at(2_000))]));
+      ok(logEvents([courtChecked("court-b", 1, 0, 0, at(3_000)), courtChecked("court-a", 2, 0, 0, at(2_000))]));
     await triggerDev([], aws.deps());
     const lines = aws.lines();
     const a = lines.findIndex((l) => l.includes("court-a"));
@@ -922,7 +945,7 @@ describe("R19.13 log and queue reads", () => {
     aws.logs[ROWS.workerLogs.physicalId] = () =>
       ok(
         logEvents([
-          courtChecked("highbury-tennis", 0, 0, at(2_600)),
+          courtChecked("highbury-tennis", 0, 0, 0, at(2_600)),
           courtCheckFailed("059f36b4-87a3-44ab-83d2-661975830a7d", "BetterApiError", "Better times for x on 2026-12-28: HTTP 503", at(2_900)),
         ]),
       );
@@ -940,8 +963,8 @@ describe("R19.13 log and queue reads", () => {
   });
 
   it.each([
-    ["fewer", [courtChecked("highbury-tennis", 0, 0, at(2_600))]],
-    ["more", [courtChecked("a", 0, 0, at(1_000)), courtChecked("b", 0, 0, at(2_000)), courtChecked("c", 0, 0, at(3_000))]],
+    ["fewer", [courtChecked("highbury-tennis", 0, 0, 0, at(2_600))]],
+    ["more", [courtChecked("a", 0, 0, 0, at(1_000)), courtChecked("b", 0, 0, 0, at(2_000)), courtChecked("c", 0, 0, 0, at(3_000))]],
   ] as const)(
     "warns with both numbers when there are %s Worker lines than courtsQueued, keeping exit 0",
     async (_case: string, workerLines: readonly LogLine[]) => {
@@ -952,6 +975,74 @@ describe("R19.13 log and queue reads", () => {
       expect(warnings.some((l) => digitsToken(workerLines.length).test(l) && digitsToken(2).test(l))).toBe(true);
     },
   );
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// S05 R12: closed and skipped checks
+// ---------------------------------------------------------------------------------------------------------------
+
+// Answers the worker log read the way CloudWatch would: only lines whose message the run's --filter-pattern names
+// come back, so a skipped line is seen (and counted) only if the script asks for it.
+function workerLogsAsFiltered(aws: FakeAws, lines: readonly LogLine[]): () => CommandResult {
+  return () => {
+    const [read] = aws
+      .commandsFor("logs filter-log-events")
+      .filter((cmd) => single(cmd, "--log-group-name") === ROWS.workerLogs.physicalId)
+      .slice(-1);
+    const pattern = read === undefined ? "" : single(read, "--filter-pattern");
+    return ok(logEvents(lines.filter((line) => pattern.includes(`$.message = "${String(line["message"])}"`))));
+  };
+}
+
+const SKIPPED_MESSAGE_ID = "6c1e0f7a-3b52-4d8e-9a41-0f2d7b9c5e13";
+// Sent 1,234.567 s before the skipped line's timestamp, so its age is 1,234 whole seconds.
+const SKIPPED_LINE: LogLine = courtCheckSkipped(SKIPPED_MESSAGE_ID, String(NOW_MS + 2_900 - 1_234_567), 1_234, at(2_900));
+const SKIPPED_SUMMARY = `Worker        court check skipped  messageId ${SKIPPED_MESSAGE_ID}  messageAge 1234 s`;
+
+describe("S05 R12 dev trigger shows closes and skips", () => {
+  it("prints slotsClosed after slotsWritten on a court checked line (R12.1)", async () => {
+    const aws = new FakeAws();
+    aws.logs[ROWS.workerLogs.physicalId] = () =>
+      ok(
+        logEvents([
+          courtChecked("highbury-tennis", 0, 0, 0, at(2_603)),
+          courtChecked("tufnell-park-tennis", 9, 2, 3, at(3_081)),
+        ]),
+      );
+    expect(await triggerDev([], aws.deps())).toBe(0);
+    const lines = aws.lines();
+    expect(lines).toContain("Worker        court checked        highbury-tennis  slotsFetched 0  slotsWritten 0  slotsClosed 0");
+    expect(lines).toContain(
+      "Worker        court checked        tufnell-park-tennis  slotsFetched 9  slotsWritten 2  slotsClosed 3",
+    );
+  });
+
+  it("prints a court check skipped line with its message ID and age, counts it towards courtsQueued and exits 0 (R12.2)", async () => {
+    const aws = new FakeAws();
+    aws.logs[ROWS.workerLogs.physicalId] = workerLogsAsFiltered(aws, [
+      courtChecked("highbury-tennis", 0, 0, 0, at(2_603)),
+      SKIPPED_LINE,
+    ]);
+    expect(await triggerDev([], aws.deps())).toBe(0);
+    const lines = aws.lines();
+    expect(lines).toContain(SKIPPED_SUMMARY);
+    // One checked and one skipped line match courtsQueued 2, so there is no count warning.
+    expect(lines.filter((l) => /warning/i.test(l))).toEqual([]);
+    expect(lines).toContain("Result: OK (exit 0)");
+  });
+
+  it("still exits 1 when a court check skipped line comes with a court check failed line (R12.3)", async () => {
+    const aws = new FakeAws();
+    aws.logs[ROWS.workerLogs.physicalId] = workerLogsAsFiltered(aws, [
+      SKIPPED_LINE,
+      courtCheckFailed("059f36b4-87a3-44ab-83d2-661975830a7d", "CourtCheckError", "1 of 7 dates failed", at(3_100)),
+    ]);
+    expect(await triggerDev([], aws.deps())).toBe(1);
+    const lines = aws.lines();
+    expect(lines).toContain(SKIPPED_SUMMARY);
+    expect(lines.some((l) => l.includes("059f36b4-87a3-44ab-83d2-661975830a7d") && l.includes("CourtCheckError"))).toBe(true);
+    expect(lines).toContain("Result: FAILED (exit 1)");
+  });
 });
 
 describe("R19.17 read failures", () => {
@@ -1005,7 +1096,7 @@ describe("R19.15 / R19.16 summarise exit codes", () => {
   const base: RunObservations = {
     courtsQueued: 2,
     orchestratorLine: checksQueued(PAYLOAD_TIME, 2, at(600)),
-    workerLines: [courtChecked("highbury-tennis", 0, 0, at(2_600)), courtChecked("tennis-court-outdoor", 13, 1, at(3_000))],
+    workerLines: [courtChecked("highbury-tennis", 0, 0, 0, at(2_600)), courtChecked("tennis-court-outdoor", 13, 1, 2, at(3_000))],
     slotsOpened: 1,
     queueDepths: CLEAR_DEPTHS,
   };
@@ -1335,7 +1426,7 @@ function toObservations(c: SummaryCase): RunObservations {
     orchestratorLine: c.hasOrchestratorLine ? checksQueued(PAYLOAD_TIME, c.courtsQueued, at(600)) : undefined,
     workerLines: c.entries.map((e, i) =>
       e.kind === "checked"
-        ? courtChecked(e.courtId, e.slotsFetched, e.slotsWritten, at(1_000 + i * 100))
+        ? courtChecked(e.courtId, e.slotsFetched, e.slotsWritten, 0, at(1_000 + i * 100))
         : courtCheckFailed(e.messageId, e.name, e.message, at(1_000 + i * 100)),
     ),
     slotsOpened: c.slotsOpened,

@@ -119,7 +119,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
           "maxReceiveCount": 5,
         },
         "SqsManagedSseEnabled": true,
-        "VisibilityTimeout": 1080,
+        "VisibilityTimeout": 180,
       },
       "Type": "AWS::SQS::Queue",
       "UpdateReplacePolicy": "Delete",
@@ -206,7 +206,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "5c502372f17558a322e4b255dc16f676fa30b4a531557fec39a94b606c2a38cb.zip",
+          "S3Key": "877c6fcf3c992a288ebacc6f9e6e0038eb87b746acdec79c4b958ebe6f2f01eb.zip",
         },
         "Environment": {
           "Variables": {
@@ -323,6 +323,44 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
       },
       "Type": "AWS::Logs::LogGroup",
       "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineReleaseWindowB28FDEA5": {
+      "Properties": {
+        "FlexibleTimeWindow": {
+          "Mode": "OFF",
+        },
+        "ScheduleExpression": "cron(0,5,15,30,45 22 * * ? *)",
+        "ScheduleExpressionTimezone": "Europe/London",
+        "State": "ENABLED",
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "NotificationEngineOrchestratorFunction83206A75",
+              "Arn",
+            ],
+          },
+          "DeadLetterConfig": {
+            "Arn": {
+              "Fn::GetAtt": [
+                "NotificationEngineScheduleDlqA011E84D",
+                "Arn",
+              ],
+            },
+          },
+          "Input": "{"scheduledTime":"<aws.scheduler.scheduled-time>"}",
+          "RetryPolicy": {
+            "MaximumEventAgeInSeconds": 600,
+            "MaximumRetryAttempts": 2,
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "NotificationEngineSchedulerRole8359D6D4",
+              "Arn",
+            ],
+          },
+        },
+      },
+      "Type": "AWS::Scheduler::Schedule",
     },
     "NotificationEngineScheduleDlqA011E84D": {
       "DeletionPolicy": "Delete",
@@ -671,7 +709,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "e639b5715dc80f50d8425ded000a6d24bcfc3300764b7df402ef49257cacfa51.zip",
+          "S3Key": "c22148c791f8876f128335dbc0273e5a2a6d3feb7af6cbea6e5f1e39409b697b.zip",
         },
         "Environment": {
           "Variables": {
@@ -703,7 +741,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
           ],
         },
         "Runtime": "nodejs26.x",
-        "Timeout": 180,
+        "Timeout": 30,
         "TracingConfig": {
           "Mode": "Active",
         },
@@ -757,6 +795,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
               "Action": [
                 "dynamodb:PutItem",
                 "dynamodb:Query",
+                "dynamodb:UpdateItem",
               ],
               "Effect": "Allow",
               "Resource": {
@@ -1165,7 +1204,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
           "maxReceiveCount": 5,
         },
         "SqsManagedSseEnabled": true,
-        "VisibilityTimeout": 1080,
+        "VisibilityTimeout": 180,
       },
       "Type": "AWS::SQS::Queue",
       "UpdateReplacePolicy": "Delete",
@@ -1252,7 +1291,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "5c502372f17558a322e4b255dc16f676fa30b4a531557fec39a94b606c2a38cb.zip",
+          "S3Key": "877c6fcf3c992a288ebacc6f9e6e0038eb87b746acdec79c4b958ebe6f2f01eb.zip",
         },
         "Environment": {
           "Variables": {
@@ -1369,6 +1408,44 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
       },
       "Type": "AWS::Logs::LogGroup",
       "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineReleaseWindowB28FDEA5": {
+      "Properties": {
+        "FlexibleTimeWindow": {
+          "Mode": "OFF",
+        },
+        "ScheduleExpression": "cron(0,5,15,30,45 22 * * ? *)",
+        "ScheduleExpressionTimezone": "Europe/London",
+        "State": "ENABLED",
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "NotificationEngineOrchestratorFunction83206A75",
+              "Arn",
+            ],
+          },
+          "DeadLetterConfig": {
+            "Arn": {
+              "Fn::GetAtt": [
+                "NotificationEngineScheduleDlqA011E84D",
+                "Arn",
+              ],
+            },
+          },
+          "Input": "{"scheduledTime":"<aws.scheduler.scheduled-time>"}",
+          "RetryPolicy": {
+            "MaximumEventAgeInSeconds": 600,
+            "MaximumRetryAttempts": 2,
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "NotificationEngineSchedulerRole8359D6D4",
+              "Arn",
+            ],
+          },
+        },
+      },
+      "Type": "AWS::Scheduler::Schedule",
     },
     "NotificationEngineScheduleDlqA011E84D": {
       "DeletionPolicy": "Delete",
@@ -1717,7 +1794,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "e639b5715dc80f50d8425ded000a6d24bcfc3300764b7df402ef49257cacfa51.zip",
+          "S3Key": "c22148c791f8876f128335dbc0273e5a2a6d3feb7af6cbea6e5f1e39409b697b.zip",
         },
         "Environment": {
           "Variables": {
@@ -1749,7 +1826,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
           ],
         },
         "Runtime": "nodejs26.x",
-        "Timeout": 180,
+        "Timeout": 30,
         "TracingConfig": {
           "Mode": "Active",
         },
@@ -1803,6 +1880,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
               "Action": [
                 "dynamodb:PutItem",
                 "dynamodb:Query",
+                "dynamodb:UpdateItem",
               ],
               "Effect": "Allow",
               "Resource": {

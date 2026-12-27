@@ -7,6 +7,11 @@
 // The oracles share no logic with the code under test: the week comes from a separately built Intl formatter plus
 // Date.UTC day steps, and the expected saves come from a linear search of the seeded slots comparing isOpen, spaces
 // and costPence directly, without SlotChangeDetector or CourtSlot.hasSameStateAs.
+//
+// S05 changes (05-court-polling R13.9, journal order and result fields): the dates now run in parallel, so the journal
+// is checked per date (fetch, then read, then that date's saves and closes) and the dates may interleave. The closes
+// themselves are S05 Property 2's job; here they only have to come after their date's read, and the result's
+// slotsClosed must equal the closes the fake recorded as true.
 // fast-check 5 has no default export; the root Jest config transpiles it to CommonJS, so use the namespace import.
 import * as fc from "fast-check";
 
@@ -24,7 +29,7 @@ import { CourtSlot } from "../../../../src/domain/slots/CourtSlot";
 import { SlotId } from "../../../../src/domain/slots/SlotId";
 import { FakeBookingProvider, type FetchCall } from "../../../fakes/FakeBookingProvider";
 import { FixedClock } from "../../../fakes/FixedClock";
-import { InMemorySlotRepository, type SavedSlot } from "../../../fakes/InMemorySlotRepository";
+import { type ClosedSlot, InMemorySlotRepository, type SavedSlot } from "../../../fakes/InMemorySlotRepository";
 import { testCourt } from "../courts";
 
 const RUNS = 100; // D20
@@ -217,17 +222,32 @@ function expectedSaves(date: string, fetched: readonly CourtSlot[], initial: rea
     .sort();
 }
 
-/** Sorts the saves inside each fetch segment of the journal, since their order within a date isn't specified. */
-function normaliseJournal(journal: readonly string[]): string[] {
-  const segments: string[][] = [];
-  for (const line of journal) {
-    if (line.startsWith("fetch ") || segments.length === 0) {
-      segments.push([line]);
-    } else {
-      (segments[segments.length - 1] as string[]).push(line);
-    }
+/** The court-day a journal line is about, as "<courtId> <date>": fetch and list lines name it, save and close lines
+ *  hold a "<courtId>#<date>#<startTime>" slot ID. */
+function courtDayOf(line: string): string {
+  const [verb, subject, date] = line.split(" ") as [string, string, string | undefined];
+  if (verb === "fetch" || verb === "list") {
+    return `${subject} ${date ?? ""}`;
   }
-  return segments.flatMap((segment: string[]): string[] => [...segment.slice(0, 2), ...segment.slice(2).sort()]);
+  const [courtId, slotDate] = subject.split("#") as [string, string];
+  return `${courtId} ${slotDate}`;
+}
+
+/**
+ * Splits the journal by court-day, keeping call order within each, then sorts every line after the first two of each
+ * court-day: the dates run in parallel and the saves and closes of one date go out together, so only the fetch and
+ * the read have a fixed order.
+ */
+function journalByCourtDay(journal: readonly string[]): Record<string, string[]> {
+  const groups: Record<string, string[]> = {};
+  for (const line of journal) {
+    const key: string = courtDayOf(line);
+    (groups[key] ??= []).push(line);
+  }
+  for (const [key, lines] of Object.entries(groups)) {
+    groups[key] = [...lines.slice(0, 2), ...lines.slice(2).sort()];
+  }
+  return groups;
 }
 
 // ------------------------------------------------------------------------------------------------------------- test
@@ -257,16 +277,24 @@ describe("Property 5 / R6.2, R6.3, R6.5, R6.9 a check covers the London week and
         expect(provider.calls.map((call: FetchCall): string => call.date.toString())).toEqual(week);
         provider.calls.forEach((call: FetchCall): void => expect(call.court).toBe(COURT));
 
-        // R6.3, R6.5: per date, fetch then AP-01 read then exactly the expected AP-02 saves, before the next date.
-        const savesByDate: string[][] = week.map((date: string): string[] =>
-          expectedSaves(date, fetched.get(date) ?? [], initial),
-        );
-        const expectedJournal: string[] = week.flatMap((date: string, i: number): string[] => [
-          `fetch ${COURT.id.value} ${date}`,
-          `list ${COURT.id.value} ${date}`,
-          ...(savesByDate[i] as string[]).map((id: string): string => `save ${id}`),
-        ]);
-        expect(normaliseJournal(journal)).toEqual(expectedJournal);
+        // R6.3, R6.5 (S05 R3.2, R4.1, R4.2): per date, fetch then AP-01 read then exactly the expected AP-02 saves and
+        // the AP-03 closes the fake recorded for that date, with the dates in any interleaving. No line names another
+        // court-day.
+        const expectedJournal: Record<string, string[]> = {};
+        for (const date of week) {
+          const saves: string[] = expectedSaves(date, fetched.get(date) ?? [], initial).map(
+            (id: string): string => `save ${id}`,
+          );
+          const closes: string[] = repository.closes
+            .filter((c: ClosedSlot): boolean => c.slotId.toString().startsWith(`${COURT.id.value}#${date}#`))
+            .map((c: ClosedSlot): string => `close ${c.slotId.toString()}`);
+          expectedJournal[`${COURT.id.value} ${date}`] = [
+            `fetch ${COURT.id.value} ${date}`,
+            `list ${COURT.id.value} ${date}`,
+            ...[...saves, ...closes].sort(),
+          ];
+        }
+        expect(journalByCourtDay(journal)).toEqual(expectedJournal);
         // R6.5: every save uses clock.now() as the write time.
         repository.saves.forEach((saved: SavedSlot): void => expect(saved.at.getTime()).toBe(scenario.now.getTime()));
 
@@ -281,7 +309,8 @@ describe("Property 5 / R6.2, R6.3, R6.5, R6.9 a check covers the London week and
           }
         }
 
-        // R6.9: the result names the court, the week and the counts.
+        // R6.9 (S05 R7.1): the result names the court, the week and the counts; slotsClosed counts only the closes
+        // that changed a stored slot.
         const totalFetched: number = [...fetched.values()].reduce(
           (n: number, s: readonly CourtSlot[]): number => n + s.length,
           0,
@@ -291,6 +320,7 @@ describe("Property 5 / R6.2, R6.3, R6.5, R6.9 a check covers the London week and
           dates: week,
           slotsFetched: totalFetched,
           slotsWritten: repository.saves.length,
+          slotsClosed: repository.closes.filter((c: ClosedSlot): boolean => c.closed).length,
         });
       }),
       { numRuns: RUNS },
