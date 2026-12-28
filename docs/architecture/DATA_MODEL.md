@@ -1,16 +1,19 @@
 # Data model and access patterns
 
-> **Status:** tables and adapters built; the polling patterns run, the rest are not yet called. S02
-> (`02-walking-skeleton`) built and deployed the CourtAvailability table (§3.3) with AP-01 and AP-02. S03
-> (`03-domain-model`) defined the domain types and ports, tested against in-memory fakes. S04
-> (`04-persistence-adapters`) added the UserPreferences, CourtSubscription and NotificationHistory tables (§3.1, §3.2,
-> §3.4), deployed to dev on 2026-12-27, and a DynamoDB repository for every pattern from AP-01 to AP-13, each passing
-> the same contract tests as its fake on DynamoDB Local (`backend/src/adapters/dynamodb/`). S05 (`05-court-polling`),
-> deployed to dev on 2026-12-27, made the worker call AP-03 as well, with `dynamodb:UpdateItem` added to its grant,
-> and check a court's 7 dates in parallel (§4, Polling). AP-01, AP-02 and AP-03 are the only patterns that run in a
-> deployed Lambda. S06 and S07 wire the rest, with their stream mappings (§5) and IAM grants. Goes with
+> **Status:** tables and adapters built; the polling, API and subscription-sync patterns run, and the matching and
+> notifying patterns (AP-04 to AP-08) are not yet called. S02 (`02-walking-skeleton`) built and deployed the
+> CourtAvailability table (§3.3) with AP-01 and AP-02. S03 (`03-domain-model`) defined the domain types and ports,
+> tested against in-memory fakes. S04 (`04-persistence-adapters`) added the UserPreferences, CourtSubscription and
+> NotificationHistory tables (§3.1, §3.2, §3.4), deployed to dev on 2026-12-27, and a DynamoDB repository for every
+> pattern from AP-01 to AP-13, each passing the same contract tests as its fake on DynamoDB Local
+> (`backend/src/adapters/dynamodb/`). S05 (`05-court-polling`), deployed to dev on 2026-12-27, made the worker call
+> AP-03 as well, with `dynamodb:UpdateItem` added to its grant, and check a court's 7 dates in parallel (§4, Polling).
+> S07 (`07-auth-and-preferences-api`), deployed to dev on 2026-12-28, wired AP-09 to AP-11 to three API functions
+> behind an HTTP API with a Cognito JWT authorizer, and AP-12 and AP-13 to the subscription-sync function on the
+> UserPreferences stream (§4, API and Keeping subscriptions in sync; §5). It set the row cap (§8 Q1). S06 wires
+> AP-04 to AP-08 into the stream handler and the notifier, with their IAM grants. Goes with
 > [`component-architecture.drawio`](./component-architecture.drawio).
-> **Last updated:** December 2026 (S05)
+> **Last updated:** December 2026 (S07)
 
 This document describes the four DynamoDB tables, every query the system runs against them, and why each one has its
 shape. If code and this document disagree, one of them is wrong: fix it, don't work around it.
@@ -170,7 +173,7 @@ What each user asked to be notified about. This is the only table holding data a
 |---|---|---|---|---|
 | `userId` | S | 36 | code | Cognito `sub` (UUID) |
 | `email` | S | 30 | guess | Copied from the JWT `email` claim on every save, so it follows any verified change in Cognito (`INFRASTRUCTURE.md` §6.2) |
-| `name` | S | 20 | guess | Copied from the JWT `name` claim on save. Optional for now; S07 decides whether the user pool requires it (S03 D11). |
+| `name` | S | 20 | guess | Copied from the JWT `name` claim on save. Optional: the user pool doesn't require it (S07 D1), and a save without the claim removes it (AP-10). |
 | `courts` | L of S | 70 | guess | 1 to `maxCourts` distinct court IDs, in the order the user gave them, checked against the catalogue in `backend/src/domain/courts/courts.ts` on save (AP-10). "Empty = all courts" is dropped (§8 Q2). A stored item that names a court since removed from the catalogue still loads; it just finds no slots for that court (S03 D6). |
 | `dayTimeWindows` | L of M | 140 | guess | One or more `{ day, hourStart, hourEnd }`, sorted by `day`, then `hourStart`. A day can have several windows, as long as no two share an hour: 07–09 with 18–21, or 10–12 with 12–14, is allowed (S03 D9). The row cap bounds the total. |
 | `active` | BOOL | 1 | code | `false` pauses notifications and removes subscription rows. Preferences are kept. |
@@ -218,7 +221,8 @@ stream handler builds the key from the slot and reads exactly the users who want
 | **Total** | | **~80 B** with attribute names | | Each write costs 1 unit on the table plus 1 on the GSI |
 
 Rows per user = courts × distinct (day, hour) pairs the windows cover. The example in 3.1 is 2 courts × 2 days ×
-4 hours = **16 rows**. The upper bound is set by the validation cap in AP-10 (see §8). A paused user has no rows.
+4 hours = **16 rows**, which the S07 dev deploy confirmed (§4, Keeping subscriptions in sync). The upper bound is
+the validation cap in AP-10, 50 rows (§8 Q1). A paused user has no rows.
 
 ```json
 { "courtDayHour": "highbury-tennis#0#10", "userId": "8c1f2e9a-3b4d-4a6e-9f10-2d7c5b8e1a23" }
@@ -573,13 +577,36 @@ sequenceDiagram
 Each API handler reads `userId` from `event.requestContext.authorizer.jwt.claims.sub` and uses it as the partition key.
 No request parameter can name another user's partition.
 
+As built in S07. Each route has its own Lambda with one IAM action on one table: `GetItem` on UserPreferences for
+AP-09, `UpdateItem` on UserPreferences for AP-10, and `Query` on NotificationHistory for AP-11. The HTTP API's JWT
+authorizer checks the token's signature, issuer, audience and expiry. A missing, expired or foreign token gets API
+Gateway's own 401 `{"message":"Unauthorized"}` before any Lambda runs, and a request over the stage throttle
+(2 requests a second, burst 10) gets 429. The handler then reads the claims in one place
+(`entrypoints/shared/auth.ts`): the token must be an ID token (`token_use` = `id`), `sub` a lowercase UUID and
+`email` a non-empty string, or the handler answers 401 with a fixed reason, for example
+`{"message":"an ID token is required"}` for an access token. Errors map the same way on every route
+(`entrypoints/shared/httpErrors.ts`): `ValidationError` → 400 `{ message, details }`, `NotFoundError` → 404
+`{ message }`, and anything else → 500 `{"message":"Internal server error"}`. Every body is JSON, and every request
+and response shape is a schema in `packages/api-contracts`.
+
+| Route | Pattern | Success | Refusals from the handler |
+|---|---|---|---|
+| `GET /me/preferences` | AP-09 | 200 | 404 never saved; 401 |
+| `PUT /me/preferences` | AP-10 | 200 | 400 body not JSON, schema failure or `Preferences.create` failure; 401; 403 `email_verified` not true |
+| `GET /me/notifications` | AP-11 | 200, at most 20 items, newest first | 400 cursor length or invalid cursor; 401 |
+
+Every route can also answer 500, and API Gateway's 401 and 429 as above.
+
 #### AP-09 Get my preferences
 
 ```
 GetItem  UserPreferences
   Key  { userId: <jwt sub> }
 ```
-Returns 404 if the user hasn't saved preferences yet.
+As built: `GetPreferences` returns the stored preferences, paused ones included, and the handler answers 200 with
+the stored email, the name when there is one, the courts and windows in stored order, and `active`. A user who has
+never saved gets 404 `{"message":"No preferences saved for user <sub>"}`, because the use case throws
+`NotFoundError` rather than returning null.
 
 ```mermaid
 sequenceDiagram
@@ -622,6 +649,24 @@ catalogue (`backend/src/domain/courts/courts.ts`), with no repeats and at most `
 distinct (day, hour) pairs no more than the row cap (`maxSubscriptionRows`). Saving the same body twice gives the same result, so this route needs no idempotency-key table (§6). The
 subscription rows update asynchronously, a few seconds later, through the stream (AP-12 and AP-13).
 
+As built (S07). `composition/savePreferences.ts` gives `SavePreferences` the catalogue `COURTS`, `maxCourts` 10
+and `maxSubscriptionRows` 50, the values in `backend/src/config/preferencePolicy.ts` (§8 Q1). The handler checks, in
+this order, and stops at the first failure without any repository call:
+1. The identity, as for every route (401).
+2. `email_verified` must be `true` or `"true"`, or the answer is 403 `{"message":"email address not verified"}`.
+   The email is copied into the item the notifier sends to, so only a verified address is saved. Only this route
+   checks it.
+3. The body must parse as JSON, or the answer is 400 `Invalid request body` with the detail
+   `body must be a JSON object`.
+4. The body must pass the `PreferencesBody` schema (no unknown keys, and bounded lengths), or the answer is 400
+   `Invalid request body` with one detail per failing field.
+5. `Preferences.create` must accept it, or the answer is 400 `Invalid preferences for user <sub>` with every
+   problem it found, for example `courts × hours gives 51 subscription rows, more than the cap of 50`.
+
+A saved body gets 200 with the saved preferences: the courts in the order given and the windows sorted by `day`,
+then `hourStart`. The handler logs `preferences saved` with the user ID, the number of courts and windows, and
+`active`. No log line holds the email, the name or the body.
+
 ```mermaid
 sequenceDiagram
     participant B as Browser
@@ -630,14 +675,18 @@ sequenceDiagram
     participant UP as UserPreferences
     participant S as UserPreferences stream
     B->>G: PUT /me/preferences + JWT
-    G->>L: claims.sub, email, name + body
-    Note over L: validate courts, windows, row cap
-    alt invalid
+    G->>L: claims.sub, email, name, email_verified + body
+    Note over L: ID token? email_verified?<br/>JSON, PreferencesBody schema<br/>Preferences.create: courts, windows, row cap 50
+    alt not an ID token, or bad claims
+        L-->>B: 401
+    else email not verified
+        L-->>B: 403
+    else invalid body or preferences
         L-->>B: 400 with reasons
     else valid
         L->>UP: UpdateItem userId = sub SET ...
         UP-->>L: OK
-        L-->>B: 200 saved
+        L-->>B: 200 saved preferences
         UP--)S: INSERT or MODIFY → subscription-sync λ
     end
 ```
@@ -664,6 +713,14 @@ repository use this format, with the same checks in the same order and the same 
 limits of 1 to 100; the API always asks for 20. A full page can carry a cursor to an empty next page, as DynamoDB
 does.
 
+As built (S07). The `cursor` query parameter is optional and passed to `ListNotifications` unchanged; other query
+parameters are ignored. An empty cursor or one longer than 512 characters gets 400 `Invalid request` with the detail
+`cursor must be 1-512 characters`, before any repository call. A cursor the repository refuses, malformed or issued
+to another user, gets 400 `Invalid page request` with its reason, for example `cursor is not JSON`. A 200 body is
+`{ "items": [...], "nextCursor": <string or null> }`, at most 20 items, newest first. Each item is
+`{ sentAt, slots: [{ courtId, date, startTime }], slotCount, deliveryStatus }`, so the client doesn't parse slot ID
+strings, and `sesMessageId` never leaves the backend. `nextCursor` is null on the last page.
+
 ```mermaid
 sequenceDiagram
     participant B as Browser
@@ -682,6 +739,26 @@ sequenceDiagram
 The sync reconciles. It doesn't replay diffs. For each changed user, it works out the rows that *should* exist from the
 new image, reads the rows that *do* exist, and applies the difference. That makes it safe to retry, and it repairs
 whatever an earlier failure left behind.
+
+As built (S07: `createSubscriptionSyncHandler`, `SyncSubscriptions`). The function reads the UserPreferences stream
+through the mapping in §5. For each record, `decodePreferencesChange` takes the user from the record's keys and, for
+INSERT or MODIFY, decodes the new image with the repository's item schema; a REMOVE decodes to no preferences, without
+reading an image. The desired keys are then courts × hours of each window (`Preferences.subscriptionKeys()`), or none
+when the user is paused or the item was removed. The S07 dev deploy confirmed this on 2026-12-28: the example body in
+§3.1 gave 16 rows, and pausing it removed all 16. The sync then runs AP-12 and compares. A record whose rows already
+match makes no AP-13 call, so it writes nothing.
+
+- **Order.** The records of a batch are processed one at a time, in stream order (`processInParallel: false`, S07
+  D16). In parallel, an older image's AP-13 could finish last for a user with two records in one batch and leave the
+  older rows. The mapping's parallelization factor 1 keeps the same order between batches.
+- **Failures.** A record that fails to decode or sync is logged as `subscription sync failed` (event ID, sequence
+  number, and the error's name and message) and reported in `batchItemFailures`, and the batch's other records still
+  run. The mapping then retries and bisects (§5). A synced record logs `subscriptions synced` with the user ID, the
+  event name and the numbers of rows added and removed. Neither line holds an email or a name.
+- **Re-runs.** Running the same batch again leaves every user's rows as they were, but it may write. With two records
+  for one user, the re-run re-applies the earlier record's keys and then the later record restores them (S07 R11.9).
+- **Permissions.** `Query` on `index/SubscriptionsByUser` and `BatchWriteItem` on the CourtSubscription table, and
+  nothing on the UserPreferences table itself, so the sync can't write a record back onto the stream it reads.
 
 #### AP-12 List a user's subscription rows
 
@@ -712,9 +789,13 @@ sent, and drops repeats within a list, because `BatchWriteItem` rejects two requ
 can still carry `UnprocessedItems`, which the SDK's own retries don't cover, so only those requests are resent, after
 a wait of `random() × min(1000, 50 × 2^(attempt − 1))` ms. After the 6th request the chunk is given up and the call
 rejects, naming the table and how many requests were left. The longest wait per chunk is
-50 + 100 + 200 + 400 + 800 ms = 1.55 s, which S07 should allow for when it sets subscription-sync's timeout. Earlier
-chunks stay written and later ones aren't sent. The stream record then fails and is retried, and because the
-sync reconciles, the retry repairs whatever the failed attempt left.
+50 + 100 + 200 + 400 + 800 ms = 1.55 s. Earlier chunks stay written and later ones aren't sent. The stream record
+then fails and is retried, and because the sync reconciles, the retry repairs whatever the failed attempt left.
+
+Sizing as built (S07 D17). At the row cap of 50, the largest change is a full replacement: 50 puts and 50 deletes,
+about 100 row writes in 4 chunks, or about 6 s at the worst-case backoff. The function's 60 s timeout was sized for
+the earlier cap of 500 (1,000 requests in 40 chunks) and wasn't lowered. A normal save changes a few rows in one
+chunk.
 
 ```mermaid
 sequenceDiagram
@@ -726,7 +807,7 @@ sequenceDiagram
     Note over Y: desired = active ? expand(courts × windows) : empty
     Y->>GSI: Query userId (AP-12)
     GSI-->>Y: actual courtDayHour keys
-    Note over Y: toPut = desired − actual<br/>toDelete = actual − desired
+    Note over Y: toPut = desired − actual<br/>toDelete = actual − desired<br/>both empty → no AP-13 call
     loop chunks of 25
         Y->>CS: BatchWriteItem puts + deletes (AP-13)
         CS-->>Y: UnprocessedItems (retry with backoff)
@@ -746,6 +827,9 @@ block a shard for 24 hours and then disappear. Both mappings set explicit limits
 | CourtAvailability | stream-handler λ | `eventName` ∈ {INSERT, MODIFY} and `NewImage.available` = true | `LATEST` | 100 | 2 | 1 hour (a stale alert is useless) | yes | SQS DLQ + alarm |
 | UserPreferences | subscription-sync λ | none (needs INSERT, MODIFY, REMOVE) | `TRIM_HORIZON` | 10 | 5 | 24 hours | yes | SQS DLQ + alarm (a lost sync means a user silently gets no alerts) |
 
+S07 built the UserPreferences mapping as listed, with parallelization factor 1 and the `SyncFailures` queue as its
+failure destination. The alarm on `SyncFailures` is handed to S08.
+
 The source filter for CourtAvailability:
 
 ```json
@@ -756,7 +840,8 @@ The filter drops "slot closed" events before Lambda is invoked. It can't compare
 handler still checks `OldImage.available === false` on MODIFY. That check is cheap once AP-02 stops rewriting unchanged slots.
 
 Both handlers tolerate repeated delivery, because streams deliver at least once. The stream handler can queue the same
-user twice, and the notifier's AP-07 check drops the duplicate. The sync reconciles, so running it twice changes nothing.
+user twice, and the notifier's AP-07 check drops the duplicate. The sync reconciles, so running a batch twice leaves
+the rows as they were, although the second run may still write (§4, Keeping subscriptions in sync).
 TTL deletions appear as REMOVE events from the principal `dynamodb.amazonaws.com`. The CourtAvailability filter already drops them.
 
 ---
@@ -806,6 +891,14 @@ The current code is `legacy/lambda/src/*`, deployed by `legacy/infrastructure/li
 1. **Row cap per user.** Courts × hours per week. A suggested cap is 10 courts and 500 rows. What do you want?
    **Handed to S07 (S03 D10).** Validation takes `maxCourts` and `maxSubscriptionRows` as parameters
    (`PreferencePolicy`), and the domain holds no values. S07 sets them from config at its design gate.
+   **Answered (S07 D14): 10 courts and 50 rows.** `MAX_COURTS` = 10 and `MAX_SUBSCRIPTION_ROWS` = 50 are defined once
+   in `backend/src/config/preferencePolicy.ts`, and `composition/savePreferences.ts` builds the policy from them. The
+   row cap was 500 until 2026-12-28, when it was lowered to 50. Self sign-up is open, so a script can alternate its
+   PUT between two maximal preference sets, and each save then makes the sync remove and add every row: about 100 row
+   writes per save at 50, against about 1,000 at 500. 50 still covers all three catalogue courts for 16 hours a week.
+   With 3 catalogue courts and no repeats allowed, `MAX_COURTS` can't bite yet. The remaining worst case is bounded
+   only by the API's stage throttle and is still above £5. The user accepted it, with S08's budget alert as the
+   backstop (S07 design, "Cost").
 2. **"All courts".** Expanding it into rows means every user who picks it gets a row for every court, and the rows need
    rebuilding whenever a court is added. The proposal is to require an explicit list. OK?
    **Answered (S03 D8): yes.** Saving rejects an empty `courts` list and an empty `dayTimeWindows` list. Pausing is

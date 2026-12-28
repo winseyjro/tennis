@@ -1,3 +1,5 @@
+import { z } from "zod";
+import * as envModule from "../../../src/config/env";
 import { loadEnv, OrchestratorEnv, WorkerEnv } from "../../../src/config/env";
 import { ValidationError } from "../../../src/domain/shared/errors";
 
@@ -71,5 +73,61 @@ describe("R10.2 loadEnv errors", () => {
   it("reads process.env when no env is given", () => {
     expect(process.env["COURT_AVAILABILITY_TABLE"]).toBeUndefined();
     expect(() => loadEnv(WorkerEnv)).toThrow(/COURT_AVAILABILITY_TABLE/);
+  });
+});
+
+// The S07 schemas are looked up by name on the module rather than imported, so that before they exist only these
+// cases fail and the S01–S05 cases above still compile and run.
+function s07Schema(name: string): z.ZodType {
+  const schema: unknown = (envModule as Record<string, unknown>)[name];
+  if (!(schema instanceof z.ZodType)) throw new Error(`config/env.ts exports no Zod schema named ${name}`);
+  return schema;
+}
+
+const PREFERENCES_TABLE: string = "TennisDev-Stateful-UserPreferences-DEF456";
+const NOTIFICATIONS_TABLE: string = "TennisDev-Stateful-NotificationHistory-GHI789";
+const SUBSCRIPTION_TABLE: string = "TennisDev-Stateful-CourtSubscription-JKL012";
+
+// Every table variable any function reads, plus what Lambda sets, so each schema is shown to pick out its own.
+const EVERY_VARIABLE: NodeJS.ProcessEnv = {
+  COURT_CHECK_QUEUE_URL: QUEUE_URL,
+  COURT_AVAILABILITY_TABLE: TABLE_NAME,
+  USER_PREFERENCES_TABLE: PREFERENCES_TABLE,
+  NOTIFICATION_HISTORY_TABLE: NOTIFICATIONS_TABLE,
+  COURT_SUBSCRIPTION_TABLE: SUBSCRIPTION_TABLE,
+  AWS_REGION: "eu-west-2",
+  AWS_SECRET_ACCESS_KEY: "do-not-log-this-value",
+};
+
+describe.each<[string, string, string, string]>([
+  ["R14.1", "PreferencesApiEnv", "USER_PREFERENCES_TABLE", PREFERENCES_TABLE],
+  ["R14.1", "NotificationsApiEnv", "NOTIFICATION_HISTORY_TABLE", NOTIFICATIONS_TABLE],
+  ["R12.1", "SubscriptionSyncEnv", "COURT_SUBSCRIPTION_TABLE", SUBSCRIPTION_TABLE],
+])("S07 %s %s", (_requirement: string, schemaName: string, variable: string, value: string) => {
+  /** EVERY_VARIABLE with the schema's own variable replaced, or removed when `own` is undefined. */
+  function everyVariableWith(own: string | undefined): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = { ...EVERY_VARIABLE };
+    if (own === undefined) delete env[variable];
+    else env[variable] = own;
+    return env;
+  }
+
+  it(`returns only ${variable}`, () => {
+    expect(loadEnv(s07Schema(schemaName), EVERY_VARIABLE)).toEqual({ [variable]: value });
+  });
+
+  it(`requires no variable but ${variable}`, () => {
+    expect(loadEnv(s07Schema(schemaName), { [variable]: value })).toEqual({ [variable]: value });
+  });
+
+  it.each<[string, string | undefined]>([
+    ["missing", undefined],
+    ["empty", ""],
+  ])(`throws a ValidationError naming ${variable}, and no value, when it is %s`, (_case: string, own: string | undefined) => {
+    const error: unknown = thrownBy(() => loadEnv(s07Schema(schemaName), everyVariableWith(own)));
+    expect(error).toBeInstanceOf(ValidationError);
+    const message: string = (error as ValidationError).message;
+    expect(message).toContain(variable);
+    for (const other of Object.values(EVERY_VARIABLE)) expect(message).not.toContain(other);
   });
 });

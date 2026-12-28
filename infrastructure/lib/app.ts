@@ -48,7 +48,7 @@ export function buildApp(app: App, stages: readonly StageConfig[]): BuiltApp {
     const prefix = stackPrefix(config.stage);
     const common = { env: config.env, tags: tagsFor(config.stage), config };
     const stateful = new StatefulStack(app, `${prefix}-Stateful`, common);
-    const appStack = new AppStack(app, `${prefix}-App`, { ...common, tables: stateful.tables });
+    const appStack = new AppStack(app, `${prefix}-App`, { ...common, tables: stateful.tables, auth: stateful.auth });
     // Explicit so `cdk deploy <prefix>-App` deploys the tables first even if a later change removes every reference
     // the NotificationEngine makes to them. References only ever go Stateful → App (INFRASTRUCTURE.md §2, D21).
     appStack.addStackDependency(stateful);

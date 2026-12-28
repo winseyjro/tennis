@@ -50,3 +50,26 @@ describe("R7.2 alarms and retainData per stage", () => {
     },
   );
 });
+
+// S07 (07-auth-and-preferences-api) design "Stage configuration values", D2 and D21.
+interface ExpectedS07Stage {
+  readonly stage: StageName;
+  readonly siteOrigins: readonly string[];
+  readonly adminPasswordAuth: boolean;
+}
+
+const EXPECTED_S07_STAGES: readonly ExpectedS07Stage[] = [
+  { stage: "prod", siteOrigins: [], adminPasswordAuth: false },
+  { stage: "dev", siteOrigins: ["http://localhost:5173"], adminPasswordAuth: true },
+];
+
+describe("S07 R2.4 / R4.7 siteOrigins and adminPasswordAuth per stage", () => {
+  it.each(EXPECTED_S07_STAGES)(
+    "$stage has siteOrigins $siteOrigins and adminPasswordAuth $adminPasswordAuth",
+    ({ stage, siteOrigins, adminPasswordAuth }: ExpectedS07Stage) => {
+      const config = stageNamed(stage);
+      expect(config.siteOrigins).toEqual(siteOrigins);
+      expect(config.adminPasswordAuth).toBe(adminPasswordAuth);
+    },
+  );
+});

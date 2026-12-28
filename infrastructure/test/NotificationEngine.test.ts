@@ -1,8 +1,10 @@
 // Tests for the NotificationEngine construct and its place in AppStack: Requirements 1.1–1.5, 12.1–12.8, 13.2, 13.3
 // (design D2, D22, D23, D29; INFRASTRUCTURE.md §6.4, §7, §8, §9). Blocks prefixed S05 use 05-court-polling's
-// requirement numbers (R1, R9, R10; S05 design D1, D16, D19).
+// requirement numbers (R1, R9, R10; S05 design D1, D16, D19). Blocks prefixed S07 use 07-auth-and-preferences-api's
+// (R12, R13.4–R13.6, R15.5; S07 design D15–D19, D26): the SubscriptionSync function, its UserPreferences stream
+// mapping and the SyncFailures queue.
 //
-// Two builds keep the number of bundling synths small (each build runs esbuild for the three functions):
+// Two builds keep the number of bundling synths small (each build runs esbuild for the engine's functions):
 // - The construct in a plain app: a real StatefulStack for the table and a bare stack holding only the
 //   NotificationEngine, so every resource in that template belongs to the engine. No cdk-nag, so a finding can't hide
 //   a setting failure behind ValidationFailed. Every setting is asserted here.
@@ -33,16 +35,69 @@ import { type Acknowledgement, acknowledgements, newCliLikeApp, synthViolations 
 
 const MISSING_DOCKER = "/nonexistent/docker-for-notification-engine-tests";
 const ENV = { account: "111111111111", region: "eu-west-2" } as const;
-const CONFIG: StageConfig = { stage: "dev", env: ENV, alarms: false, retainData: false };
+const CONFIG: StageConfig = {
+  stage: "dev",
+  env: ENV,
+  alarms: false,
+  retainData: false,
+  siteOrigins: ["http://localhost:5173"],
+  adminPasswordAuth: true,
+};
 const STATEFUL_ID = "EngineTest-Stateful";
 const ENGINE_STACK_ID = "EngineTest-App";
 
 /** Locked in DataTables.test.ts (R11.4); the engine's grants and stream mapping must point at this table. */
 const TABLE_ID = "DataTablesCourtAvailabilityDAB38167";
+/** Locked in DataTables.test.ts (S04 R18.4): the sync mapping reads this table's stream and may touch nothing else. */
+const USER_PREFERENCES_TABLE_ID = "DataTablesUserPreferencesE5A02176";
+/** Locked in DataTables.test.ts (S04 R18.4): the table the sync writes (AP-13) and queries by user (AP-12). */
+const COURT_SUBSCRIPTION_TABLE_ID = "DataTablesCourtSubscriptionC9E73F90";
 
 const ENTRYPOINTS_DIR: string = path.join(REPO_ROOT, "backend", "src", "entrypoints");
 const ENV_MODULE: string = path.join(REPO_ROOT, "backend", "src", "config", "env.ts");
 const WORKER_HANDLER_MODULE: string = path.join(ENTRYPOINTS_DIR, "engine", "createWorkerHandler.ts");
+const SUBSCRIPTION_KEYS_MODULE: string = path.join(
+  REPO_ROOT,
+  "backend",
+  "src",
+  "adapters",
+  "dynamodb",
+  "court-subscription",
+  "courtSubscriptionKeys.ts",
+);
+
+/**
+ * The engine's resources on `main` before S07, by logical ID (read from the S05 snapshot; S07 R15.5). The two event
+ * source mappings are left out because their IDs hold the stack name; S05_MAPPING_IDS has them per App stack. A
+ * changed ID means CloudFormation replaces the resource, and for the stream mapping restarts it at LATEST (D2).
+ */
+const S05_ENGINE_RESOURCES: ReadonlyArray<readonly [string, string]> = [
+  ["NotificationEngineCourtCheckDlqC4171974", "AWS::SQS::Queue"],
+  ["NotificationEngineCourtCheckDlqPolicy4C9C1615", "AWS::SQS::QueuePolicy"],
+  ["NotificationEngineCourtCheckQueue2DD4A8C0", "AWS::SQS::Queue"],
+  ["NotificationEngineCourtCheckQueuePolicy0585CF21", "AWS::SQS::QueuePolicy"],
+  ["NotificationEngineEvery15MinutesC2537D46", "AWS::Scheduler::Schedule"],
+  ["NotificationEngineOrchestratorFunction83206A75", "AWS::Lambda::Function"],
+  ["NotificationEngineOrchestratorFunctionEventInvokeConfigE938DD0E", "AWS::Lambda::EventInvokeConfig"],
+  ["NotificationEngineOrchestratorFunctionServiceRole3B9D000E", "AWS::IAM::Role"],
+  ["NotificationEngineOrchestratorFunctionServiceRoleDefaultPolicyAC04CD10", "AWS::IAM::Policy"],
+  ["NotificationEngineOrchestratorLogs5A80596A", "AWS::Logs::LogGroup"],
+  ["NotificationEngineReleaseWindowB28FDEA5", "AWS::Scheduler::Schedule"],
+  ["NotificationEngineScheduleDlqA011E84D", "AWS::SQS::Queue"],
+  ["NotificationEngineScheduleDlqPolicy8A5FD2FC", "AWS::SQS::QueuePolicy"],
+  ["NotificationEngineSchedulerRole8359D6D4", "AWS::IAM::Role"],
+  ["NotificationEngineSchedulerRoleDefaultPolicy29E32E71", "AWS::IAM::Policy"],
+  ["NotificationEngineStreamHandlerFailures9A0F4E99", "AWS::SQS::Queue"],
+  ["NotificationEngineStreamHandlerFailuresPolicy80599707", "AWS::SQS::QueuePolicy"],
+  ["NotificationEngineStreamHandlerFunctionBC2EBAD3", "AWS::Lambda::Function"],
+  ["NotificationEngineStreamHandlerFunctionServiceRole7EC50092", "AWS::IAM::Role"],
+  ["NotificationEngineStreamHandlerFunctionServiceRoleDefaultPolicyD8B3A621", "AWS::IAM::Policy"],
+  ["NotificationEngineStreamHandlerLogs406CD058", "AWS::Logs::LogGroup"],
+  ["NotificationEngineWorkerFunction868CD230", "AWS::Lambda::Function"],
+  ["NotificationEngineWorkerFunctionServiceRole136E3E1A", "AWS::IAM::Role"],
+  ["NotificationEngineWorkerFunctionServiceRoleDefaultPolicyA78E775E", "AWS::IAM::Policy"],
+  ["NotificationEngineWorkerLogs6E10BD93", "AWS::Logs::LogGroup"],
+];
 
 const XRAY_STATEMENT: Statement = {
   Action: ["xray:PutTelemetryRecords", "xray:PutTraceSegments"],
@@ -77,20 +132,22 @@ interface PolicyDocument {
 }
 
 interface FunctionCase {
-  readonly id: "Orchestrator" | "Worker" | "StreamHandler";
+  readonly id: "Orchestrator" | "Worker" | "StreamHandler" | "SubscriptionSync";
   readonly entryName: string;
   readonly timeout: number;
   /** Backend env schema that the function's composition builder parses (backend/src/config/env.ts), if any. */
-  readonly envSchema: "OrchestratorEnv" | "WorkerEnv" | undefined;
+  readonly envSchema: "OrchestratorEnv" | "WorkerEnv" | "SubscriptionSyncEnv" | undefined;
 }
 
 const FUNCTIONS: readonly FunctionCase[] = [
   { id: "Orchestrator", entryName: "engine/orchestrator", timeout: 10, envSchema: "OrchestratorEnv" },
   { id: "Worker", entryName: "engine/worker", timeout: 30, envSchema: "WorkerEnv" },
   { id: "StreamHandler", entryName: "engine/stream-handler", timeout: 10, envSchema: undefined },
+  // S07 R12.1, D17: a full replacement at the row cap, with batchWrite's worst-case backoff, can take about 60 s.
+  { id: "SubscriptionSync", entryName: "engine/subscription-sync", timeout: 60, envSchema: "SubscriptionSyncEnv" },
 ];
 
-const QUEUE_IDS = ["CourtCheckQueue", "CourtCheckDlq", "ScheduleDlq", "StreamHandlerFailures"] as const;
+const QUEUE_IDS = ["CourtCheckQueue", "CourtCheckDlq", "ScheduleDlq", "StreamHandlerFailures", "SyncFailures"] as const;
 type QueueId = (typeof QUEUE_IDS)[number];
 
 interface EngineBuild {
@@ -109,6 +166,8 @@ function buildEngine(): EngineBuild {
   const engine = new NotificationEngine(stack, "NotificationEngine", {
     config: CONFIG,
     courtAvailability: stateful.tables.courtAvailability,
+    userPreferences: stateful.tables.userPreferences,
+    courtSubscription: stateful.tables.courtSubscription,
   });
   const template = Template.fromStack(stack);
   const statefulJson = Template.fromStack(stateful).toJSON() as { Outputs?: Record<string, { Value: unknown }> };
@@ -240,6 +299,48 @@ function exportedNumber(file: string, name: string): number {
   return value;
 }
 
+/** The value of `export const <name>[: string] = "<literal>";` in a backend file, read as exportedNumber does. */
+function exportedString(file: string, name: string): string {
+  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.ES2022, true);
+  let value: string | undefined;
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    const exported = statement.modifiers?.some((m: ts.ModifierLike) => m.kind === ts.SyntaxKind.ExportKeyword);
+    for (const d of statement.declarationList.declarations) {
+      if (exported === true && ts.isIdentifier(d.name) && d.name.text === name && d.initializer !== undefined) {
+        if (ts.isStringLiteral(d.initializer)) value = d.initializer.text;
+      }
+    }
+  }
+  if (value === undefined || value === "") throw new Error(`no exported string ${name} in ${file}`);
+  return value;
+}
+
+/**
+ * A resolved Resource as plain text: `{ "Fn::GetAtt": [id, attr] }` as `<id.attr>`, Fn::Join joined. The S07 index
+ * ARN is built by string interpolation, so this compares it however CDK splits the join.
+ */
+function flattenArn(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(flattenArn);
+  if (typeof value === "string") return value;
+  const v = (value ?? {}) as Json;
+  const att = v["Fn::GetAtt"] as [string, string] | undefined;
+  if (att !== undefined) return `<${att[0]}.${att[1]}>`;
+  const join = v["Fn::Join"] as [string, unknown[]] | undefined;
+  if (join !== undefined) return join[1].map((p: unknown) => String(flattenArn(p))).join(join[0]);
+  throw new Error(`can't flatten ${JSON.stringify(value)}`);
+}
+
+/** The one event source mapping of a function, with weak references resolved. */
+function eventSourceMapping(build: EngineBuild, fnId: FunctionCase["id"]): Json {
+  const fnRef = { Ref: fnLogicalId(build.engine, fnId) };
+  const mappings = ofType(build, "AWS::Lambda::EventSourceMapping").filter(
+    ([, m]: [string, CfnResource]) => JSON.stringify(m.Properties["FunctionName"]) === JSON.stringify(fnRef),
+  );
+  expect(mappings).toHaveLength(1);
+  return resolveWeakRefs((mappings[0] as [string, CfnResource])[1].Properties, build.statefulOutputs) as Json;
+}
+
 /**
  * The values a cron field matches between min and max. Covers only the syntax this test needs (S05 R1.4): `*`, `n`,
  * `a-b`, `a/b` (from a to max), `*` or `a-b` with `/b`, and comma lists of those. Anything else throws, so an
@@ -331,8 +432,9 @@ describe("NotificationEngine (construct in a bare stack)", () => {
   });
 
   describe("R12.1 functions", () => {
-    it("creates exactly three functions", () => {
-      expect(ofType(build, "AWS::Lambda::Function")).toHaveLength(3);
+    it("creates exactly four functions", () => {
+      // S07 adds SubscriptionSync (S07 R12.1, D15).
+      expect(ofType(build, "AWS::Lambda::Function")).toHaveLength(4);
     });
 
     it.each(FUNCTIONS)("$id has a $timeout s timeout", (f: FunctionCase) => {
@@ -577,8 +679,9 @@ describe("NotificationEngine (construct in a bare stack)", () => {
   });
 
   describe("R12.2 / R12.3 queues (D29: §6.4 values kept)", () => {
-    it("creates exactly four queues", () => {
-      expect(ofType(build, "AWS::SQS::Queue")).toHaveLength(4);
+    it("creates exactly five queues", () => {
+      // S07 adds SyncFailures (S07 R12.3, D15).
+      expect(ofType(build, "AWS::SQS::Queue")).toHaveLength(5);
     });
 
     it("CourtCheckQueue: visibility 180 s, retention 1 h, redrive to CourtCheckDlq after 5 receives, SSE", () => {
@@ -697,8 +800,9 @@ describe("NotificationEngine (construct in a bare stack)", () => {
       return resolveWeakRefs((mappings[0] as [string, CfnResource])[1].Properties, build.statefulOutputs) as Json;
     }
 
-    it("creates exactly two mappings and none for the Orchestrator", () => {
-      expect(ofType(build, "AWS::Lambda::EventSourceMapping")).toHaveLength(2);
+    it("creates exactly three mappings and none for the Orchestrator", () => {
+      // S07 adds the SubscriptionSync mapping on the UserPreferences stream (S07 R12.2).
+      expect(ofType(build, "AWS::Lambda::EventSourceMapping")).toHaveLength(3);
     });
 
     it("R12.4 Worker consumes CourtCheckQueue one message at a time, with partial failures, at most 2 at once", () => {
@@ -851,15 +955,15 @@ describe("NotificationEngine (construct in a bare stack)", () => {
     });
   });
 
-  describe("S05 R10.5 no new function, queue, table, event source mapping or role", () => {
+  describe("S05 R10.5 / S07 R12 no new function, queue, table, event source mapping or role beyond S07's SubscriptionSync, its role, its mapping and SyncFailures", () => {
     it.each([
-      ["AWS::Lambda::Function", 3],
-      ["AWS::SQS::Queue", 4],
+      ["AWS::Lambda::Function", 4],
+      ["AWS::SQS::Queue", 5],
       ["AWS::DynamoDB::GlobalTable", 0],
       ["AWS::DynamoDB::Table", 0],
-      ["AWS::Lambda::EventSourceMapping", 2],
-      // Three function roles and the scheduler role, which both schedules share.
-      ["AWS::IAM::Role", 4],
+      ["AWS::Lambda::EventSourceMapping", 3],
+      // Four function roles and the scheduler role, which both schedules share.
+      ["AWS::IAM::Role", 5],
     ] as const)("the engine holds %s × %d", (type: string, count: number) => {
       expect(ofType(build, type)).toHaveLength(count);
     });
@@ -878,6 +982,195 @@ describe("NotificationEngine (construct in a bare stack)", () => {
       for (const [, r] of found) expect(r.Properties).not.toHaveProperty(property);
     });
   });
+
+  describe("S07 R12.1 SubscriptionSync function", () => {
+    // The timeout, the env-schema match, the entry file and the Lambda trust come from the FUNCTIONS cases above.
+    it("is the TennisFunction defaults plus COURT_SUBSCRIPTION_TABLE (the CourtSubscription table's name), nothing else", () => {
+      const props = (build.resources[fnLogicalId(build.engine, "SubscriptionSync")] as CfnResource).Properties;
+      expect(resolveWeakRefs(props["Environment"], build.statefulOutputs)).toEqual({
+        Variables: {
+          POWERTOOLS_SERVICE_NAME: "SubscriptionSync",
+          NODE_OPTIONS: "--enable-source-maps",
+          COURT_SUBSCRIPTION_TABLE: { Ref: COURT_SUBSCRIPTION_TABLE_ID },
+        },
+      });
+    });
+  });
+
+  describe("S07 R12.2 subscription-sync event source mapping", () => {
+    it("reads the UserPreferences stream from TRIM_HORIZON, unfiltered, 10 at a time, bisecting, 5 retries within 24 h, one batch per shard, then SyncFailures", () => {
+      // An exact property list also rules out FilterCriteria: every INSERT, MODIFY and REMOVE must reach the sync.
+      expect(eventSourceMapping(build, "SubscriptionSync")).toEqual({
+        BatchSize: 10,
+        BisectBatchOnFunctionError: true,
+        DestinationConfig: {
+          OnFailure: { Destination: getAtt(queueLogicalId(build.engine, "SyncFailures"), "Arn") },
+        },
+        EventSourceArn: getAtt(USER_PREFERENCES_TABLE_ID, "StreamArn"),
+        FunctionName: { Ref: fnLogicalId(build.engine, "SubscriptionSync") },
+        FunctionResponseTypes: ["ReportBatchItemFailures"],
+        MaximumRecordAgeInSeconds: 86400,
+        MaximumRetryAttempts: 5,
+        ParallelizationFactor: 1,
+        StartingPosition: "TRIM_HORIZON",
+      });
+    });
+  });
+
+  describe("S07 R12.3 SyncFailures queue", () => {
+    let queueId: string;
+
+    beforeAll(() => {
+      queueId = queueLogicalId(build.engine, "SyncFailures");
+    });
+
+    it("keeps messages for 14 days with SQS-managed encryption and has no redrive of its own", () => {
+      expect((build.resources[queueId] as CfnResource).Properties).toEqual({
+        MessageRetentionPeriod: 14 * 24 * 60 * 60,
+        SqsManagedSseEnabled: true,
+      });
+    });
+
+    it("has exactly one queue policy, which only denies requests without TLS", () => {
+      const policies = ofType(build, "AWS::SQS::QueuePolicy").filter(([, p]: [string, CfnResource]) =>
+        JSON.stringify(p.Properties["Queues"]).includes(JSON.stringify({ Ref: queueId })),
+      );
+      expect(policies.map(([, p]: [string, CfnResource]) => p.Properties)).toEqual([
+        {
+          PolicyDocument: {
+            Statement: [
+              {
+                Action: "sqs:*",
+                Condition: { Bool: { "aws:SecureTransport": "false" } },
+                Effect: "Deny",
+                Principal: { AWS: "*" },
+                Resource: getAtt(queueId, "Arn"),
+              },
+            ],
+            Version: "2012-10-17",
+          },
+          Queues: [{ Ref: queueId }],
+        },
+      ]);
+    });
+
+    it("has no consumer: no mapping reads it and no role may receive or delete its messages", () => {
+      const queueArn = JSON.stringify(getAtt(queueId, "Arn"));
+      const consuming = ofType(build, "AWS::Lambda::EventSourceMapping").filter(([, m]: [string, CfnResource]) =>
+        JSON.stringify(m.Properties["EventSourceArn"]).includes(queueArn),
+      );
+      expect(consuming).toEqual([]);
+      const actionsOnQueue = ofType(build, "AWS::IAM::Policy")
+        .flatMap(([, p]: [string, CfnResource]) => normalise((p.Properties["PolicyDocument"] as PolicyDocument).Statement))
+        .filter((s: Statement) => JSON.stringify(s.Resource).includes(queueArn))
+        .flatMap((s: Statement) => s.Action as string[]);
+      // Only the on-failure destination's send grant to the sync role (SqsDlq always uses grantSendMessages).
+      expect([...new Set(actionsOnQueue)].sort()).toEqual([
+        "sqs:GetQueueAttributes",
+        "sqs:GetQueueUrl",
+        "sqs:SendMessage",
+      ]);
+    });
+  });
+
+  describe("S07 R12.4 SyncFailures' AwsSolutions-SQS3 acknowledgement", () => {
+    it("is on SyncFailures once, and its reason names it as the subscription-sync mapping's on-failure destination", () => {
+      const acks = acknowledgements(build.engine).filter(
+        (a: Acknowledgement) => a.id === "AwsSolutions-SQS3" && withoutResource(a.path).endsWith("/SyncFailures"),
+      );
+      expect(acks).toHaveLength(1);
+      const reason = (acks[0] as Acknowledgement).reason;
+      expect(reason).toMatch(/subscription-sync|SubscriptionSync/);
+      expect(reason).toMatch(/on-failure destination/);
+    });
+  });
+
+  describe("S07 R13.4–R13.6 SubscriptionSync permissions", () => {
+    let statements: Statement[];
+    let indexName: string;
+
+    beforeAll(() => {
+      const roleId = functionRoleId(build, fnLogicalId(build.engine, "SubscriptionSync"));
+      statements = normalise(
+        rolePolicyStatements(build, roleId).map((s: Statement) => ({ ...s, Resource: flattenArn(s.Resource) })),
+      );
+      // Read from the adapter that queries it (D18), so a renamed index fails here instead of at the first sync.
+      indexName = exportedString(SUBSCRIPTION_KEYS_MODULE, "SUBSCRIPTIONS_BY_USER");
+    });
+
+    it("R13.4 X-Ray, BatchWriteItem on the table, Query on its SubscriptionsByUser index, the stream read and SyncFailures' send actions, exactly", () => {
+      const tableArn = `<${COURT_SUBSCRIPTION_TABLE_ID}.Arn>`;
+      expect(statements).toEqual(
+        normalise([
+          XRAY_STATEMENT,
+          { Action: "dynamodb:BatchWriteItem", Effect: "Allow", Resource: tableArn },
+          { Action: "dynamodb:Query", Effect: "Allow", Resource: `${tableArn}/index/${indexName}` },
+          {
+            Action: ["dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator", "dynamodb:ListStreams"],
+            Effect: "Allow",
+            Resource: `<${USER_PREFERENCES_TABLE_ID}.StreamArn>`,
+          },
+          {
+            Action: ["sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:SendMessage"],
+            Effect: "Allow",
+            Resource: `<${queueLogicalId(build.engine, "SyncFailures")}.Arn>`,
+          },
+        ]),
+      );
+    });
+
+    it("R13.5 the only UserPreferences resource is its stream, so the sync can't write back to what it reads", () => {
+      const onUserPreferences = statements.filter((s: Statement) =>
+        JSON.stringify(s.Resource).includes(USER_PREFERENCES_TABLE_ID),
+      );
+      expect(onUserPreferences.map((s: Statement) => s.Resource)).toEqual([`<${USER_PREFERENCES_TABLE_ID}.StreamArn>`]);
+      expect((onUserPreferences[0] as Statement).Action).toEqual([
+        "dynamodb:DescribeStream",
+        "dynamodb:GetRecords",
+        "dynamodb:GetShardIterator",
+        "dynamodb:ListStreams",
+      ]);
+    });
+
+    it("R13.6 no wildcard action, no index/* resource, and Resource * only for X-Ray", () => {
+      expect(JSON.stringify(statements)).not.toContain("index/*");
+      for (const s of statements) {
+        expect((s.Action as string[]).filter((a: string) => a.includes("*"))).toEqual([]);
+        const resources = Array.isArray(s.Resource) ? (s.Resource as unknown[]) : [s.Resource];
+        if (resources.includes("*")) expect(s).toEqual(normalise([XRAY_STATEMENT])[0]);
+      }
+    });
+  });
+
+  describe("S07 R15.5 the polling path is unchanged", () => {
+    it("every S05 engine resource is still there under its main logical ID and type", () => {
+      // The bare stack's IDs equal AppStack's, because the engine sits at the stack root under the same construct ID.
+      // The two mappings, whose IDs hold the stack name, are locked in the buildApp block below.
+      for (const [id, type] of S05_ENGINE_RESOURCES) expect([id, build.resources[id]?.Type]).toEqual([id, type]);
+    });
+
+    it("no S05 resource, mapping or statement refers to SubscriptionSync, its role, SyncFailures or the two new tables", () => {
+      const syncFn = fnLogicalId(build.engine, "SubscriptionSync");
+      const s07Ids = [
+        syncFn,
+        functionRoleId(build, syncFn),
+        queueLogicalId(build.engine, "SyncFailures"),
+        USER_PREFERENCES_TABLE_ID,
+        COURT_SUBSCRIPTION_TABLE_ID,
+      ];
+      const s05Mappings = (["Worker", "StreamHandler"] as const).map((f) => eventSourceMapping(build, f));
+      const s05Properties: unknown[] = [
+        ...S05_ENGINE_RESOURCES.map(([id]) =>
+          resolveWeakRefs((build.resources[id] as CfnResource | undefined)?.Properties, build.statefulOutputs),
+        ),
+        ...s05Mappings,
+      ];
+      for (const props of s05Properties) {
+        const text = JSON.stringify(props) ?? "";
+        expect(s07Ids.filter((id: string) => text.includes(`"${id}"`))).toEqual([]);
+      }
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -888,6 +1181,18 @@ const APP_IDS: ReadonlyArray<readonly [StageName, string]> = [
   ["prod", "TennisProd-App"],
   ["dev", "TennisDev-App"],
 ];
+
+/** The two S05 event source mappings' logical IDs on `main`, per App stack (S07 R15.5; see S05_ENGINE_RESOURCES). */
+const S05_MAPPING_IDS: Readonly<Record<StageName, readonly string[]>> = {
+  prod: [
+    "NotificationEngineStreamHandlerFunctionDynamoDBEventSourceTennisProdStatefulDataTablesCourtAvailability41BEA617E5AF17DA",
+    "NotificationEngineWorkerFunctionSqsEventSourceTennisProdAppNotificationEngineCourtCheckQueue2C2400BFF9BC2C56",
+  ],
+  dev: [
+    "NotificationEngineStreamHandlerFunctionDynamoDBEventSourceTennisDevStatefulDataTablesCourtAvailability76D49D087BBAC293",
+    "NotificationEngineWorkerFunctionSqsEventSourceTennisDevAppNotificationEngineCourtCheckQueueB4D70719FB88F737",
+  ],
+};
 
 const IAM4_BASIC_EXECUTION =
   "AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]";
@@ -971,10 +1276,16 @@ describe("buildApp(config.ts stages): NotificationEngine in AppStack", () => {
       ]),
       `${enginePath}/ScheduleDlq AwsSolutions-SQS3`,
       `${enginePath}/StreamHandlerFailures AwsSolutions-SQS3`,
+      // S07 D26: SubscriptionSync's two come from FUNCTIONS above; SyncFailures is the sync mapping's destination.
+      `${enginePath}/SyncFailures AwsSolutions-SQS3`,
       `${schedulerRolePath}/DefaultPolicy AwsSolutions-IAM5[Resource::<${orchestratorId}.Arn>:*]`,
     ].sort();
 
-    const acks: Acknowledgement[] = acknowledgements(appStack);
+    // S07: scoped to the engine's subtree, because AppStack also holds PreferencesApi, whose functions carry their own
+    // TennisFunction acknowledgements (S07 D26). The scheduler role is the engine's own SchedulerRole, so it's inside.
+    const acks: Acknowledgement[] = acknowledgements(appStack).filter((a: Acknowledgement) =>
+      withoutResource(a.path).startsWith(`${enginePath}/`),
+    );
     expect(acks.map((a: Acknowledgement) => `${withoutResource(a.path)} ${a.id}`).sort()).toEqual(expected);
   });
 
@@ -988,7 +1299,8 @@ describe("buildApp(config.ts stages): NotificationEngine in AppStack", () => {
     // The reasons are what a reviewer reads instead of the code, so each must say why the finding doesn't apply.
     const acks: Acknowledgement[] = acknowledgements(built.stages[stage].app);
     const sqs3 = acks.filter((a: Acknowledgement) => a.id === "AwsSolutions-SQS3");
-    expect(sqs3).toHaveLength(2);
+    // ScheduleDlq, StreamHandlerFailures and S07's SyncFailures.
+    expect(sqs3).toHaveLength(3);
     for (const ack of sqs3) expect(ack.reason).toMatch(/fail|dead-letter|DLQ/i);
     // ScheduleDlq takes both schedules' failed invokes (S05 R1.6).
     const scheduleDlqAcks = sqs3.filter((a: Acknowledgement) => withoutResource(a.path).endsWith("/ScheduleDlq"));
@@ -998,5 +1310,15 @@ describe("buildApp(config.ts stages): NotificationEngine in AppStack", () => {
     const schedulerStar = acks.filter((a: Acknowledgement) => /^AwsSolutions-IAM5\[Resource::<.+\.Arn>:\*\]$/.test(a.id));
     expect(schedulerStar).toHaveLength(1);
     expect((schedulerStar[0] as Acknowledgement).reason).toMatch(/version|alias/i);
+  });
+
+  it.each(APP_IDS)("S07 R15.5 %s keeps every S05 engine resource, mappings included, under its main logical ID and type", (stage, id) => {
+    const resources = (requireAssembly().getStackByName(id).template as { Resources: Record<string, CfnResource> })
+      .Resources;
+    const expected: ReadonlyArray<readonly [string, string]> = [
+      ...S05_ENGINE_RESOURCES,
+      ...S05_MAPPING_IDS[stage].map((m: string) => [m, "AWS::Lambda::EventSourceMapping"] as const),
+    ];
+    for (const [logical, type] of expected) expect([logical, resources[logical]?.Type]).toEqual([logical, type]);
   });
 });

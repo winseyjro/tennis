@@ -172,11 +172,14 @@ interface ConfigCase {
 }
 
 // Expected values below come from `retainData` only; the stage names and alarm flags are deliberately mixed.
+// S07 added siteOrigins and adminPasswordAuth to StageConfig; DataTables reads neither (mechanical, S07 R15.8).
+const PROD_S07 = { siteOrigins: [], adminPasswordAuth: false } as const;
+const DEV_S07 = { siteOrigins: ["http://localhost:5173"], adminPasswordAuth: true } as const;
 const CONFIGS: readonly ConfigCase[] = [
-  { name: "prod, retainData true", config: { stage: "prod", env: ENV, alarms: true, retainData: true } },
-  { name: "dev, retainData false", config: { stage: "dev", env: ENV, alarms: false, retainData: false } },
-  { name: "prod, retainData false", config: { stage: "prod", env: ENV, alarms: true, retainData: false } },
-  { name: "dev, retainData true", config: { stage: "dev", env: ENV, alarms: false, retainData: true } },
+  { name: "prod, retainData true", config: { stage: "prod", env: ENV, alarms: true, retainData: true, ...PROD_S07 } },
+  { name: "dev, retainData false", config: { stage: "dev", env: ENV, alarms: false, retainData: false, ...DEV_S07 } },
+  { name: "prod, retainData false", config: { stage: "prod", env: ENV, alarms: true, retainData: false, ...PROD_S07 } },
+  { name: "dev, retainData true", config: { stage: "dev", env: ENV, alarms: false, retainData: true, ...DEV_S07 } },
 ];
 
 interface CfnResource {
@@ -522,7 +525,9 @@ describe("R13.3 control: RequireRetention sees the CourtAvailability table", () 
     const app: App = new App();
     const stack = new Stack(app, STACK_ID, { env: ENV });
     Aspects.of(stack).add(new RequireRetention({ requireRetainedTables: true }), { priority: AspectPriority.READONLY });
-    new DataTables(stack, "DataTables", { config: { stage: "dev", env: ENV, alarms: false, retainData: false } });
+    new DataTables(stack, "DataTables", {
+      config: { stage: "dev", env: ENV, alarms: false, retainData: false, ...DEV_S07 },
+    });
     return Annotations.fromStack(stack)
       .findError("*", Match.anyValue())
       .map((e) => e.id);
@@ -650,7 +655,12 @@ describe("buildApp(config.ts stages): CourtAvailability in StatefulStack", () =>
     const scratch: App = newCliLikeApp();
     const prod = stages.find((s: StageConfig) => s.stage === "prod") as StageConfig;
     const stateful = buildApp(scratch, stages).stages.prod.stateful;
-    const appStack = new AppStack(scratch, "AppProbe", { env: prod.env, config: prod, tables: stateful.tables });
+    const appStack = new AppStack(scratch, "AppProbe", {
+      env: prod.env,
+      config: prod,
+      tables: stateful.tables,
+      auth: stateful.auth,
+    });
     expect(appStack).toBeInstanceOf(AppStack);
   });
 

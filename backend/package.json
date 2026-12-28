@@ -5,11 +5,13 @@
   "description": "Lambda handlers and business logic (hexagonal layers, SOFTWARE_ARCHITECTURE.md §8)",
   "dependencies": {
     "@aws-lambda-powertools/batch": "2.38.0",
+    "@aws-lambda-powertools/event-handler": "2.38.0",
     "@aws-lambda-powertools/logger": "2.38.0",
     "@aws-sdk/client-dynamodb": "3.1197.0",
     "@aws-sdk/client-sqs": "3.1197.0",
     "@aws-sdk/lib-dynamodb": "3.1197.0",
     "@aws-sdk/util-dynamodb": "3.996.11",
+    "@tennis/api-contracts": "0.0.0",
     "zod": "4.6.7"
   }
 }

@@ -1,7 +1,7 @@
 import path from "node:path";
 import { type CfnElement, Duration, Stack, TimeZone, Validations } from "aws-cdk-lib";
 import type { ITableV2 } from "aws-cdk-lib/aws-dynamodb";
-import { Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
+import { PolicyStatement, Role, ServicePrincipal } from "aws-cdk-lib/aws-iam";
 import { FilterCriteria, FilterRule, StartingPosition } from "aws-cdk-lib/aws-lambda";
 import { DynamoEventSource, SqsDlq, SqsEventSource } from "aws-cdk-lib/aws-lambda-event-sources";
 import { ContextAttribute, Schedule, ScheduleExpression, ScheduleTargetInput } from "aws-cdk-lib/aws-scheduler";
@@ -15,6 +15,10 @@ export interface NotificationEngineProps {
   readonly config: StageConfig;
   /** From the same stage's StatefulStack, so every reference to it is a weak cross-stack reference (design D21). */
   readonly courtAvailability: ITableV2;
+  /** S07: its stream is SubscriptionSync's event source. Same weak-reference rule as courtAvailability. */
+  readonly userPreferences: ITableV2;
+  /** S07: the table SubscriptionSync reconciles (DATA_MODEL.md AP-12, AP-13). */
+  readonly courtSubscription: ITableV2;
 }
 
 /** Absolute entry path for a backend entrypoint, e.g. entry("engine/worker"). */
@@ -27,7 +31,8 @@ const FAILURE_RETENTION: Duration = Duration.days(14);
 
 /**
  * The polling path (INFRASTRUCTURE.md §6.4, design D22): schedule → orchestrator → court-check queue → worker →
- * CourtAvailability → stream → stream-handler. S05 added the ReleaseWindow schedule; S06 adds the notifier here.
+ * CourtAvailability → stream → stream-handler. S05 added the ReleaseWindow schedule, and S07 the UserPreferences stream
+ * → subscription-sync → CourtSubscription path; S06 adds the notifier here.
  *
  * Construct IDs are part of every logical ID and are never renamed (D2): a rename would replace the resource, and for
  * the stream mapping would restart it at LATEST and drop changes made in between.
@@ -53,12 +58,15 @@ export class NotificationEngine extends Construct {
     });
     const scheduleDlq = this.queue("ScheduleDlq", { retentionPeriod: FAILURE_RETENTION });
     const streamFailures = this.queue("StreamHandlerFailures", { retentionPeriod: FAILURE_RETENTION });
+    // S07 (D15, D19). Created after the S05 queues so none of their logical IDs move.
+    const syncFailures = this.queue("SyncFailures", { retentionPeriod: FAILURE_RETENTION });
 
     // cdk-nag only treats a queue as a DLQ when a redrive policy or a Lambda DeadLetterConfig points at it, so these
-    // two failure destinations (a Scheduler DLQ and a stream on-failure destination) are reported as lacking one.
+    // failure destinations (a Scheduler DLQ and two stream on-failure destinations) are reported as lacking one.
     for (const [queue, what] of [
       [scheduleDlq, "the dead-letter queue of the Every15Minutes and ReleaseWindow schedules"],
       [streamFailures, "the stream-handler event source mapping's on-failure destination"],
+      [syncFailures, "the subscription-sync event source mapping's on-failure destination"],
     ] as const) {
       Validations.of(queue).acknowledge({
         id: "AwsSolutions-SQS3",
@@ -185,6 +193,46 @@ export class NotificationEngine extends Construct {
         "LambdaInvoke grants lambda:InvokeFunction on the orchestrator's ARN and `<ARN>:*`. The wildcard only matches " +
         "versions and aliases of that one function, so it grants nothing beyond invoking the orchestrator (design D23).",
     });
+
+    // --- Subscription sync (S07 D15–D19): UserPreferences stream → SubscriptionSync → CourtSubscription. Added after
+    // the schedules so every S05 construct, and so every S05 logical ID, stays where it was.
+    const subscriptionSync = new TennisFunction(this, "SubscriptionSync", {
+      entry: entry("engine/subscription-sync"),
+      // A full replacement at the row cap can need about 60 s of batch-write backoff (S07 D17).
+      timeout: Duration.seconds(60),
+      environment: { COURT_SUBSCRIPTION_TABLE: props.courtSubscription.tableName },
+    });
+
+    // Hand-written, because courtSubscription.grant would add <arn>/index/* whenever the table has an index (S07 D18).
+    // AP-13 writes through BatchWriteItem; AP-12 reads the user's keys through the one index it needs. The index name
+    // matches DataTables and courtSubscriptionKeys.ts, which NotificationEngine.test.ts checks.
+    subscriptionSync.fn.addToRolePolicy(
+      new PolicyStatement({ actions: ["dynamodb:BatchWriteItem"], resources: [props.courtSubscription.tableArn] }),
+    );
+    subscriptionSync.fn.addToRolePolicy(
+      new PolicyStatement({
+        actions: ["dynamodb:Query"],
+        resources: [`${props.courtSubscription.tableArn}/index/SubscriptionsByUser`],
+      }),
+    );
+
+    // No grant on the UserPreferences table itself: the event source grants only the stream read (S07 R13.5).
+    subscriptionSync.fn.addEventSource(
+      new DynamoEventSource(props.userPreferences, {
+        // Unlike slot changes, a missed preference change means a user silently gets no alerts, so start from the
+        // oldest record still in the stream.
+        startingPosition: StartingPosition.TRIM_HORIZON,
+        // No filter: every INSERT, MODIFY and REMOVE changes the user's rows.
+        batchSize: 10,
+        bisectBatchOnError: true,
+        reportBatchItemFailures: true,
+        retryAttempts: 5,
+        maxRecordAge: Duration.hours(24),
+        // Keeps each user's changes in stream order across batches (S07 D16).
+        parallelizationFactor: 1,
+        onFailure: new SqsDlq(syncFailures),
+      }),
+    );
   }
 
   private queue(id: string, props: QueueProps): Queue {

@@ -1,19 +1,22 @@
-// Bundle load test: Requirements 14.1, 14.2, 14.4 (design D24; INFRASTRUCTURE.md §5 and §12 item 2).
+// Bundle load test: Requirements 14.1, 14.2, 14.4 (design D24; INFRASTRUCTURE.md §5 and §12 item 2); S07 R14.4
+// and D30 for the subscription-sync and API bundles.
 //
 // S01 deferred the question of whether the ESM bundles need a `createRequire` banner: esbuild's ESM output throws
 // "Dynamic require of … is not supported" when a bundled CommonJS module requires a Node built-in. Only loading the
-// real bundles answers it, so this test synthesises the NotificationEngine once with local esbuild and imports each
-// function's `index.mjs` in a child Node process. Jest's module system is not used for the import: it would load the
-// bundle through its own CommonJS runtime, which is not what Lambda does.
+// real bundles answers it, so this test synthesises the NotificationEngine and the PreferencesApi once with local
+// esbuild and imports each function's `index.mjs` in a child Node process. Jest's module system is not used for the
+// import: it would load the bundle through its own CommonJS runtime, which is not what Lambda does.
 //
 // The child process gets only the function's own environment (CloudFormation tokens replaced by dummy values), a
 // region and a credential-free AWS setup, and runs under Node's permission model without --allow-net. Any network
 // call, to AWS or anywhere else, therefore fails with ERR_ACCESS_DENIED instead of leaving the machine.
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { AssetStaging, type CfnElement, Stack } from "aws-cdk-lib";
 import { Template } from "aws-cdk-lib/assertions";
 import { NotificationEngine } from "../lib/constructs/NotificationEngine";
+import { PreferencesApi } from "../lib/constructs/PreferencesApi";
 import { REPO_ROOT, TennisFunction } from "../lib/constructs/TennisFunction";
 import type { StageConfig } from "../lib/config";
 import { StatefulStack } from "../lib/stacks/StatefulStack";
@@ -25,24 +28,32 @@ const childProcess = process.getBuiltinModule("node:child_process");
 
 const MISSING_DOCKER = "/nonexistent/docker-for-bundle-tests";
 const ENV = { account: "111111111111", region: "eu-west-2" } as const;
-const CONFIG: StageConfig = { stage: "dev", env: ENV, alarms: false, retainData: false };
+const CONFIG: StageConfig = {
+  stage: "dev",
+  env: ENV,
+  alarms: false,
+  retainData: false,
+  siteOrigins: ["http://localhost:5173"],
+  adminPasswordAuth: true,
+};
 // Stack names follow the app's `<Prefix>-<Stack>` form, as in NotificationEngine.test.ts.
 const STATEFUL_ID = "BundleTest-Stateful";
 const ENGINE_STACK_ID = "BundleTest-App";
-const STREAM_INSERT_FIXTURE: string = path.join(
-  REPO_ROOT,
-  "backend",
-  "test",
-  "fixtures",
-  "events",
-  "stream-insert-open.json",
-);
+const FIXTURES_DIR: string = path.join(REPO_ROOT, "backend", "test", "fixtures", "events");
+const STREAM_INSERT_FIXTURE: string = path.join(FIXTURES_DIR, "stream-insert-open.json");
+const HTTP_GET_PREFERENCES_FIXTURE: string = path.join(FIXTURES_DIR, "http-get-preferences.json");
+const PREFERENCES_INSERT_FIXTURE: string = path.join(FIXTURES_DIR, "preferences-insert.json");
 /** The child prints its report on one line after this marker, so Powertools' JSON log lines can't be mistaken for it. */
 const REPORT_MARKER = "BUNDLE_TEST_REPORT ";
 const CHILD_TIMEOUT_MS = 30_000;
 
-type FunctionId = "Orchestrator" | "Worker" | "StreamHandler";
-const FUNCTION_IDS: readonly FunctionId[] = ["Orchestrator", "Worker", "StreamHandler"];
+type EngineFunctionId = "Orchestrator" | "Worker" | "StreamHandler" | "SubscriptionSync";
+type ApiFunctionId = "GetPreferences" | "PutPreferences" | "ListNotifications";
+type FunctionId = EngineFunctionId | ApiFunctionId;
+const ENGINE_FUNCTION_IDS: readonly EngineFunctionId[] = ["Orchestrator", "Worker", "StreamHandler", "SubscriptionSync"];
+const API_FUNCTION_IDS: readonly ApiFunctionId[] = ["GetPreferences", "PutPreferences", "ListNotifications"];
+// Every function in the app: the esbuild count below checks that no function is left out of this list.
+const FUNCTION_IDS: readonly FunctionId[] = [...ENGINE_FUNCTION_IDS, ...API_FUNCTION_IDS];
 
 interface SpawnCall {
   readonly command: string;
@@ -60,6 +71,8 @@ interface Bundle {
 interface ChildReport {
   readonly handlerType: string;
   readonly result?: unknown;
+  /** Set instead of `result` when the handler rejects. */
+  readonly error?: { readonly name: string; readonly message: string };
 }
 
 interface ChildRun {
@@ -68,8 +81,10 @@ interface ChildRun {
   readonly stderr: string;
   readonly stdout: string;
   readonly report: ChildReport | undefined;
-  /** stdout lines that parse as JSON objects: the Powertools log lines. */
+  /** stdout and stderr lines that parse as JSON objects: the Powertools log lines. */
   readonly logLines: readonly Record<string, unknown>[];
+  /** Non-empty stderr lines that aren't log lines, such as an uncaught error or a Node warning. */
+  readonly stderrOther: readonly string[];
 }
 
 interface CfnFunction {
@@ -81,7 +96,8 @@ interface CfnFunction {
 
 /**
  * Script run by `node --input-type=module -e`. argv[1] is the bundle file, argv[2] an optional event fixture: when
- * given, the handler is invoked with it and a Lambda-shaped context, and the result is reported.
+ * given, the handler is invoked with it and a Lambda-shaped context, and the result, or the name and message of the
+ * error it rejects with, is reported.
  */
 const CHILD_SCRIPT = `
 import { readFileSync } from "node:fs";
@@ -105,7 +121,11 @@ if (fixture !== undefined) {
     fail: () => { throw new Error("callback API not used"); },
     succeed: () => { throw new Error("callback API not used"); },
   };
-  report.result = await mod.handler(event, context);
+  try {
+    report.result = await mod.handler(event, context);
+  } catch (error) {
+    report.error = { name: error.name, message: error.message };
+  }
 }
 process.stdout.write("\\n" + ${JSON.stringify(REPORT_MARKER)} + JSON.stringify(report) + "\\n");
 `;
@@ -132,13 +152,24 @@ function buildBundles(): { readonly bundles: readonly Bundle[]; readonly spawnCa
     const engine = new NotificationEngine(stack, "NotificationEngine", {
       config: CONFIG,
       courtAvailability: stateful.tables.courtAvailability,
+      userPreferences: stateful.tables.userPreferences,
+      courtSubscription: stateful.tables.courtSubscription,
+    });
+    // The construct IDs AppStack uses, so the functions sit at the same paths as in the app.
+    const api = new PreferencesApi(stack, "PreferencesApi", {
+      config: CONFIG,
+      userPool: stateful.auth.userPool,
+      spaClient: stateful.auth.spaClient,
+      userPreferences: stateful.tables.userPreferences,
+      notificationHistory: stateful.tables.notificationHistory,
     });
     const spawnCalls: SpawnCall[] = (spy.mock.calls as unknown as ReadonlyArray<readonly unknown[]>).map(toSpawnCall);
     const resources = (Template.fromStack(stack).toJSON() as { Resources: Record<string, CfnFunction> }).Resources;
 
     const bundles: Bundle[] = FUNCTION_IDS.map((id: FunctionId) => {
-      const construct = engine.node.tryFindChild(id);
-      if (!(construct instanceof TennisFunction)) throw new Error(`NotificationEngine has no TennisFunction ${id}`);
+      const parent = (ENGINE_FUNCTION_IDS as readonly FunctionId[]).includes(id) ? engine : api;
+      const construct = parent.node.tryFindChild(id);
+      if (!(construct instanceof TennisFunction)) throw new Error(`${parent.node.id} has no TennisFunction ${id}`);
       const logicalId = stack.getLogicalId(construct.fn.node.defaultChild as CfnElement);
       const props = (resources[logicalId] as CfnFunction).Properties;
       const dir = path.join(app.outdir, `asset.${props.Code.S3Key.replace(/\.zip$/, "")}`);
@@ -192,14 +223,7 @@ function runBundle(bundle: Bundle, fixture?: string): ChildRun {
   });
   const lines: string[] = result.stdout.split("\n");
   const reportLine = lines.find((l: string) => l.startsWith(REPORT_MARKER));
-  const logLines = lines.flatMap((l: string): Record<string, unknown>[] => {
-    if (!l.startsWith("{")) return [];
-    try {
-      return [JSON.parse(l) as Record<string, unknown>];
-    } catch {
-      return [];
-    }
-  });
+  const stderrLines: string[] = result.stderr.split("\n").filter((l: string) => l !== "");
   return {
     status: result.status,
     signal: result.signal,
@@ -207,8 +231,19 @@ function runBundle(bundle: Bundle, fixture?: string): ChildRun {
     stdout: result.stdout,
     report:
       reportLine === undefined ? undefined : (JSON.parse(reportLine.slice(REPORT_MARKER.length)) as ChildReport),
-    logLines,
+    // The Powertools Logger writes WARN and ERROR lines to stderr and the rest to stdout.
+    logLines: [...lines, ...stderrLines].flatMap(parseLogLine),
+    stderrOther: stderrLines.filter((l: string) => parseLogLine(l).length === 0),
   };
+}
+
+function parseLogLine(line: string): Record<string, unknown>[] {
+  if (!line.startsWith("{")) return [];
+  try {
+    return [JSON.parse(line) as Record<string, unknown>];
+  } catch {
+    return [];
+  }
 }
 
 const savedCdkDocker: string | undefined = process.env.CDK_DOCKER;
@@ -313,5 +348,89 @@ describe("R14.2 the StreamHandler bundle handles the INSERT fixture without call
 
   it("writes no error-level log line", () => {
     expect(run.logLines.filter((l: Record<string, unknown>) => l["level"] === "ERROR")).toEqual([]);
+  });
+});
+
+// D30: both events are derived from the backend fixtures and written to a temporary directory, which the child is
+// allowed to read. Each takes a path that ends before any DynamoDB call, so neither invoke needs the network.
+let eventsDir: string;
+
+beforeAll(() => {
+  eventsDir = mkdtempSync(path.join(os.tmpdir(), "bundle-test-events-"));
+});
+
+afterAll(() => {
+  rmSync(eventsDir, { recursive: true, force: true });
+});
+
+function writeEvent(name: string, event: unknown): string {
+  const file = path.join(eventsDir, name);
+  writeFileSync(file, JSON.stringify(event));
+  return file;
+}
+
+describe("S07 R14.4 the GetPreferences bundle answers a request without claims with 401", () => {
+  let run: ChildRun;
+
+  beforeAll(() => {
+    const event = JSON.parse(readFileSync(HTTP_GET_PREFERENCES_FIXTURE, "utf8")) as {
+      requestContext: { authorizer: { jwt: { claims?: unknown } } };
+    };
+    delete event.requestContext.authorizer.jwt.claims;
+    run = runBundle(bundleFor("GetPreferences"), writeEvent("http-get-preferences-no-claims.json", event));
+  });
+
+  it("returns status 401 with the no-claims message", () => {
+    // stderr holds the handler's `request rejected` WARN line, so only non-log output there counts as a failure.
+    expect({ status: run.status, signal: run.signal, stderrOther: run.stderrOther }).toEqual({
+      status: 0,
+      signal: null,
+      stderrOther: [],
+    });
+    const result = run.report?.result as { statusCode: number; body: string } | undefined;
+    expect(result?.statusCode).toBe(401);
+    expect(JSON.parse(result?.body ?? "null")).toEqual({ message: "the request carries no token claims" });
+  });
+});
+
+describe("S07 R14.4 the SubscriptionSync bundle rejects a batch whose only record fails to decode", () => {
+  const SEQUENCE_NUMBER = "200000000000000000001";
+  let run: ChildRun;
+
+  beforeAll(() => {
+    const fixture = JSON.parse(readFileSync(PREFERENCES_INSERT_FIXTURE, "utf8")) as {
+      Records: readonly Record<string, unknown>[];
+    };
+    // No keys or images, but the SequenceNumber stays, so Powertools can name the record. A record that decodes
+    // would reach DynamoDB, so the batch holds only this one, and every record failing makes Powertools throw.
+    const record = { ...fixture.Records[0], dynamodb: { SequenceNumber: SEQUENCE_NUMBER, StreamViewType: "NEW_AND_OLD_IMAGES" } };
+    run = runBundle(bundleFor("SubscriptionSync"), writeEvent("preferences-undecodable.json", { Records: [record] }));
+  });
+
+  it("rejects with FullBatchFailureError", () => {
+    // stderr holds the handler's `subscription sync failed` ERROR line, checked below.
+    expect({ status: run.status, signal: run.signal, stderrOther: run.stderrOther, report: run.report }).toEqual({
+      status: 0,
+      signal: null,
+      stderrOther: [],
+      report: {
+        handlerType: "function",
+        error: {
+          name: "FullBatchFailureError",
+          message: "All records failed processing. See individual errors below.",
+        },
+      },
+    });
+  });
+
+  it("logs the decode failure for that record, so the batch failed before any DynamoDB call", () => {
+    const failed = run.logLines.filter((l: Record<string, unknown>) => l["message"] === "subscription sync failed");
+    expect(failed).toHaveLength(1);
+    expect(failed[0]).toMatchObject({
+      level: "ERROR",
+      service: "SubscriptionSync",
+      sequenceNumber: SEQUENCE_NUMBER,
+      error: { name: "ValidationError" },
+    });
   });
 });

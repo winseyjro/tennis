@@ -5,8 +5,10 @@
 > `DataTables` (§6.1) and the polling path of `NotificationEngine` (§6.4, §7), and deployed both to dev (§10). S04
 > (`04-persistence-adapters`) added the other three tables to `DataTables` and deployed them to dev (§6.1, §10). S05
 > (`05-court-polling`) added the `ReleaseWindow` schedule, shortened the worker and court-check queue timing, gave the
-> worker `dynamodb:UpdateItem`, and deployed to dev (§5, §6.4, §7, §10). Each section marks what is built; everything
-> else is still the proposed plan.
+> worker `dynamodb:UpdateItem`, and deployed to dev (§5, §6.4, §7, §10). S07 (`07-auth-and-preferences-api`) added
+> the user pool and SPA client to `StatefulStack` (§6.2), the HTTP API with its three functions to `AppStack` (§6.3),
+> and subscription-sync with its failure queue to `NotificationEngine` (§6.4, §7), and deployed them to dev (§10).
+> Each section marks what is built; everything else is still the proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where),
 > [`DATA_MODEL.md`](./DATA_MODEL.md) (tables, access patterns `AP-xx`) and
@@ -34,8 +36,8 @@ when the code is written.
 | Scheduling | **EventBridge Scheduler** (not an EventBridge Rule) in `Europe/London`, so the polling window and the 22:00 release follow British Summer Time |
 | Queues | SSE-SQS, `enforceSSL`, visibility at least 6× the function timeout, `maxReceiveCount: 5`, DLQ alarms |
 | Stream consumers | Source filter, bounded retries and record age, bisect on error, partial batch responses, SQS on-failure destination, iterator-age alarms |
-| Auth | Cognito user pool on the Essentials plan (10,000 monthly active users free), email sign-in, an SPA client with no secret using SRP, token rotation and revocation |
-| API | `HttpApi` L2, Cognito user-pool authorizer tied to the SPA client, explicit `$default` stage with throttling and access logs, CORS limited to the site |
+| Auth | Cognito user pool on the Essentials plan (10,000 monthly active users free), email sign-in, an SPA client with no secret using SRP, token rotation and revocation, no `ALLOW_REFRESH_TOKEN_AUTH`. Dev's client also allows admin password auth, so the CLI can get a token (§6.2). |
+| API | `HttpApi` L2, Cognito user-pool authorizer tied to the SPA client, explicit `$default` stage throttled to 2 requests a second (burst 10) with JSON access logs, CORS only for the stage's listed origins (§6.3) |
 | Email | Import the existing SES identity, one configuration set, bounce and complaint events to the ops topic, `ses:SendEmail` scoped to the identity, configuration set and sender address |
 | Region and hosting plan | `eu-west-2` (London) for everything except the CloudFront web ACL (us-east-1). CloudFront on the Free flat-rate plan. |
 | Hosting | Private S3 bucket + CloudFront with origin access control (OAC), a CloudFront Function for SPA routes, `config.json` written at deploy time |
@@ -93,7 +95,28 @@ stack depends on its own Stateful stack only.
 **As built (S04).** `StatefulTables` exposes all four tables as `ITableV2`: `courtAvailability`, `userPreferences`,
 `courtSubscription` and `notificationHistory`. AppStack still reads only `courtAvailability`, so the three new tables
 add no output to the Stateful stack and no reference to the App stack. Each one gets its outputs when S06 or S07
-first passes it to a construct.
+first passes it to a construct. S07 wired all three (below).
+
+**As built (S07).** `StatefulStack` also exposes `auth: StatefulAuth`, which holds `userPool: IUserPool` and
+`spaClient: IUserPoolClient`. It is a separate prop from `tables`, so the `tables` prop and the tests that check its
+keys didn't change. `buildApp()` passes `stateful.auth` to `AppStack` next to `stateful.tables`. `AppStack` gives the
+pool, the client, UserPreferences and NotificationHistory to `PreferencesApi` (§6.3), and UserPreferences and
+CourtSubscription to `NotificationEngine` for subscription-sync (§6.4). Each Stateful stack gains 9 outputs, next to
+S02's three for CourtAvailability, and its own App stack reads every one through `Fn::GetStackOutput`:
+
+| Value | Read by |
+|---|---|
+| User pool `Ref` | the authorizer's issuer, `https://cognito-idp.<region>.amazonaws.com/<pool ID>` |
+| SPA client `Ref` | the authorizer's audience |
+| UserPreferences `Ref`, `Arn` | the get- and put-preferences functions' `USER_PREFERENCES_TABLE` and grants |
+| UserPreferences `StreamArn` | the subscription-sync event source mapping and its stream-read statement |
+| NotificationHistory `Ref`, `Arn` | the list-notifications function's `NOTIFICATION_HISTORY_TABLE` and grant |
+| CourtSubscription `Ref`, `Arn` | the subscription-sync function's `COURT_SUBSCRIPTION_TABLE` and its two statements |
+
+There are no `CfnOutput`s for the pool, client or API IDs (S07 design D24). The deploy notes read them from
+`describe-stack-resources`, as earlier specs did (§10), so the only outputs are the ones the weak references need.
+`app.test.ts` checks that every App reference names its own stage's Stateful stack and that no template uses
+`Fn::ImportValue`.
 
 **Environments.** Each stage has `env: { account, region }` written explicitly in `infrastructure/lib/config.ts`.
 Using `CDK_DEFAULT_*` makes the synthesised template depend on whoever runs it, which CDK guidance says not to do for
@@ -119,11 +142,22 @@ export interface StageConfig {
   readonly alarms: boolean;
   readonly retainData: boolean;            // RETAIN + deletionProtection when true
   readonly siteOrigins: readonly string[]; // CORS allow-list (CloudFront URL, localhost in dev)
+  readonly adminPasswordAuth: boolean;     // dev only: lets the CLI get a token (§6.2)
 }
 ```
 
-The built `StageConfig` holds only `stage`, `env`, `alarms` and `retainData`. Each later field is added by the spec
-that first uses it.
+The built `StageConfig` holds `stage`, `env`, `alarms` and `retainData`, plus `siteOrigins` and `adminPasswordAuth`
+since S07. Each later field is added by the spec that first uses it.
+
+| Stage | `siteOrigins` | `adminPasswordAuth` |
+|---|---|---|
+| prod | `[]` | `false` |
+| dev | `["http://localhost:5173"]` | `true` |
+
+`http://localhost:5173` is Vite's default dev-server address, and S10's SPA uses Vite. Prod lists no origin, because
+there is no prod site yet; S09 adds the CloudFront URL, which turns CORS on in prod (§6.3). Both are flags that the
+constructs read instead of the stage name, like `alarms` and `retainData`. `app.test.ts` swaps their values between
+the stages, so a value read from the wrong stage, or hard-coded in `lib/`, fails a test.
 
 **Physical names.** Nothing is hard-coded (`tableName`, `queueName`, `functionName`, `ruleName`). A fixed name stops a
 stack being deployed twice in one account, and stops CloudFormation replacing a resource when an immutable property
@@ -150,7 +184,11 @@ environment variables set from `table.tableName` and `queue.queueUrl`.
 | Queues, topics, schedules | default (DESTROY) | n/a | n/a | No durable state |
 
 In the dev stage (`retainData: false`), every row uses DESTROY with no deletion protection. The four table rows are
-built: CourtAvailability in S02, the other three in S04. `DataTables` keys `removalPolicy` and `deletionProtection`
+built: CourtAvailability in S02, the other three in S04. The user pool row is built too (S07): `UserAuth` keys the
+pool's `removalPolicy` and `DeletionProtection` off `retainData` in the same way, and `UserAuth.test.ts` checks all
+four `retainData`/stage combinations. The SPA client has no retention policy in either stage, so CloudFormation's
+default (delete) applies. Losing it loses no data, only the client ID, which the authorizer's audience and the SPA's
+config would then have to follow; its logical ID is locked like the pool's, so it is never replaced by accident. `DataTables` keys `removalPolicy` and `deletionProtection`
 off `retainData`, not the stage name, and `DataTables.test.ts` checks all four `retainData`/stage combinations for
 each table. PITR doesn't follow `retainData`: it is on for UserPreferences in every stage, dev included (a table of a
 few KB costs under a cent a month, and one setting keeps dev a faithful test of prod), and off for the other three in
@@ -190,9 +228,9 @@ infrastructure/
 │   ├── constructs/
 │   │   ├── TennisFunction.ts          # shared Lambda defaults (§5)
 │   │   ├── DataTables.ts              # four TableV2s (§6.1); S02 built CourtAvailability, S04 the other three
-│   │   ├── UserAuth.ts                # user pool + SPA client (§6.2)
-│   │   ├── PreferencesApi.ts          # HttpApi, authorizer, stage, three API functions (§6.3)
-│   │   ├── NotificationEngine.ts      # schedules, queues, five engine functions, event sources (§6.4); S02 built the polling path
+│   │   ├── UserAuth.ts                # user pool + SPA client (§6.2); built in S07
+│   │   ├── PreferencesApi.ts          # HttpApi, authorizer, stage, three API functions (§6.3); built in S07
+│   │   ├── NotificationEngine.ts      # schedules, queues, five engine functions, event sources (§6.4); S02 built the polling path, S07 subscription-sync
 │   │   ├── EmailSending.ts            # identity import, configuration set, grantSend() helper (§6.5)
 │   │   ├── WebHosting.ts              # bucket, distribution, routing function, deployment (§6.6)
 │   │   ├── Monitoring.ts              # ops topic + alarms (§6.7)
@@ -207,7 +245,10 @@ produces. S01 built `config.ts`, `app.ts`, the three stacks (then empty), `Tenni
 S02 added `DataTables` (CourtAvailability only) to `StatefulStack` and `NotificationEngine` (one schedule, four
 queues, the orchestrator, worker and stream-handler) to `AppStack`; `AccountStack` is still empty. S04 added
 UserPreferences, CourtSubscription and NotificationHistory to `DataTables`. S05 added the second schedule,
-`ReleaseWindow`, to `NotificationEngine`. The other constructs arrive with the specs that use them.
+`ReleaseWindow`, to `NotificationEngine`. S07 added `UserAuth` to `StatefulStack` after `DataTables`,
+`PreferencesApi` to `AppStack` after `NotificationEngine`, and subscription-sync to `NotificationEngine` after its
+schedules. Each was added after the existing constructs, so no existing construct ID or logical ID moved. The other
+constructs arrive with the specs that use them.
 
 Each construct takes its dependencies as typed, readonly props and exposes only what other constructs need, for
 example `DataTables.userPreferences: ITableV2` and `EmailSending.grantSend(fn)`. Function permissions are granted
@@ -225,7 +266,7 @@ injection feature can do the same job, but for eight functions a plain wrapper i
 | `runtime` | `Runtime.NODEJS_26_X` | Newest LTS runtime, supported until April 2029. Node 22 (in SPEC.md) is deprecated in May 2027. Don't use `NODEJS_LATEST`, which can change under you. |
 | `architecture` | `Architecture.ARM_64` | Graviton is about 20% cheaper per GB-second for the same work |
 | `memorySize` | 256 MB by default | The work is mostly waiting on network calls. Tune later with Lambda Power Tuning if needed. |
-| `timeout` | Set per function, always explicit | The default is 3 s. Worker 30 s (180 s until S05, when it started fetching its 7 dates in parallel, each request with Better's 10 s client timeout); notifier 30 s; others 10 s. |
+| `timeout` | Set per function, always explicit | The default is 3 s. Worker 30 s (180 s until S05, when it started fetching its 7 dates in parallel, each request with Better's 10 s client timeout); notifier 30 s; subscription-sync 60 s (S07, §6.4); others 10 s. |
 | `entry` | `backend/src/entrypoints/<area>/<name>.ts` | One bundle per function, nothing else included |
 | `projectRoot`, `depsLockFilePath` | Repo root and root `package-lock.json` | Workspace layout |
 | `bundling` | `format: OutputFormat.ESM`, `minify: true`, `sourceMap: true`, `mainFields: ['module','main']`, `bundleAwsSDK: true` | Small bundles. Bundling the SDK follows Lambda's advice to ship the SDK version you tested with. No `createRequire` banner: S02's bundles (AWS SDK v3, Powertools, Zod) load in Node without one, and `infrastructure/test/bundles.test.ts` imports every bundle to catch a future dependency that needs it (§12 item 2). |
@@ -339,8 +380,10 @@ No table sets `tableName`.
   UserPreferences carries none. cdk-nag 3.1.0's DDB3 rule only checks `CfnTable`, so it never fires on the
   `CfnGlobalTable` that `TableV2` emits. The acknowledgements are kept because acknowledging a rule that doesn't fire
   adds nothing under `--strict`, and they stay correct if a later cdk-nag release checks global tables.
-- **Not wired yet:** no Lambda reads or writes the three S04 tables. They have no IAM grant, environment variable or
-  event source mapping; S06 and S07 add those (§7, §12 item 12).
+- **Wired in S07:** the three S04 tables now have readers and writers. get-preferences reads UserPreferences and
+  put-preferences writes it (§6.3), list-notifications reads NotificationHistory (§6.3), and subscription-sync reads
+  the UserPreferences stream and reconciles CourtSubscription (§6.4). Each holds only the actions its access patterns
+  need (§7). S06 adds the notifier's and stream-handler's grants on them.
 
 ### 6.2 UserAuth (StatefulStack)
 
@@ -350,53 +393,163 @@ No table sets `tableName`.
 |---|---|---|
 | `featurePlan` | `FeaturePlan.ESSENTIALS` | 10,000 monthly active users free. Plus has no free tier. Threat protection needs Plus, so it's off. |
 | `selfSignUpEnabled` | `true` | |
-| `signInAliases` | `{ email: true }` | **Can't be changed once the pool exists** |
-| `signInCaseSensitive` | `false` | |
-| `standardAttributes` | `email: { required: true, mutable: true }`, `fullname: { required: true, mutable: true }` | `fullname` is CDK's name for the `name` claim. Required/optional can't change after creation. `mutable: true` with `keepOriginal: { email: true }` lets users change email safely: the old address stays active until the new one is verified. |
+| `signInAliases` | `{ email: true }` | **Fixed at creation** |
+| `signInCaseSensitive` | `false` | **Fixed at creation** |
+| `standardAttributes` | `email: { required: true, mutable: true }`, `fullname: { required: false, mutable: true }` | **Fixed at creation.** `fullname` is CDK's name for the `name` claim. The plan had `name` required; S07 made it optional (below). `mutable: true` with `keepOriginal: { email: true }` lets users change email safely: the old address stays active until the new one is verified. |
 | `passwordPolicy` | `minLength: 12`, all character classes | Meets cdk-nag COG1 |
 | `accountRecovery` | `AccountRecovery.EMAIL_ONLY` | The default includes phone |
-| `mfa`, `mfaSecondFactor` | `Mfa.OPTIONAL`, `{ otp: true, sms: false, email: false }`, `enableSmsRole: false` | **If you don't set this explicitly, the CDK default second factor is SMS**, which costs money |
-| `email` | Cognito default sender for now | **Limit: 50 emails a day for the account**, which can't be raised. Move to `UserPoolEmail.withSES(...)` using the existing identity when sign-ups outgrow that. |
-| `deletionProtection`, `removalPolicy` | `true`, RETAIN | |
+| `mfa`, `mfaSecondFactor` | `Mfa.OPTIONAL`, `{ otp: true, sms: false, email: false }`, `enableSmsRole: false` | **If you don't set this explicitly, the CDK default second factor is SMS**, which costs money and can never be turned off once on |
+| `email` | `UserPoolEmail.withCognito()` (the Cognito default sender) for now | **Limit: 50 emails a day for the account**, which can't be raised. Move to `UserPoolEmail.withSES(...)` using the existing identity when sign-ups outgrow that. |
+| `deletionProtection`, `removalPolicy` | `config.retainData`; RETAIN when it is true, DESTROY when false | Keyed off `retainData`, as the tables are (§2) |
 
 `UserPoolClient` for the SPA:
 
 | Prop | Value |
 |---|---|
-| `generateSecret` | `false` (a public client) |
-| `authFlows` | `{ userSrp: true }` |
+| `generateSecret` | `false` (a public client). **Fixed at creation.** |
+| `authFlows` | `{ userSrp: true, adminUserPassword: config.adminPasswordAuth }`: SRP everywhere, plus admin password auth in dev (below) |
 | `disableOAuth` | `true`. The SPA uses the Amplify JS Auth library with SRP, so no hosted domain or callback URLs are needed. **CDK's OAuth defaults, if left on, enable the implicit grant and an `https://example.com` callback.** |
+| `supportedIdentityProviders` | `[COGNITO]` only |
 | `preventUserExistenceErrors` | `true` |
 | `enableTokenRevocation` | `true` |
-| `refreshTokenRotationGracePeriod` | `Duration.seconds(10)`. Turns on refresh-token rotation (needs Essentials). Test it against the Amplify JS refresh flow **(verify)**. |
+| `refreshTokenRotationGracePeriod` | `Duration.seconds(10)`. Turns on refresh-token rotation (needs Essentials), which also leaves `ALLOW_REFRESH_TOKEN_AUTH` out (below). |
 | `idTokenValidity` / `accessTokenValidity` / `refreshTokenValidity` | 60 min / 60 min / 30 days |
-| `readAttributes` / `writeAttributes` | `email`, `fullname` only |
+| `readAttributes` / `writeAttributes` | read `email`, `email_verified` and `fullname`; write `email` and `fullname` |
 
 If hosted managed login is wanted later, it needs a `UserPoolDomain` and OAuth settings that point at the CloudFront
 URL. That would tie the auth configuration to WebHosting, so it's not in this plan.
+
+**As built (S07).** `UserAuth` (construct ID `UserAuth` in `StatefulStack`, created after `DataTables`) creates the
+pool as `UserAuth/UserPool` and the client as its sibling `UserAuth/SpaClient`, with the props in the two tables
+above and no `userPoolName`. The client is created with `new UserPoolClient` rather than `userPool.addClient`, so its
+construct path, and with it its logical ID, doesn't depend on the pool's children. `UserAuth` creates nothing else:
+no domain, Lambda trigger, identity provider, resource server, group or identity pool.
+
+| Construct | Logical ID (both Stateful stacks) | Dev physical ID |
+|---|---|---|
+| `UserAuth/UserPool` | `UserAuthUserPool8E40F092` | `eu-west-2_hHAKjxxDr` |
+| `UserAuth/SpaClient` | `UserAuthSpaClient6594F4F7` | `1leqn50rieaqguluotski84j2a` |
+
+`UserAuth.test.ts` and `app.test.ts` lock both logical IDs, captured at the first synthesis (aws-cdk-lib 2.279.0).
+A changed pool ID would make CloudFormation replace the pool, and a changed client ID would issue a new client ID.
+
+**Settings fixed at creation.** These can't be changed once the pool or client exists. Changing one means a new
+pool, which loses every account and changes every user's `sub` (the UserPreferences key), or a new client, which
+changes the authorizer's audience and the SPA's config. `UserAuth.ts` marks each line "fixed at creation", and
+`UserAuth.test.ts` has one case per row.
+
+| Setting | Value | CloudFormation |
+|---|---|---|
+| Sign-in identifier | The email address is the username; no aliases, no preferred username, no phone | `UsernameAttributes: ["email"]`, no `AliasAttributes` |
+| Case sensitivity | Case-insensitive (`Alice@x.com` is `alice@x.com`) | `UsernameConfiguration.CaseSensitive: false` |
+| Required attributes | `email` only | `Schema`: `email` `Required: true` |
+| `email` | Mutable | `Schema`: `email` `Mutable: true` |
+| `name` | Optional, mutable | `Schema`: `name` `Required: false`, `Mutable: true` |
+| Custom attributes | None, because a custom attribute can never be deleted | no `custom:` entries in `Schema` |
+| SMS | Never turned on, because it can't be turned off again | no `SmsConfiguration`, no SMS role |
+| Client secret | None (a public client) | `GenerateSecret: false` |
+
+Everything else (feature plan, MFA, password policy, recovery, auth flows, token validity, rotation, attribute
+permissions, deletion protection) can be changed later with a normal update.
+
+- **`name` is optional (S07 D1).** Nothing in the system needs a name: the notification email reads correctly without
+  one, and the domain already treats it as optional. Required would refuse every sign-up without a name, CLI
+  sign-ups included, and the choice can never be undone for this pool. The SPA can still ask for one.
+- **Admin password auth in dev only (S07 D2).** The AWS CLI can't compute SRP, so without another flow there is no
+  way to get a token for the deploy evidence or for manual testing. `ALLOW_ADMIN_USER_PASSWORD_AUTH` is used through
+  `admin-initiate-auth`, which needs IAM credentials for `cognito-idp:AdminInitiateAuth`, so it isn't open to the
+  public. Prod's client allows SRP only. Auth flows can be changed later without a new client. The dev client's
+  `ExplicitAuthFlows` is `ALLOW_ADMIN_USER_PASSWORD_AUTH` and `ALLOW_USER_SRP_AUTH`; prod's is `ALLOW_USER_SRP_AUTH`.
+- **No `ALLOW_REFRESH_TOKEN_AUTH` (S07 D5).** Cognito doesn't allow the `REFRESH_TOKEN_AUTH` flow on a client with
+  refresh-token rotation, and CDK leaves it out when `refreshTokenRotationGracePeriod` is set. Refreshes go through
+  `GetTokensFromRefreshToken` instead. S10 has to refresh that way and check that Amplify JS does (§12 item 11). If
+  Amplify can't, rotation can be turned off with an update, which brings the flow back without a new client.
+- **`email_verified` is readable, not writable (S07 D6).** An ID token carries only attributes the client can read,
+  and put-preferences saves an address only when `email_verified` is true (§6.3). Users must not be able to set it
+  themselves.
+- **Interface types.** `UserAuth` exposes `userPool: IUserPool` and `spaClient: IUserPoolClient`, not the concrete
+  classes. The lint rule `awscdk/no-construct-in-public-property-of-construct` rejects concrete construct types in
+  public properties, and every consumer (the authorizer, `StatefulAuth`) needs only the interfaces, so no lint
+  suppression was needed. `TennisFunction` keeps its suppression (§5), because its callers need the concrete types.
+- **cdk-nag:** `AwsSolutions-COG2` (MFA not required, a warning) and `AwsSolutions-COG8` (not on Plus, an error) are
+  acknowledged on the pool (§8). COG1 complies.
+- **Checked in dev (S07):** `describe-user-pool`, `get-user-pool-mfa-config` and `describe-user-pool-client` matched
+  every setting above (§10, S07 deploy notes).
 
 ### 6.3 PreferencesApi (AppStack)
 
 - **API:** `HttpApi` (stable L2 in `aws-cdk-lib/aws-apigatewayv2`) with `createDefaultStage: false`, because the
   default stage can't be throttled or logged. Add an explicit stage instead:
-  `new HttpStage(this, 'Default', { httpApi, stageName: '$default', autoDeploy: true, throttle: { rateLimit: 10, burstLimit: 20 }, accessLogSettings: { destination: new LogGroupLogDestination(accessLogs), format: AccessLogFormat.custom(...) } })`.
+  `new HttpStage(this, 'Default', { httpApi, stageName: '$default', autoDeploy: true, throttle: { rateLimit: 2, burstLimit: 10 }, accessLogSettings: { destination: new LogGroupLogDestination(accessLogs), format: AccessLogFormat.custom(...) } })`.
   `autoDeploy` defaults to `false` on `HttpStage`. The access log group gets 1-month retention.
+- **Throttle: 2 requests a second, burst 10 (S07 D3).** The plan said 10/20. Self sign-up is open, so anyone can get
+  an ID token and send requests up to the throttle, and the throttle is what bounds that month's bill. At 10/20 the
+  sustained worst case was about $60 a month; at 2/10 it is about $21 (§11). Ten users need far less: a page load is
+  2 requests. The limit applies to the whole stage, not per client, so an abusive account would also slow real users
+  down until it is disabled.
+- **`apiName`:** `<stack name>-Preferences` (S07 D22). Without it both stages' APIs show as "Api" in the console. An
+  API name isn't a unique identifier, so this isn't a physical name in the sense of §2.
 - **Authorizer:** `new HttpUserPoolAuthorizer('Cognito', userPool, { userPoolClients: [spaClient] })`, set as the
   `defaultAuthorizer`. **`userPoolClients` must be passed.** Without it, CDK creates a separate client and the
   audience check points at the wrong client.
 - **ID token or access token:** the handlers need `email` and `name`, which are only in the **ID token**. The
-  authorizer accepts either token when routes have no scopes. The plan is for the SPA to send the ID token, and
+  authorizer accepts either token when routes have no scopes. The SPA sends the ID token, and
   `entrypoints/shared/auth.ts` rejects anything where `token_use !== "id"` and reads `email_verified`. There's only one
   first-party client, the audience is pinned to it, and the `token_use` check closes the gap that scopes would
   otherwise cover. The alternative is to put the attributes into the access token with a pre-token-generation trigger,
   which adds a Lambda and a dependency between stacks.
-- **CORS:** `corsPreflight: { allowOrigins: config.siteOrigins, allowMethods: [GET, PUT, OPTIONS], allowHeaders: ['authorization', 'content-type'], maxAge: Duration.hours(1) }`.
-  API Gateway answers preflight requests itself and ignores CORS headers returned by the Lambda.
-- **Routes:** `api.addRoutes({ path: '/me/preferences', methods: [GET], integration: new HttpLambdaIntegration('GetPreferences', fn) })`
-  and so on for the other two routes. Payload format 2.0 is the default. `scopePermissionToRoute` (default true)
-  limits each function's invoke permission to its own route. There is no `$default` catch-all route.
-- **Cost:** about $1 per million requests after the first year's free tier. Stage throttling protects the Lambda and
-  DynamoDB bill from a runaway client. The limit applies to the whole stage, not per client.
+- **CORS (S07 D21):** only when the stage lists origins:
+  `corsPreflight: { allowOrigins: config.siteOrigins, allowMethods: [GET, PUT, OPTIONS], allowHeaders: ['authorization', 'content-type'], maxAge: Duration.hours(1) }`.
+  Dev lists `http://localhost:5173` (§2). Prod lists none, so its API has no `CorsConfiguration` at all, because an
+  empty allow-list in CloudFormation isn't useful; S09 adds the CloudFront URL. API Gateway answers preflight requests
+  itself and ignores CORS headers returned by the Lambda.
+- **Routes:** `GET /me/preferences`, `PUT /me/preferences` and `GET /me/notifications`, each with its own function,
+  payload format 2.0 and the default authorizer, and no `$default` catch-all route. `/me` makes it plain that the path
+  never names a user: the handlers take the user ID only from the token's `sub`.
+- **Invoke permissions (S07 R4.8):** each function gets exactly one `AWS::Lambda::Permission`, whose `SourceArn` is
+  its own route's ARN, `<api>/*/GET/me/preferences` and so on. The plan assumed `HttpLambdaIntegration`'s
+  `scopePermissionToRoute` (default true) did this, but in aws-cdk-lib 2.279 it gives `<api>/*/*<path>`, with any
+  method, so the GET and PUT preferences functions could each be invoked through the other's route.
+  `scopePermissionToRoute: false` widens the permission instead of removing it: it gives an API-wide `<api>/*/*/*`.
+  `PreferencesApi.ts` therefore has an unexported `RouteScopedLambdaIntegration` subclass that keeps the integration
+  itself and overrides `completeBind` to add the one route-scoped permission. The permission keeps CDK's ID
+  (`<id>-Permission`), so its logical ID is the one CDK would have made.
+- **Access-log fields (S07 D23):** one JSON line per request with `requestId`, `requestTimeEpoch`, `routeKey`,
+  `status`, `responseLength`, `responseLatency`, `integrationLatency`, `integrationStatus`, `integrationError`,
+  `authorizerError`, `sub` and `sourceIp`. That is enough to trace a request and to find the account and address
+  behind abuse (the throttle risk above) for a month. It holds no token, request body or email address: a token is a
+  credential, the body and address are personal data, and the log group keeps every line for a month. API Gateway
+  requires `requestId`.
+- **Cost:** about $1 per million requests. The HTTP API's 12-month free tier applies only to new accounts, so this
+  account pays from the first request (§11).
+
+**As built (S07).** `PreferencesApi` (construct ID `PreferencesApi` in `AppStack`, created after
+`NotificationEngine`) holds the API (`Api`), the `$default` stage (`Default`), the access-log group (`AccessLogs`,
+1 month, DESTROY), the authorizer (`Cognito`), three routes with their integrations and permissions, and three
+`TennisFunction`s. That is 25 resources per App stack; there is no API key, usage plan, custom domain or VPC link.
+The construct IDs are part of the logical IDs and are never renamed. The dev API is `pxdmgzhg42`
+(`PreferencesApi76527AEA`), at `https://pxdmgzhg42.execute-api.eu-west-2.amazonaws.com`.
+
+| Function | Route | Timeout | Environment (besides the `TennisFunction` defaults) | Grant |
+|---|---|---|---|---|
+| `GetPreferences` | `GET /me/preferences` | 10 s | `USER_PREFERENCES_TABLE` | `dynamodb:GetItem` on UserPreferences (AP-09) |
+| `PutPreferences` | `PUT /me/preferences` | 10 s | `USER_PREFERENCES_TABLE` | `dynamodb:UpdateItem` on UserPreferences (AP-10) |
+| `ListNotifications` | `GET /me/notifications` | 10 s | `NOTIFICATION_HISTORY_TABLE` | `dynamodb:Query` on NotificationHistory (AP-11) |
+
+- **One function per route** (S07 D8) gives each function a single grant (§7). A shared function would need all
+  three actions on both tables.
+- **Route paths** are literals in the construct. `PreferencesApi.test.ts` reads `ROUTES` from
+  `packages/api-contracts/src/routes.ts` with the TypeScript parser and checks the route keys match, so the API and
+  the SPA's contract can't drift apart. It also checks the throttle, the access-log keys, the issuer
+  (`https://cognito-idp.eu-west-2.amazonaws.com/<pool ID>`), the audience (the client ID), CORS with and without
+  origins, the three permission source ARNs and each role's exact statements.
+- **Two kinds of 401.** A missing, expired or foreign token is refused by the authorizer with API Gateway's
+  `{"message":"Unauthorized"}`, before any Lambda runs. A valid access token, or an ID token with bad claims, passes
+  the authorizer and is refused by the handler with its own JSON error body, such as `{"message":"an ID token is
+  required"}`. The body tells you which layer refused the request (§10, S07 deploy notes). A request over the throttle
+  gets API Gateway's 429.
+- **cdk-nag:** APIG1 (access logs) and APIG4 (route authorization) comply; COG4 checks REST API methods only, so it
+  doesn't apply (§8, §12 item 1).
 
 ### 6.4 NotificationEngine (AppStack)
 
@@ -470,8 +623,9 @@ timeout, and AWS recommends 6×. DLQ retention must be longer than the source qu
 original enqueue time when it moves to the DLQ.
 
 **As built (S02, S05).** `CourtCheckQueue` (with `CourtCheckDlq`), `ScheduleDlq` and `StreamHandlerFailures` exist
-with the values in the table; the user-notification queue and the sync failure queue arrive in S06. Each of the four
-has SSE-SQS and exactly one queue policy, the TLS-only deny that `enforceSSL` adds. S05 changed only the court-check
+with the values in the table. S07 added the second stream on-failure queue, `SyncFailures` (below); the
+user-notification queue arrives in S06. Each of the five has SSE-SQS and exactly one queue policy, the TLS-only deny
+that `enforceSSL` adds. S05 changed only the court-check
 row: the worker timeout from 180 s to 30 s, and the visibility timeout from 1,080 s to 180 s. `maxReceiveCount` 5,
 the 1-hour retention and the DLQ's 14 days are unchanged.
 
@@ -544,12 +698,48 @@ to be captured.
 `retryAttempts` and `maxRecordAge` both default to −1, meaning unlimited. Left like that, one bad record blocks its
 shard until the 24-hour stream retention expires, and then it's lost silently. An SQS on-failure destination receives
 only **metadata** (shard ID and sequence-number range), not the record itself. Recovering a record means reading it
-back from the stream within 24 hours. An S3 failure destination keeps the full payload; it's worth considering for
-subscription-sync **(verify the CDK class)**.
+back from the stream within 24 hours. An S3 failure destination keeps the full payload. The CDK class exists
+(`S3OnFailureDestination` in `aws-lambda-event-sources`, §12 item 6), but subscription-sync doesn't use it (below).
 
 The stream-handler column is built (S02) exactly as listed, on the CourtAvailability stream, with
 `StreamHandlerFailures` as the on-failure queue. The mapping starts at `LATEST` when it is enabled, a minute or so
 after the deploy, so take deploy evidence from a scheduled run that starts after the deploy finished.
+
+**As built (S07): the subscription-sync column.** The column is built exactly as listed, on the UserPreferences
+stream, with no filter, because every INSERT, MODIFY and REMOVE changes the user's rows. The function is
+`NotificationEngine/SubscriptionSync`, a `TennisFunction` with `COURT_SUBSCRIPTION_TABLE` as its only extra
+environment variable, created after the schedules so every S05 logical ID stays where it was.
+
+| Resource | Logical ID (both App stacks) | Settings |
+|---|---|---|
+| Function | `NotificationEngineSubscriptionSyncFunction7C108AC1` | 60 s timeout, 256 MB |
+| Mapping | `NotificationEngineSubscriptionSyncFunctionDynamoDBEventSource<stack name>DataTablesUserPreferences<hash>` (dev `…B52939A1151FA251`, prod `…7008D6064323943B`) | the column above |
+| `SyncFailures` | `NotificationEngineSyncFailuresF0DD6F3D` | SSE-SQS, TLS-only policy, 14 days, no consumer |
+
+- **Timeout 60 s, not §5's 10 s (S07 D17).** A record whose save replaces every row runs one `BatchWriteItem` chunk
+  of 25 after another, and `DynamoTable.batchWrite` backs off on unprocessed items (up to about 1.55 s a chunk,
+  DATA_MODEL.md AP-13). At the original row cap of 500 that was about 1,000 requests in 40 chunks, so about 60 s in
+  the worst case. The cap is now 50 (`MAX_SUBSCRIPTION_ROWS`), so a full replacement is about 100 requests in 4
+  chunks and 60 s has plenty of room; the timeout wasn't lowered. A timeout only fails the batch, which is then
+  bisected and retried. Normal records take well under a second.
+- **Records one after another (S07 D16).** The handler runs Powertools' `BatchProcessor` with
+  `processInParallel: false`. Two records for one user in one batch must apply in stream order; in parallel, the older
+  image's write could land last and leave stale rows. Parallelization factor 1 keeps that order between batches.
+- **When every record of a batch fails.** Powertools 2.38 then rejects the invocation with `FullBatchFailureError`
+  instead of returning `batchItemFailures` (S07 design D30, R11.6). Lambda treats that as a failed batch, so the
+  outcome is the same as reporting every record: the batch is retried and bisected, and after 5 retries or 24 hours
+  the shard and sequence range go to `SyncFailures`. A record with no `dynamodb` section at all is reported with an
+  empty identifier, which Lambda also reads as a failure of the whole batch. Either way a bad record isn't dropped
+  without a trace, and it can't block the shard for longer than 24 hours. `bundles.test.ts` runs the built bundle
+  with an undecodable record and checks for `FullBatchFailureError`.
+- **On-failure destination: SQS, not S3 (S07 D19).** An S3 destination would keep the whole record, but it adds a
+  bucket, its cdk-nag findings and a retention question. The sync reconciles, so the user's next save repairs
+  whatever a lost record left, and the SQS message's shard and sequence numbers let the record be read back from the
+  stream for 24 hours.
+- **`TRIM_HORIZON` on the first deploy.** The UserPreferences stream has existed since S04, so the mapping started
+  from the oldest record still in it and replayed any record once. Nothing wrote preferences before S07's API, so
+  none was expected.
+- **Latency in dev:** a save's subscription rows were in place about 4 s after the PUT (§10, S07 deploy notes).
 
 **Worker cost flag (recomputed in S05, estimate).** Worker duration is the biggest variable cost. These figures are
 an **estimate, not a measurement**: the S05 dev evidence that would measure the worker's `AWS/Lambda` `Duration`
@@ -710,9 +900,10 @@ scheduler role, which still has two statements.
 | stream-handler | X-Ray write on `*`; `dynamodb:DescribeStream`, `GetRecords`, `GetShardIterator` and `ListStreams` on the stream ARN (from `DynamoEventSource`); `sqs:GetQueueAttributes`, `GetQueueUrl` and `SendMessage` on StreamHandlerFailures (from `SqsDlq`). No table read. |
 | scheduler (`NotificationEngine/SchedulerRole`) | `lambda:InvokeFunction` on the orchestrator ARN and `<ARN>:*`; `sqs:SendMessage` on ScheduleDlq (both from `LambdaInvoke`) |
 
-Across the App stack there are no wildcard actions, `Resource: *` appears only on the X-Ray statements written into
-the template (the managed `AWSLambdaBasicExecutionRole` also grants its log actions on `*`, as above), and there is
-no `AWS::Lambda::Permission`. Three results differ from what the S02 design expected:
+Across the App stack there are no wildcard actions, and `Resource: *` appears only on the X-Ray statements written
+into the template (the managed `AWSLambdaBasicExecutionRole` also grants its log actions on `*`, as above). Until S07
+there was no `AWS::Lambda::Permission`; S07 added the API's three (below). Three results differ from what the S02
+design expected:
 
 - **Orchestrator grant narrowed.** `grantSendMessages` would also add `sqs:GetQueueAttributes` and `sqs:GetQueueUrl`.
   The orchestrator calls only `SendMessageBatch`, which `sqs:SendMessage` authorises, and gets the queue URL from its
@@ -723,8 +914,33 @@ no `AWS::Lambda::Permission`. Three results differ from what the S02 design expe
   `dynamodb:ListStreams` on the stream ARN, not on `*`. So the stream-handler needs no wildcard acknowledgement beyond
   `TennisFunction`'s X-Ray one (§8).
 
-**Confused-deputy protection.** CDK already sets `sourceArn` on the permissions it creates for API Gateway to invoke a
-Lambda, and on the OAC bucket policy. The scheduler role's trust policy has both `aws:SourceAccount` and
+**As built (S07).** Four new roles, each trusting `lambda.amazonaws.com` with `AWSLambdaBasicExecutionRole`
+attached, like the S02 ones. Each `DefaultPolicy` holds exactly these statements, which `PreferencesApi.test.ts` and
+`NotificationEngine.test.ts` check with `Match.objectEquals`. None has an `index/*` resource or a wildcard action.
+
+| Role | Statements |
+|---|---|
+| get-preferences | X-Ray write on `*`; `dynamodb:GetItem` on the UserPreferences table ARN |
+| put-preferences | X-Ray write on `*`; `dynamodb:UpdateItem` on the UserPreferences table ARN |
+| list-notifications | X-Ray write on `*`; `dynamodb:Query` on the NotificationHistory table ARN, with no index |
+| subscription-sync | X-Ray write on `*`; `dynamodb:BatchWriteItem` on the CourtSubscription table ARN; `dynamodb:Query` on `<CourtSubscription ARN>/index/SubscriptionsByUser`; `dynamodb:DescribeStream`, `GetRecords`, `GetShardIterator` and `ListStreams` on the UserPreferences stream ARN (from `DynamoEventSource`); `sqs:GetQueueAttributes`, `GetQueueUrl` and `SendMessage` on `SyncFailures` (from `SqsDlq`) |
+
+- **CourtSubscription statements are hand-written (S07 D18).** In aws-cdk-lib 2.279.0, `TableV2.grant` adds
+  `<table ARN>/index/*` whenever the table has an index, and CourtSubscription has `SubscriptionsByUser`. A
+  `table.grant` would therefore let the sync query any future index too. The two statements name the table for the
+  write and the one index for the read. The index name is checked against `SUBSCRIPTIONS_BY_USER` in
+  `courtSubscriptionKeys.ts` by `NotificationEngine.test.ts`, so a renamed index fails a test rather than a request.
+  This settles §12 item 12. UserPreferences and NotificationHistory have no index, so the API functions use
+  `table.grant`.
+- **No permission on the UserPreferences table for the sync.** The sync can read the stream but not the table, so it
+  can never write a record back into the stream it reads (§5: Lambda's recursive-loop detection doesn't cover
+  DynamoDB). `NotificationEngine.test.ts` checks that no sync statement names the table ARN.
+- **API Gateway invoke permissions.** Each API function has one `AWS::Lambda::Permission` for
+  `apigateway.amazonaws.com`, with `SourceArn` `<api>/*/GET/me/preferences`, `<api>/*/PUT/me/preferences` or
+  `<api>/*/GET/me/notifications`, so a function can be invoked only through its own route (§6.3).
+
+**Confused-deputy protection.** Each API Gateway invoke permission has a `SourceArn` naming its API, method and path
+(§6.3), and CDK sets `sourceArn` on the OAC bucket policy. The scheduler role's trust policy has both `aws:SourceAccount` and
 `aws:SourceArn` (the default schedule group) conditions (§6.4, §12 item 5).
 
 **Secrets.** None are needed. SES uses IAM, the SPA client has no secret, JWT checks need no shared secret, and the
@@ -754,15 +970,15 @@ per event after its 30-day trial, so its cost is unpredictable against a £5 cap
 | Rule | What it checks | Plan |
 |---|---|---|
 | COG1 | Password policy | **Comply** (§6.2) |
-| COG2 | MFA required | Suppress: optional TOTP is enough for a low-risk app |
-| COG8 | Cognito Plus plan | Suppress: Plus has no free tier |
-| APIG1 | API access logging | **Comply** (§6.3) |
-| APIG4 / COG4 | Authorization on routes | **Comply** (default authorizer). Check how HTTP API JWT routes are evaluated **(verify)**. |
+| COG2 | MFA required | Suppress: optional TOTP is enough for a low-risk app. Built (S07); a warning in cdk-nag 3.1.0, acknowledged anyway so the report stays empty. |
+| COG8 | Cognito Plus plan | Suppress: Plus has no free tier. Built (S07). |
+| APIG1 | API access logging | **Comply** (§6.3). Built (S07): cdk-nag 3.1.0 checks the HTTP API stage's access logs. |
+| APIG4 / COG4 | Authorization on routes | **Comply** (default authorizer). Settled in S07 (§12 item 1): APIG4 checks each `AWS::ApiGatewayV2::Route`'s `AuthorizationType`, and `JWT` complies. COG4 checks REST API methods only, so it doesn't apply. |
 | DDB3 | PITR | Comply on UserPreferences. Suppress on the other three, which can be rebuilt or are short-lived logs. Built: acknowledged on CourtAvailability (S02), CourtSubscription and NotificationHistory (S04), although cdk-nag 3.1.0 doesn't check `CfnGlobalTable` (§6.1). |
 | IAM4 | AWS-managed policy (`AWSLambdaBasicExecutionRole`) | Suppress (decided). `TennisFunction` acknowledges `AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]` on its role: the policy is AWS-maintained and only grants the log actions. |
 | IAM5 | Wildcard permissions | Mostly avoided by §7's narrow grants. Suppress only X-Ray `*`, log-stream wildcards and CDK-generated wildcards that grant nothing extra, naming each one. `TennisFunction` acknowledges `AwsSolutions-IAM5[Resource::*]` on its role's `DefaultPolicy` for the X-Ray actions. The scheduler role's `<orchestrator ARN>:*` is acknowledged too (below). |
 | L1 | Latest Lambda runtime | **Comply** (Node 26) |
-| SQS3 / SQS4 | DLQ / TLS enforced | **Comply.** SQS3 is acknowledged on the schedule DLQ and the stream on-failure queues: cdk-nag 3.1.0 treats a queue as a DLQ only when a redrive policy or a Lambda `DeadLetterConfig` points at it, and these queues are themselves failure destinations. |
+| SQS3 / SQS4 | DLQ / TLS enforced | **Comply.** SQS3 is acknowledged on the schedule DLQ and the two stream on-failure queues (`SyncFailures` since S07): cdk-nag 3.1.0 treats a queue as a DLQ only when a redrive policy or a Lambda `DeadLetterConfig` points at it, and these queues are themselves failure destinations. |
 | S1 | S3 access logs | Suppress: the bucket holds public assets, and the CloudFront access logs are also skipped |
 | S2 / S10 | Public access block / TLS enforced | **Comply** |
 | CFR1 | Geo restriction | Suppress: users are in the UK, and blocking by country adds nothing here |
@@ -771,18 +987,28 @@ per event after its 30-day trial, so its cost is unpredictable against a £5 cap
 | CFR4 | Outdated TLS with the default certificate | Suppress until there's a custom domain |
 | CFR7 | OAC | **Comply** |
 
-**Acknowledgements as built (S02, S04).** Each has a written reason in the code, and `NotificationEngine.test.ts` and
-`DataTables.test.ts` check the list is exactly this, with each ID once per construct:
+**Acknowledgements as built (S02, S04, S07).** Each has a written reason in the code, and
+`NotificationEngine.test.ts`, `DataTables.test.ts` and `UserAuth.test.ts` check the list is exactly this, with each
+ID once per construct:
 
 | Construct | ID | Reason, in short |
 |---|---|---|
-| Each `TennisFunction` role (orchestrator, worker, stream-handler) | `AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]` | AWS-maintained, grants only the log actions |
+| Each `TennisFunction` role (orchestrator, worker, stream-handler; S07: subscription-sync, get-preferences, put-preferences, list-notifications) | `AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]` | AWS-maintained, grants only the log actions |
 | Each `TennisFunction` role's `DefaultPolicy` | `AwsSolutions-IAM5[Resource::*]` | X-Ray write actions have no resource-level permissions |
 | `DataTables/CourtAvailability` | `AwsSolutions-DDB3` | The next poll rebuilds the table; doesn't fire in cdk-nag 3.1.0 (§6.1) |
 | `DataTables/CourtSubscription` (S04) | `AwsSolutions-DDB3` | Derived from UserPreferences, which has PITR; subscription-sync can rebuild every row |
 | `DataTables/NotificationHistory` (S04) | `AwsSolutions-DDB3` | 90-day log; losing it at worst sends each user one repeat email |
-| `NotificationEngine/ScheduleDlq`, `NotificationEngine/StreamHandlerFailures` | `AwsSolutions-SQS3` | Each is itself a failure destination |
+| `NotificationEngine/ScheduleDlq`, `NotificationEngine/StreamHandlerFailures`, `NotificationEngine/SyncFailures` (S07) | `AwsSolutions-SQS3` | Each is itself a failure destination; `SyncFailures` is the subscription-sync mapping's |
 | `NotificationEngine/SchedulerRole/DefaultPolicy` | `AwsSolutions-IAM5[Resource::<{orchestrator logical ID}.Arn>:*]` | `LambdaInvoke` always grants through `fn.grantInvoke`, which adds `<ARN>:*`; that only matches versions and aliases of the one function |
+| `UserAuth/UserPool` (S07) | `AwsSolutions-COG2` | MFA is optional with TOTP only; the pool guards notification preferences, not money or sensitive data, so required MFA adds sign-up friction for little gain |
+| `UserAuth/UserPool` (S07) | `AwsSolutions-COG8` | Plus's threat protection has no free tier and would cost more than the whole app |
+
+S07 added 11 acknowledgements per stage, 22 in all: COG2 and COG8 on the pool, SQS3 on `SyncFailures`, and IAM4 plus
+IAM5 on each of the four new functions. The 24 that both stages held before S07 are unchanged. APIG1 and APIG4
+needed none, because the API complies. `NotificationEngine.test.ts` compares only the acknowledgements under
+`NotificationEngine/`, because the API functions sit in `PreferencesApi`. Their two acknowledgements come from
+`TennisFunction` itself, which `TennisFunction.test.ts` checks, and `nag.test.ts` checks that the whole app
+synthesises with no finding.
 
 The ID with the orchestrator's logical ID is built in code with `Stack.getLogicalId`, so it follows the function's
 construct path. The S02 design also expected an `AwsSolutions-IAM5[Resource::*]` acknowledgement for
@@ -792,7 +1018,9 @@ construct path. The S02 design also expected an `AwsSolutions-IAM5[Resource::*]`
 
 The same rule applies to lint suppressions: one line, with a reason. `NotificationEngine` takes `config` as a prop
 that nothing on the S02 path reads, so `awscdk/no-unused-props` is disabled on its constructor with a comment. The
-prop stays because it is part of the construct's interface and S08 reads `config.alarms` there.
+prop stays because it is part of the construct's interface and S08 reads `config.alarms` there. S07's `UserAuth`
+needed no suppression: it exposes `IUserPool` and `IUserPoolClient`, which satisfy
+`awscdk/no-construct-in-public-property-of-construct` (§6.2).
 
 **Aspect.** `RequireRetention` makes synthesis fail if any `CfnLogGroup` has no retention, or any prod
 `CfnTable`/`CfnGlobalTable` isn't set to Retain for both deletion and update-replace. That's a project rule cdk-nag
@@ -814,11 +1042,11 @@ Tests live in `infrastructure/test/`, one file per construct, using `aws-cdk-lib
 | Event sources | `hasResourceProperties('AWS::Lambda::EventSourceMapping', ...)` checks `FilterCriteria`, `MaximumRetryAttempts`, `MaximumRecordAgeInSeconds`, `BisectBatchOnFunctionError`, `FunctionResponseTypes: ['ReportBatchItemFailures']`, `DestinationConfig`, and `ScalingConfig.MaximumConcurrency` |
 | Queues | Visibility timeout ≥ 6 × the function timeout (read both with `Capture`), `maxReceiveCount: 5`, SSE, and a TLS-only queue policy |
 | Schedules | `ScheduleExpressionTimezone: 'Europe/London'`, both expressions, `FlexibleTimeWindow.Mode: 'OFF'`, retry policy, DLQ |
-| Auth | Feature plan, MFA second factor not SMS, client has no secret, OAuth disabled, authorizer audience is the SPA client |
+| Auth | Feature plan, MFA second factor not SMS, client has no secret, OAuth disabled, authorizer audience is the SPA client. Built in S07: `UserAuth.test.ts` (one case per fixed-at-creation setting, §6.2) and `PreferencesApi.test.ts` (issuer, audience, throttle, access-log keys, CORS, permission source ARNs). |
 | Hosting | OAC present, bucket blocks public access, policy limited to the distribution |
 | Alarms | Count and names when `alarms: true`; none in dev |
 | cdk-nag | The test synthesises with the checks and expects no errors |
-| Bundles | `bundles.test.ts` (S02) builds every function with local esbuild, imports each `index.mjs` in a child Node process with dummy env values and no network access, and checks it exports a `handler`. It also invokes the stream-handler bundle with a stream fixture. This is what would catch a bundle that needs the `createRequire` banner (§12 item 2). |
+| Bundles | `bundles.test.ts` (S02) builds every function with local esbuild, imports each `index.mjs` in a child Node process with dummy env values and no network access, and checks it exports a `handler`. It also invokes the stream-handler bundle with a stream fixture. This is what would catch a bundle that needs the `createRequire` banner (§12 item 2). S07 added the four new bundles and two invokes that need no network: get-preferences with a claim-less event (401), and subscription-sync with one undecodable record (`FullBatchFailureError`, §6.4). |
 | Snapshot | One per stack, as a safety net for unexpected changes. Not a substitute for the assertions above. |
 
 `@aws-cdk/integ-tests-alpha` (deployed integration tests) is left out for now. End-to-end checking happens in the dev stage.
@@ -847,7 +1075,7 @@ The npm scripts run from the repo root, and the `npx cdk` commands from `infrast
 | Verify | `npm run verify` | Must pass before every deploy (project rule: build before deploying). Includes the tests, cdk-nag and `synth --strict`. |
 | Synth | `npm run synth` | Credential-free. Warnings fail the build. |
 | Diff | `aws-vault exec tennis -- npx cdk diff TennisProd-Stateful TennisProd-App` | Stop if a stateful resource shows `[-]` or "requires replacement" |
-| Deploy (dev) | `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App` | First run in S01 with the empty stacks: both reached `CREATE_COMPLETE`. S02 deployed the table and the engine, S04 the three new tables, and S05 the polling changes: both stacks reached `UPDATE_COMPLETE` each time (below). |
+| Deploy (dev) | `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App` | First run in S01 with the empty stacks: both reached `CREATE_COMPLETE`. S02 deployed the table and the engine, S04 the three new tables, S05 the polling changes, and S07 the user pool, the API and subscription-sync: both stacks reached `UPDATE_COMPLETE` each time (below). |
 | Deploy | `aws-vault exec tennis -- npx cdk deploy TennisProd-Stateful TennisProd-App` | Run by the user only |
 | Dev loop | `aws-vault exec tennis -- npx cdk watch TennisDev-App` or `deploy --hotswap-fallback` | **Dev stage only.** Hotswap creates drift on purpose, and `cdk deploy --revert-drift` fixes it. Never use hotswap or `--express` against prod. |
 | Drift check | `aws-vault exec tennis -- npx cdk drift TennisProd-Stateful --fail` | After any console change |
@@ -983,6 +1211,90 @@ the synthesised templates. Evidence is in S05 tasks 9.1 and 9.2 in
     `StreamHandlerFailures` each report `ApproximateNumberOfMessages` 0, and `npm run trigger:dev` exits 0 with
     `courtsQueued` 3 and `slotsClosed` on each `court checked` line.
 
+**Deploy notes (S07).** S07 deployed to dev only; prod stays on the S02 templates until the user deploys it. The
+diff, the deploy and every evidence step were run and checked. Evidence is in S07 tasks 15.1 to 15.9 in
+[`tasks.md`](../../.kiro/specs/07-auth-and-preferences-api/tasks.md).
+- **Diff (2026-12-28):** `cdk diff TennisDev-Stateful TennisDev-App` showed, for `TennisDev-Stateful`, `[+]`
+  `UserAuthUserPool8E40F092` and `UserAuthSpaClient6594F4F7` and the 9 outputs of §2, with no
+  `AWS::DynamoDB::GlobalTable` line. `TennisDev-App` showed 32 `[+]` resources (25 for `PreferencesApi`, 7 for
+  subscription-sync) and only one kind of change, `Code.S3Key` on the orchestrator and worker, whose bundles import
+  the edited `config/env.ts`. Nothing was marked "requires replacement" or "may be replaced", and no resource was
+  removed. Synthesis also bundled the `TennisProd-App` assets, because it builds every stack.
+- **IAM statements in the diff:** only additions. The four Lambda trust statements, X-Ray for each new role, the §7
+  statements, `SyncFailures`' TLS-only `Deny sqs:*`, the three API Gateway invoke permissions with their
+  route-scoped `SourceArn`s, and `AWSLambdaBasicExecutionRole` on the four new roles. Every table ARN is a weak
+  reference.
+- **Deploy (2026-12-28):** run after `npm run build` and `npm run verify` passed. Both stacks reached
+  `UPDATE_COMPLETE` in eu-west-2. The user approved the IAM prompt without pasting it, so the evidence for the IAM
+  changes is the diff above plus that approval, not a check of the prompt itself. Next time, check the prompt against
+  §7 before approving, as S05's notes ask.
+- **Physical IDs** come from `describe-stack-resources`, because the stacks add no outputs for them (§2): pool
+  `eu-west-2_hHAKjxxDr`, SPA client `1leqn50rieaqguluotski84j2a`, API `pxdmgzhg42`, `SyncFailures`
+  `TennisDev-App-NotificationEngineSyncFailuresF0DD6F3D-k4xIqjKzdi1h`, and the SubscriptionSync log group
+  `TennisDev-App-NotificationEngineSubscriptionSyncLogsEFB4A0B1-dFGBmTPL6UbC`. The pool and client IDs are public
+  values, which the SPA's `config.json` will hold anyway (§6.6).
+- **Pool and client settings:** `describe-user-pool`, `get-user-pool-mfa-config` and `describe-user-pool-client`
+  matched every §6.2 setting. Two values aren't set by `UserAuth`: `WebAuthnConfiguration.FactorConfiguration`
+  `SINGLE_FACTOR` is Cognito's default, and `SignInPolicy.AllowedFirstAuthFactors` is `["PASSWORD"]` only, so
+  passkeys can't be used. `SmsVerificationMessage` is a default template, not SMS configuration.
+- **Test user:** sign up with the CLI and confirm with the emailed code. The address must be one you can read, and
+  the password must meet the §6.2 policy:
+
+  ```sh
+  aws-vault exec tennis -- aws cognito-idp sign-up --client-id <client> --username <address> --password '<pw>' \
+    --user-attributes Name=email,Value=<address> Name=name,Value='S07 Test' --region eu-west-2
+  aws-vault exec tennis -- aws cognito-idp confirm-sign-up --client-id <client> --username <address> \
+    --confirmation-code <code from the email> --region eu-west-2
+  aws-vault exec tennis -- aws cognito-idp admin-get-user --user-pool-id <pool> --username <address> --region eu-west-2
+  ```
+
+  `admin-get-user` shows `UserStatus` `CONFIRMED`, `email_verified` `"true"` and the `sub`, which is also the
+  `Username` and the UserPreferences key. A password typed on the command line ends up in the shell history; treat a
+  test password as throwaway and delete the user afterwards.
+- **Tokens:** in the same shell, with the dev client's admin password flow (§6.2). Tokens last 60 minutes; rerun the
+  line after an unexpected 401. Never paste or record a token.
+
+  ```sh
+  read -r ID_TOKEN ACCESS_TOKEN <<< "$(aws-vault exec tennis -- aws cognito-idp admin-initiate-auth \
+    --user-pool-id <pool> --client-id <client> --auth-flow ADMIN_USER_PASSWORD_AUTH \
+    --auth-parameters USERNAME=<address>,PASSWORD='<pw>' --region eu-west-2 \
+    --query 'AuthenticationResult.[IdToken,AccessToken]' --output text)"
+  API=https://<api id>.execute-api.eu-west-2.amazonaws.com
+  ```
+
+- **Calls:** the `Authorization` header holds the raw ID token.
+
+  ```sh
+  curl -sS -w '\n%{http_code}\n' -H "Authorization: $ID_TOKEN" "$API/me/preferences"
+  curl -sS -w '\n%{http_code}\n' -X PUT -H "Authorization: $ID_TOKEN" -H 'content-type: application/json' \
+    --data '{"courts":["highbury-tennis","tufnell-park-tennis"],"dayTimeWindows":[{"day":6,"hourStart":10,"hourEnd":14},{"day":0,"hourStart":10,"hourEnd":14}],"active":true}' \
+    "$API/me/preferences"
+  curl -sS -w '\n%{http_code}\n' -H "Authorization: $ID_TOKEN" "$API/me/notifications"
+  ```
+
+  Results on 2026-12-28, all as expected: the first GET gave 404 `No preferences saved for user <sub>`; the PUT gave
+  200 with the email and `name` from the token, the courts in the order given and the windows sorted day 0 then day
+  6; the GET again gave exactly the PUT's body. The GET with `$ACCESS_TOKEN` gave 401 `an ID token is required`
+  (from the handler) and with no header 401 `Unauthorized` (from the authorizer, §6.3). `GET /me/notifications` gave
+  200 `{"items":[],"nextCursor":null}`, and `?cursor=not-a-cursor` gave 400 `Invalid page request` with the detail
+  `cursor is not JSON`.
+- **Subscription rows:** at least 60 s after the PUT, the `SubscriptionsByUser` query below listed exactly the body's
+  16 keys (`highbury-tennis#0#10` to `tufnell-park-tennis#6#13`). The same body with `"active": false` gave 200, and
+  65 s later the query gave `Count` 0.
+
+  ```sh
+  aws-vault exec tennis -- aws dynamodb query --table-name <CourtSubscription> --index-name SubscriptionsByUser \
+    --key-condition-expression 'userId = :u' --expression-attribute-values '{":u":{"S":"<sub>"}}' --region eu-west-2
+  ```
+
+- **Sync latency and logs:** the PUT's INSERT was synced about 4 s after the PUT, well inside the 60 s the checks
+  allow. `filter-log-events` on the SubscriptionSync log group with `'{ $.message = "subscriptions synced" }'`
+  returned one line per save, `INSERT` with `added` 16 and then `MODIFY` with `removed` 16, and the same window with
+  `'{ $.message = "subscription sync failed" }'` returned none. The lines hold the user ID, event name and counts,
+  and no email address or name. `SyncFailures` held 0 messages.
+- **Clean-up:** `admin-delete-user` removed the test user, and `delete-item` on its UserPreferences row produced a
+  REMOVE record that the sync logged with `added` 0 and `removed` 0, because the pause had already cleared the rows.
+
 **CI (later):** GitHub Actions with OIDC (`aws-actions/configure-aws-credentials`, `role-to-assume`). Use no stored
 keys, and a trust policy limited to this repo and branch. Pull requests run tests, `synth --strict` and `diff`. A push
 to `main` runs the deploy.
@@ -1000,10 +1312,10 @@ prices weren't checked separately.
 
 | Service | Expected | Basis |
 |---|---|---|
-| Lambda | $0 | At 3 courts the worker uses about 7,800 GB-seconds a month at the design's 5 s estimate and at most about 46,600 if every check hit the 30 s timeout, inside the 400,000 free (§6.4 cost flag, an estimate until the S05 `Duration` measurement). The orchestrator's ~2,100 invocations a month are inside the 1 million free. |
-| DynamoDB | < $0.50 | On-demand, small items; PITR on a table of a few KB. S04's three tables take no requests until S06 and S07 wire them, so in dev they cost only PITR on an empty UserPreferences (under $0.01). |
-| Cognito (Essentials) | $0 | 10,000 monthly active users free |
-| HTTP API | $0, then pennies | 1 million calls a month free for 12 months, then $1 per million |
+| Lambda | $0 | At 3 courts the worker uses about 7,800 GB-seconds a month at the design's 5 s estimate and at most about 46,600 if every check hit the 30 s timeout, inside the 400,000 free (§6.4 cost flag, an estimate until the S05 `Duration` measurement). The orchestrator's ~2,100 invocations a month are inside the 1 million free, and so are S07's ~3,150 API and sync invocations. |
+| DynamoDB | < $0.50 | On-demand, small items; PITR on a table of a few KB. S07's API and sync add a few hundred reads and writes a month at 10 users (under $0.01); a full replacement of one user's rows at the cap of 50 is about 100 write units. |
+| Cognito (Essentials) | $0 | 10,000 monthly active users free, then $0.015 each; both pools together have about 20. The default sender's emails cost nothing. |
+| HTTP API | ~$0.003 | About 3,000 requests a month at $1 per million. The 12-month free tier applies only to new accounts, so it doesn't apply here. |
 | EventBridge Scheduler | $0 | 14 million free |
 | SQS | $0–$0.30 | 1 million requests free, shared with the legacy stack's queues. Idle polling by event source mappings uses most of it (below). |
 | SES | ~$0.10 | $0.10 per 1,000 emails |
@@ -1018,8 +1330,8 @@ traffic is low, Lambda scales back to a few pollers, as few as 2
 ([SQS scaling](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-scaling.html)). With 20-second long polls,
 that comes to roughly hundreds of thousands of `ReceiveMessage` requests a month per mapped queue, whether or not any
 message arrives. The account's 1 million free requests are shared with the legacy stack's two queues. In the S02 dev
-stage only `CourtCheckQueue` has a mapping. The three failure queues have no consumer, and DynamoDB stream polling by
-Lambda is free. The dev stage's estimate stays at about $0–$0.30 a month. Check Cost Explorer for SQS a week after
+stage only `CourtCheckQueue` has a mapping. The failure queues (four since S07 added `SyncFailures`) have no
+consumer, and DynamoDB stream polling by Lambda is free, so subscription-sync adds no idle polling. The dev stage's estimate stays at about $0–$0.30 a month. Check Cost Explorer for SQS a week after
 the S02 deploy (from 2027-01-02) and record the real figure here. Each later queue with a mapping (user-notification
 in S06) adds its own idle polling.
 
@@ -1029,7 +1341,30 @@ parallel dates). At 69 runs a day the dev stage makes about 1,450 requests a day
 prod deploy alongside both would add about 1,450 more until the legacy stack is removed (cut-over, §10). Nothing
 throttles the requests; §6.4 describes what happens if Better throttles.
 
+**Auth and API (S07).** At 10 users, S07 adds about $0.01 a month: about 3,000 API requests ($0.003), their access-log
+lines and traces inside the free tiers, a few hundred DynamoDB reads and writes, and no Cognito charge. `SyncFailures`
+has no consumer, so it costs nothing. Normal use is effectively $0, and the total above doesn't change.
+
+**£5 flag: open sign-up (accepted in S07).** Self sign-up is open, so anyone can create an account, get an ID token
+and send requests up to the stage throttle. These are estimates at us-east-1 list prices; eu-west-2's weren't checked.
+- **API requests.** At the 2 requests a second throttle sustained for a month (about 5.2 million requests): HTTP API
+  about $5.2, Lambda requests about $1.0, DynamoDB reads about $0.7, access logs about $1.5 and X-Ray about $13
+  (Lambda's default sampling records about 1.05 requests a second at that rate), so about **$21 a month**. The plan's
+  10/20 throttle would have allowed about $60, which is why S07 lowered it (§6.3). No throttle keeps this under £5
+  while active tracing is on. Whether API Gateway bills requests that the authorizer or the throttle refuses wasn't
+  checked; the figures assume it does.
+- **Sync writes.** A script alternating its PUT between two maximal preference sets makes subscription-sync remove
+  and add every one of the user's rows on each save. With `MAX_SUBSCRIPTION_ROWS` at 50 that is about 100 rows a save,
+  bounded only by the PUT throttle. At the earlier cap of 500 it was about 1,000 rows a save, which S07 task 13.2
+  estimated at about $3,600 a month; lowering the cap to 50 cuts that to about a tenth, still far above £5. There is
+  no per-user save limit.
+- **Backstops.** The user accepted both risks for S07. S08's $6 budget alerts (§6.8) are the backstop, and the access
+  logs' `sub` and `sourceIp` identify the account to disable with `admin-disable-user`. A per-user save limit or a
+  lower throttle would bound the cost further if it ever happens.
+
 **Things that would break the £5 budget, each kept out or gated:**
+- **Abuse through open sign-up** (above): accepted, bounded only by the API stage throttle, with S08's budget alerts
+  as the backstop.
 - **Worker duration at many courts** (§6.4): S05 fetches the 7 dates in parallel. On the estimate, about 25 courts
   fit the free tier at 256 MB even if every check ran to the 30 s timeout, and about 150 at 5 s a check. `COURT_LIMIT`
   (8) fails a unit test before the catalogue can grow past it; redo the estimate, from measured `Duration` Maximums,
@@ -1055,7 +1390,9 @@ found.
    **API names confirmed (S01)** against cdk-nag 3.1.0; acknowledgement IDs are finding-level, e.g.
    `AwsSolutions-IAM5[Resource::*]`, and an unacknowledged finding makes `app.synth()` throw `ValidationFailed` (§8).
    cdk-nag `AwsSolutions-L1` reports nothing for `Runtime.NODEJS_26_X` (`nodejs26.x`, present in aws-cdk-lib 2.279.0).
-   APIG4/COG4 on JWT routes is still open (S07).
+   **APIG4/COG4 settled (S07):** in cdk-nag 3.1.0, `AwsSolutions-APIG4` checks each `AWS::ApiGatewayV2::Route`'s
+   `AuthorizationType`, and the API's `JWT` routes comply. `AwsSolutions-COG4` checks only REST API
+   `AWS::ApiGateway::Method`s, so it doesn't apply to an HTTP API. Neither needs an acknowledgement (§8).
 2. `NodejsFunction` falls back to Docker only when local esbuild is missing. Whether ESM output needs a `createRequire` banner.
    **Docker fallback confirmed (S01):** aws-cdk-lib's bundling uses Docker only when `forceDockerBundling` is set or no
    local esbuild is found; with the `esbuild` devDependency the `TennisFunction` tests bundle with `CDK_DOCKER`
@@ -1076,20 +1413,28 @@ found.
    2.279.0, `LambdaInvoke`'s role trusts `scheduler.amazonaws.com` with `StringEquals` `aws:SourceAccount` and
    `aws:SourceArn` (the schedule group). `NotificationEngine` creates its own role with the same two conditions
    (§6.4), and `NotificationEngine.test.ts` checks them.
-6. The CDK class for an S3 on-failure destination on stream event sources.
+6. The CDK class for an S3 on-failure destination on stream event sources. **Settled (S07):** aws-cdk-lib 2.279.0 has
+   `S3OnFailureDestination` in `aws-lambda-event-sources`. Subscription-sync uses `SqsDlq` anyway, because the sync
+   reconciles and the next save repairs a lost record (§6.4, S07 design D19).
 7. SES reputation metric names in CloudWatch.
 8. Whether CloudWatch can publish to an SNS topic encrypted with `aws/sns`.
 9. Whether `CfnBudget` deploys from a eu-west region.
 10. `TableV2` synthesises `AWS::DynamoDB::GlobalTable`, which the logical-ID tests depend on. **Confirmed (S02):**
     aws-cdk-lib 2.279.0 emits `AWS::DynamoDB::GlobalTable` with one replica in the stack region. CourtAvailability's
     logical ID is `DataTablesCourtAvailabilityDAB38167` in both Stateful stacks (§6.1).
-11. Whether refresh-token rotation works with the Amplify JS refresh flow.
+11. Whether refresh-token rotation works with the Amplify JS refresh flow. **Handed to S10 (S07 design D5):** the
+    client has rotation on and no `ALLOW_REFRESH_TOKEN_AUTH`, so the SPA must refresh through
+    `GetTokensFromRefreshToken` (§6.2). S10 checks whether Amplify JS does; if it can't, rotation can be turned off
+    with an update.
 12. Whether `table.grant()` on a table with a GSI adds `index/*` resources. If it does, use hand-written statements for CourtSubscription.
     **Partly settled (S02):** on CourtAvailability, which has no GSI, `table.grant(fn, "dynamodb:Query",
     "dynamodb:PutItem")` gives exactly those actions on the table ARN, with no `index/*` resource. The GSI case is
     still open: S04 created CourtSubscription with the `SubscriptionsByUser` GSI but granted nothing on it, so
     whichever of S06 (stream-handler, AP-04) and S07 (subscription-sync, AP-12 and AP-13) grants on CourtSubscription
-    first settles it.
+    first settles it. **Settled (S07):** yes. In aws-cdk-lib 2.279.0, `TableV2.grant` adds `<table ARN>/index/*`
+    whenever the table has an index. Subscription-sync therefore has two hand-written statements: `BatchWriteItem` on
+    the table ARN and `Query` on `<table ARN>/index/SubscriptionsByUser` (§7, S07 design D18). S06's stream-handler
+    grant on CourtSubscription (AP-04, a `Query` on the table) has to be hand-written for the same reason.
 13. CloudFront Free plan details:
     - whether this account is eligible (it must not be on the AWS Free Tier account plan);
     - whether managed response-headers policies and `priceClass` are allowed on the plan;
@@ -1133,7 +1478,7 @@ found.
 - EventBridge: [Scheduler schedule types](https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html), [scheduled rules (legacy)](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-create-rule-schedule.html)
 - SQS: [dead-letter queues](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html), [security best practices](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-security-best-practices.html)
 - DynamoDB: [PITR](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Point-in-time-recovery.html), [TTL](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html), [encryption at rest](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/EncryptionAtRest.html)
-- Cognito: [feature plans](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-sign-in-feature-plans.html), [email](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-email.html)
+- Cognito: [feature plans](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-sign-in-feature-plans.html), [email](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-email.html), [settings you can't change](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pool-updating.html), [refresh tokens and rotation](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-refresh-token.html)
 - API Gateway: [JWT authorizers](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-jwt-authorizer.html), [CORS](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-cors.html), [throttling](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-throttling.html)
 - SES: [IAM](https://docs.aws.amazon.com/ses/latest/dg/control-user-access.html), [SESv2 authorization](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonsimpleemailservicev2.html), [production access](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html)
 - CloudFront: [OAC](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-s3.html), [flat-rate plans](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/flat-rate-pricing-plan.html)

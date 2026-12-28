@@ -1,4 +1,5 @@
 // Workspace layout checks for Requirement 2 (design D2, D3, D4, D20), plus the S02 dependency list (S02 R10.7, D16).
+// S07 extends the dependency list and gives the api-contracts entry its schema checks (S07 R10.1, R10.6, R15.6).
 // S02 D26 removed the S01 check that backend/src held no source files: S02 adds the first production code.
 // Task 9.2 extends EXPECTED_ROOT_SCRIPTS with the remaining root scripts. Keep the lists here as the single place to
 // change.
@@ -40,7 +41,8 @@ const BACKEND_FOLDERS: readonly string[] = [
   "test/fixtures",
 ];
 
-// S02 design D16. Versions are checked for exactness, not pinned here, so a later bump doesn't need a test edit.
+// S02 design D16, plus S07 R15.6. Versions are checked for exactness, not pinned here, so a later bump doesn't need a
+// test edit. The workspace link `@tennis/api-contracts` is pinned to "0.0.0", which passes the exact-pin check.
 const BACKEND_RUNTIME_DEPENDENCIES: readonly string[] = [
   "@aws-sdk/client-dynamodb",
   "@aws-sdk/lib-dynamodb",
@@ -49,6 +51,23 @@ const BACKEND_RUNTIME_DEPENDENCIES: readonly string[] = [
   "@aws-lambda-powertools/logger",
   "@aws-lambda-powertools/batch",
   "zod",
+  // S07: the HTTP Router for the API handlers, and the shared request and response schemas.
+  "@aws-lambda-powertools/event-handler",
+  "@tennis/api-contracts",
+];
+
+// S07 R10.1: the api-contracts entry's run-time exports (types vanish at run time).
+const API_CONTRACTS_EXPORTS: readonly string[] = [
+  "ROUTES",
+  "DayTimeWindowBody",
+  "PreferencesBody",
+  "DayTimeWindowView",
+  "PreferencesResponse",
+  "NotificationSlot",
+  "NotificationView",
+  "NotificationsResponse",
+  "NotificationsQuery",
+  "ErrorResponse",
 ];
 
 // The root devDependencies as S01 left them; S02 may add only S02_ROOT_DEV_DEPENDENCIES (R10.7).
@@ -233,17 +252,26 @@ describe("R2.6 api-contracts entry module", () => {
     expect(existsSync(entry)).toBe(true);
   });
 
-  it("exports no values", () => {
+  // S07 replaced the S01 cases "exports no values" and "contains only an empty export statement": the package now
+  // holds the API schemas (design "Existing tests that change").
+  it("S07 R10.1 exports exactly ROUTES and the nine schemas", () => {
     const moduleExports = jest.requireActual<Record<string, unknown>>(entry);
-    expect(Object.keys(moduleExports)).toEqual([]);
+    expect(Object.keys(moduleExports).sort()).toEqual([...API_CONTRACTS_EXPORTS].sort());
   });
 
-  it("contains only an empty export statement", () => {
-    const code = readFileSync(entry, "utf8")
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/\/\/.*$/gm, "")
-      .trim();
-    expect(code).toBe("export {};");
+  it("S07 R10.6 the entry and its modules import only zod and files under src/", () => {
+    const srcDir = path.dirname(entry);
+    const files = readdirSync(srcDir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts"));
+    const violations: string[] = [];
+    for (const file of files) {
+      const absolute = path.join(srcDir, file);
+      for (const { fileName } of ts.preProcessFile(readFileSync(absolute, "utf8"), true, true).importedFiles) {
+        const target = path.relative(srcDir, path.resolve(path.dirname(absolute), fileName));
+        const ownFile = fileName.startsWith(".") && target !== "" && !target.startsWith("..");
+        if (fileName !== "zod" && !ownFile) violations.push(`${file}: ${fileName}`);
+      }
+    }
+    expect(violations).toEqual([]);
   });
 });
 
