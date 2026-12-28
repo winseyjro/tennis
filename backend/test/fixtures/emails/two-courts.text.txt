@@ -1,0 +1,19 @@
+Hi Alice,
+
+We found 3 available tennis court slots matching your preferences:
+
+Highbury Fields Tennis:
+  Tue 2027-01-05 at 20:00 - £11.00 (3 spaces)
+  Book: https://bookings.better.org.uk/location/islington-tennis-centre/highbury-tennis/2027-01-05/by-time?ref=a&b
+
+Islington Outdoor Tennis:
+  Tue 2027-01-05 at 18:00 - £12.85 (1 space)
+  Book: https://bookings.better.org.uk/location/islington-tennis-centre/tennis-court-outdoor/2027-01-05/by-time?ref=a&b
+
+  Wed 2027-01-06 at 19:00 - £9.40 (2 spaces)
+  Book: https://bookings.better.org.uk/location/islington-tennis-centre/tennis-court-outdoor/2027-01-06/by-time?ref=a&b
+
+Book quickly before they're gone!
+
+Best regards,
+Tennis Court Notifier

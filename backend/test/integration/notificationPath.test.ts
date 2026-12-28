@@ -1,0 +1,331 @@
+// S06 R4.2, R6.3, R6.4, R6.7, R6.10 on DynamoDB Local: the path from a slot opening to a stored notification. The
+// stream handler and the notifier are built as their entry files build them (the real decodeSlotChange,
+// FindSubscribersForOpenedSlots and NotifyUser), but on the Dynamo repositories over this file's own fixture tables,
+// a recording queue and RecordingEmailSender, so nothing reaches SQS or SES. Rows, preferences and slots are written
+// with the S04 repositories; each stream record wraps an item DynamoSlotRepository actually stored, and each notifier
+// body is encoded as SqsUserNotificationQueue encodes it. One table per kind per file (S02 D17).
+import { randomUUID } from "node:crypto";
+import {
+  type DynamoDBDocumentClient,
+  GetCommand,
+  type GetCommandOutput,
+  QueryCommand,
+  type QueryCommandOutput,
+} from "@aws-sdk/lib-dynamodb";
+import type { DynamoDBBatchResponse, DynamoDBRecord, SQSBatchResponse, SQSEvent, SQSRecord } from "aws-lambda";
+import { DynamoSlotRepository } from "../../src/adapters/dynamodb/court-availability/DynamoSlotRepository";
+import { DynamoSubscriptionRepository } from "../../src/adapters/dynamodb/court-subscription/DynamoSubscriptionRepository";
+import { DynamoTable } from "../../src/adapters/dynamodb/DynamoTable";
+import { DynamoNotificationRepository } from "../../src/adapters/dynamodb/notification-history/DynamoNotificationRepository";
+import { decodeSlotChange } from "../../src/adapters/dynamodb/streams/decodeSlotChange";
+import { DynamoPreferencesRepository } from "../../src/adapters/dynamodb/user-preferences/DynamoPreferencesRepository";
+import type { OutgoingEmail } from "../../src/application/ports/EmailSender";
+import { UserNotificationMessage } from "../../src/application/ports/UserNotificationQueue";
+import { EmailComposer } from "../../src/application/services/EmailComposer";
+import { FindSubscribersForOpenedSlots } from "../../src/application/use-cases/FindSubscribersForOpenedSlots";
+import { NotifyUser } from "../../src/application/use-cases/NotifyUser";
+import { CourtCatalogue } from "../../src/domain/courts/CourtCatalogue";
+import { COURTS } from "../../src/domain/courts/courts";
+import type { Preferences } from "../../src/domain/preferences/Preferences";
+import type { UserId } from "../../src/domain/shared/UserId";
+import type { CourtSlot } from "../../src/domain/slots/CourtSlot";
+import { createNotifierHandler } from "../../src/entrypoints/engine/createNotifierHandler";
+import { createStreamHandler } from "../../src/entrypoints/engine/createStreamHandler";
+import { FixedClock } from "../fakes/FixedClock";
+import { RecordingEmailSender } from "../fakes/RecordingEmailSender";
+import { type LogEntry, RecordingLogSink } from "../fakes/RecordingLogSink";
+import { RecordingUserNotificationQueue } from "../fakes/RecordingUserNotificationQueue";
+import { toImage } from "../unit/adapters/dynamodb/streams/streamFixtures";
+import { examplePreferences } from "../unit/adapters/dynamodb/user-preferences/exampleItem";
+import { buildSlot } from "../unit/domain/slots/buildSlot";
+import { lambdaContext, loadEventFixture } from "../unit/entrypoints/handlerFixtures";
+import {
+  COURT_AVAILABILITY_FIXTURE,
+  COURT_SUBSCRIPTION_FIXTURE,
+  createTable,
+  deleteTable,
+  localDocumentClient,
+  NOTIFICATION_HISTORY_FIXTURE,
+  readTableFixture,
+  USER_PREFERENCES_FIXTURE,
+} from "./dynamoLocal";
+
+// Sunday 2026-12-27 is GMT, so these instants are the same times in London and the notification week starts that day.
+const PREFERENCES_SAVED_AT: Date = new Date("2026-12-24T10:00:00.000Z");
+const SLOTS_WRITTEN_AT: Date = new Date("2026-12-27T09:45:00.000Z");
+const SENT_AT: Date = new Date("2026-12-27T10:00:00.000Z");
+const REPEAT_AT: Date = new Date("2026-12-27T10:05:00.000Z");
+const TTL_SECONDS: number = 90 * 86_400;
+
+const ALEX: string = randomUUID();
+const SAM: string = randomUUID();
+const PAT: string = randomUUID();
+
+// Alex: both courts, Sunday 10:00–13:59 starts. Sam: highbury only, Sunday 10:00–10:59. Pat: tufnell only, Saturday
+// evenings, so none of the openings below is Pat's.
+const ALEX_PREFERENCES: Preferences = examplePreferences({
+  userId: ALEX,
+  email: "alex@example.com",
+  name: "Alex",
+  courts: ["highbury-tennis", "tufnell-park-tennis"],
+  windows: [{ day: 0, hourStart: 10, hourEnd: 14 }],
+});
+const SAM_PREFERENCES: Preferences = examplePreferences({
+  userId: SAM,
+  email: "sam@example.com",
+  name: "Sam",
+  courts: ["highbury-tennis"],
+  windows: [{ day: 0, hourStart: 10, hourEnd: 11 }],
+});
+const PAT_PREFERENCES: Preferences = examplePreferences({
+  userId: PAT,
+  email: "pat@example.com",
+  name: "Pat",
+  courts: ["tufnell-park-tennis"],
+  windows: [{ day: 6, hourStart: 18, hourEnd: 20 }],
+});
+
+// Openings the stream batch carries. 10:00 and 10:30 on highbury share one AP-04 key.
+const HIGHBURY_1000: CourtSlot = buildSlot({ courtId: "highbury-tennis", date: "2026-12-27", startTime: "10:00" });
+const HIGHBURY_1030: CourtSlot = buildSlot({ courtId: "highbury-tennis", date: "2026-12-27", startTime: "10:30" });
+const TUFNELL_1300: CourtSlot = buildSlot({ courtId: "tufnell-park-tennis", date: "2026-12-27", startTime: "13:00" });
+// Opened, but in nobody's window or on nobody's court: their keys are queried and return no user.
+const HIGHBURY_1500: CourtSlot = buildSlot({ courtId: "highbury-tennis", date: "2026-12-27", startTime: "15:00" });
+const OUTDOOR_1000: CourtSlot = buildSlot({ courtId: "tennis-court-outdoor", date: "2026-12-27", startTime: "10:00" });
+const OPENINGS: readonly CourtSlot[] = [HIGHBURY_1000, HIGHBURY_1030, TUFNELL_1300, HIGHBURY_1500, OUTDOOR_1000];
+// Stored but not in the batch: in Alex's and Sam's windows, but closed, or on the Sunday before the notification week.
+const HIGHBURY_1100_CLOSED: CourtSlot = buildSlot({
+  courtId: "highbury-tennis",
+  date: "2026-12-27",
+  startTime: "11:00",
+  isOpen: false,
+  spaces: 0,
+});
+const HIGHBURY_LAST_WEEK: CourtSlot = buildSlot({ courtId: "highbury-tennis", date: "2026-12-20", startTime: "10:00" });
+
+const COMPOSER: EmailComposer = new EmailComposer(new CourtCatalogue(COURTS));
+
+let client: DynamoDBDocumentClient;
+let availabilityTable: string;
+let preferencesTable: string;
+let subscriptionsTable: string;
+let historyTable: string;
+let sequence: number = 0;
+
+// What the first pass produced, read by the cases below.
+let streamResponse: DynamoDBBatchResponse;
+let streamLogger: RecordingLogSink;
+let queue: RecordingUserNotificationQueue;
+let bodies: string[];
+let notifierResponse: SQSBatchResponse;
+let sender: RecordingEmailSender;
+
+beforeAll(async () => {
+  client = localDocumentClient();
+  availabilityTable = await createTable(client, "path-availability", readTableFixture(COURT_AVAILABILITY_FIXTURE));
+  preferencesTable = await createTable(client, "path-preferences", readTableFixture(USER_PREFERENCES_FIXTURE));
+  subscriptionsTable = await createTable(client, "path-subscriptions", readTableFixture(COURT_SUBSCRIPTION_FIXTURE));
+  historyTable = await createTable(client, "path-history", readTableFixture(NOTIFICATION_HISTORY_FIXTURE));
+
+  // AP-10 and AP-13, as the preferences API and the subscription sync write them.
+  const subscriptions: DynamoSubscriptionRepository = new DynamoSubscriptionRepository(
+    new DynamoTable(client, subscriptionsTable),
+  );
+  for (const preferences of [ALEX_PREFERENCES, SAM_PREFERENCES, PAT_PREFERENCES]) {
+    await preferencesRepository().save(preferences, PREFERENCES_SAVED_AT);
+    await subscriptions.apply(preferences.userId, preferences.subscriptionKeys(), []);
+  }
+  // AP-02, as the worker writes them.
+  for (const slot of [...OPENINGS, HIGHBURY_1100_CLOSED, HIGHBURY_LAST_WEEK]) {
+    await slotRepository().save(slot, SLOTS_WRITTEN_AT);
+  }
+
+  streamLogger = new RecordingLogSink();
+  queue = new RecordingUserNotificationQueue();
+  const streamHandler = createStreamHandler({
+    decode: decodeSlotChange,
+    findSubscribers: new FindSubscribersForOpenedSlots(subscriptions, queue),
+    logger: streamLogger,
+  });
+  const records: DynamoDBRecord[] = [];
+  for (const slot of OPENINGS) records.push(insertRecord(await storedSlotItem(slot)));
+  streamResponse = await streamHandler({ Records: records }, lambdaContext("TennisDev-App-StreamHandler"));
+
+  // Each enqueued user as the body SqsUserNotificationQueue sends, in enqueue order.
+  bodies = queue.calls.flat().map((userId: UserId) =>
+    JSON.stringify(UserNotificationMessage.parse({ userId: userId.value })),
+  );
+  sender = new RecordingEmailSender();
+  notifierResponse = await notify(SENT_AT, sender, new RecordingLogSink(), bodies);
+});
+
+afterAll(async () => {
+  for (const table of [availabilityTable, preferencesTable, subscriptionsTable, historyTable]) {
+    await deleteTable(client, table);
+  }
+  client.destroy();
+});
+
+function preferencesRepository(): DynamoPreferencesRepository {
+  return new DynamoPreferencesRepository(new DynamoTable(client, preferencesTable));
+}
+
+function slotRepository(): DynamoSlotRepository {
+  return new DynamoSlotRepository(new DynamoTable(client, availabilityTable));
+}
+
+/** The item AP-02 stored for `slot`, exactly as a stream image would carry it. */
+async function storedSlotItem(slot: CourtSlot): Promise<Record<string, unknown>> {
+  const key = { courtDate: `${slot.id.courtId.value}#${slot.id.date.toString()}`, startTime: slot.id.startTime };
+  const { Item: item }: GetCommandOutput = await client.send(new GetCommand({ TableName: availabilityTable, Key: key }));
+  if (item === undefined) throw new Error(`no CourtAvailability item for ${slot.id.toString()}`);
+  return item;
+}
+
+/** A NEW_AND_OLD_IMAGES CourtAvailability INSERT, each with its own increasing sequence number. */
+function insertRecord(item: Record<string, unknown>): DynamoDBRecord {
+  sequence += 1;
+  return {
+    eventID: `path-integration-${sequence}`,
+    eventName: "INSERT",
+    eventVersion: "1.1",
+    eventSource: "aws:dynamodb",
+    awsRegion: "eu-west-2",
+    dynamodb: {
+      Keys: toImage({ courtDate: item["courtDate"], startTime: item["startTime"] }),
+      NewImage: toImage(item),
+      SequenceNumber: `7${String(sequence).padStart(20, "0")}`,
+      SizeBytes: 1,
+      StreamViewType: "NEW_AND_OLD_IMAGES",
+    },
+    eventSourceARN: "arn:aws:dynamodb:eu-west-2:123456789012:table/CourtAvailability/stream/2026-12-01T00:00:00.000",
+  };
+}
+
+/** One notifier invocation at `at` over `messageBodies`, on the three Dynamo repositories and `emailSender`. */
+function notify(
+  at: Date,
+  emailSender: RecordingEmailSender,
+  logger: RecordingLogSink,
+  messageBodies: readonly string[],
+): Promise<SQSBatchResponse> {
+  const notifyUser: NotifyUser = new NotifyUser(
+    preferencesRepository(),
+    slotRepository(),
+    new DynamoNotificationRepository(new DynamoTable(client, historyTable)),
+    emailSender,
+    COMPOSER,
+    new FixedClock(at),
+  );
+  const template: SQSRecord = (loadEventFixture("sqs-user-notification") as SQSEvent).Records[0] as SQSRecord;
+  const event: SQSEvent = {
+    Records: messageBodies.map((body: string, index: number) => ({ ...template, messageId: `path-${index}`, body })),
+  };
+  return createNotifierHandler({ notifyUser, logger })(event, lambdaContext("TennisDev-App-Notifier"));
+}
+
+/** Every NotificationHistory item stored for `userId`, read with a raw Query rather than the repository. */
+async function historyFor(userId: string): Promise<Record<string, unknown>[]> {
+  const page: QueryCommandOutput = await client.send(
+    new QueryCommand({
+      TableName: historyTable,
+      KeyConditionExpression: "userId = :userId",
+      ExpressionAttributeValues: { ":userId": userId },
+    }),
+  );
+  return page.Items ?? [];
+}
+
+function emailTo(address: string): OutgoingEmail | undefined {
+  return sender.sent.find((email: OutgoingEmail) => email.to === address);
+}
+
+/** The SES message ID RecordingEmailSender returned for the email to `address` (msg-1, msg-2, … in send order). */
+function messageIdFor(address: string): string {
+  return `msg-${sender.sent.findIndex((email: OutgoingEmail) => email.to === address) + 1}`;
+}
+
+describe("R4.2 / AP-04 a stream batch of stored openings on DynamoDB Local", () => {
+  it("queries each distinct opened key once and enqueues each subscribed user exactly once", () => {
+    expect(streamResponse).toStrictEqual({ batchItemFailures: [] });
+    expect(queue.calls).toHaveLength(1);
+    expect(queue.calls.flat().map((userId: UserId) => userId.value).sort()).toEqual([ALEX, SAM].sort());
+    expect(streamLogger.withMessage("subscribers queued").map((entry: LogEntry) => entry.attributes)).toEqual([
+      { slotsOpened: 5, keysQueried: 4, usersQueued: 2 },
+    ]);
+  });
+});
+
+describe("R6.3, R6.4 / AP-05, AP-06 the notifier on each enqueued body", () => {
+  it("sends each user one email with exactly their open, wanted slots of the notification week", () => {
+    expect(notifierResponse).toStrictEqual({ batchItemFailures: [] });
+    expect(sender.sent).toHaveLength(2);
+    // Not the closed 11:00, the 15:00 outside both windows, the court nobody named, or the Sunday before the week.
+    expect(emailTo("alex@example.com")).toStrictEqual(
+      COMPOSER.compose(ALEX_PREFERENCES, [HIGHBURY_1000, HIGHBURY_1030, TUFNELL_1300]),
+    );
+    expect(emailTo("sam@example.com")).toStrictEqual(COMPOSER.compose(SAM_PREFERENCES, [HIGHBURY_1000, HIGHBURY_1030]));
+  });
+});
+
+describe("R6.7 / AP-08 the stored NotificationHistory item", () => {
+  it.each([
+    [
+      "Alex",
+      ALEX,
+      "alex@example.com",
+      [
+        "highbury-tennis#2026-12-27#10:00",
+        "highbury-tennis#2026-12-27#10:30",
+        "tufnell-park-tennis#2026-12-27#13:00",
+      ],
+    ],
+    ["Sam", SAM, "sam@example.com", ["highbury-tennis#2026-12-27#10:00", "highbury-tennis#2026-12-27#10:30"]],
+  ])("for %s holds the sorted slot IDs, count, status, SES message ID and a 90-day ttl", async (
+    _name: string,
+    userId: string,
+    address: string,
+    slotIds: string[],
+  ) => {
+    expect(await historyFor(userId)).toStrictEqual([
+      {
+        userId,
+        sentAt: SENT_AT.toISOString(),
+        slotIds,
+        slotCount: slotIds.length,
+        deliveryStatus: "sent",
+        sesMessageId: messageIdFor(address),
+        ttl: Math.floor(SENT_AT.getTime() / 1000) + TTL_SECONDS,
+      },
+    ]);
+  });
+
+  it("is stored for no user the batch didn't enqueue", async () => {
+    expect(await historyFor(PAT)).toEqual([]);
+  });
+});
+
+// Last in the file: it runs the notifier a second time over the state the first pass left.
+describe("R6.10 / AP-07 the same bodies again, with the stored state unchanged", () => {
+  it("send nothing and store nothing", async () => {
+    const before: Record<string, unknown>[][] = [await historyFor(ALEX), await historyFor(SAM)];
+    const repeatSender: RecordingEmailSender = new RecordingEmailSender();
+    const logger: RecordingLogSink = new RecordingLogSink();
+
+    expect(await notify(REPEAT_AT, repeatSender, logger, bodies)).toStrictEqual({ batchItemFailures: [] });
+
+    expect(repeatSender.sent).toEqual([]);
+    expect(
+      logger
+        .withMessage("notification skipped")
+        .map((entry: LogEntry) => entry.attributes)
+        .sort((a, b) => String(a["userId"]).localeCompare(String(b["userId"]))),
+    ).toEqual(
+      [
+        { userId: ALEX, reason: "already-notified", slotCount: 3 },
+        { userId: SAM, reason: "already-notified", slotCount: 2 },
+      ].sort((a, b) => a.userId.localeCompare(b.userId)),
+    );
+    expect([await historyFor(ALEX), await historyFor(SAM)]).toStrictEqual(before);
+  });
+});

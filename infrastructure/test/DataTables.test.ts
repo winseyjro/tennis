@@ -175,11 +175,31 @@ interface ConfigCase {
 // S07 added siteOrigins and adminPasswordAuth to StageConfig; DataTables reads neither (mechanical, S07 R15.8).
 const PROD_S07 = { siteOrigins: [], adminPasswordAuth: false } as const;
 const DEV_S07 = { siteOrigins: ["http://localhost:5173"], adminPasswordAuth: true } as const;
+// S06 added hostedZone, sesIdentity, senderAddress and opsEmail; DataTables reads none (mechanical, S06 R15.10, D40).
+const S06 = {
+  hostedZone: { hostedZoneId: "Z0TABLESTEST", zoneName: "tables-test.test" },
+  sesIdentity: "mail.tables-test.test",
+  senderAddress: "notify@mail.tables-test.test",
+  opsEmail: null,
+  sandboxRecipients: [],
+} as const;
 const CONFIGS: readonly ConfigCase[] = [
-  { name: "prod, retainData true", config: { stage: "prod", env: ENV, alarms: true, retainData: true, ...PROD_S07 } },
-  { name: "dev, retainData false", config: { stage: "dev", env: ENV, alarms: false, retainData: false, ...DEV_S07 } },
-  { name: "prod, retainData false", config: { stage: "prod", env: ENV, alarms: true, retainData: false, ...PROD_S07 } },
-  { name: "dev, retainData true", config: { stage: "dev", env: ENV, alarms: false, retainData: true, ...DEV_S07 } },
+  {
+    name: "prod, retainData true",
+    config: { stage: "prod", env: ENV, alarms: true, retainData: true, ...PROD_S07, ...S06 },
+  },
+  {
+    name: "dev, retainData false",
+    config: { stage: "dev", env: ENV, alarms: false, retainData: false, ...DEV_S07, ...S06 },
+  },
+  {
+    name: "prod, retainData false",
+    config: { stage: "prod", env: ENV, alarms: true, retainData: false, ...PROD_S07, ...S06 },
+  },
+  {
+    name: "dev, retainData true",
+    config: { stage: "dev", env: ENV, alarms: false, retainData: true, ...DEV_S07, ...S06 },
+  },
 ];
 
 interface CfnResource {
@@ -526,7 +546,7 @@ describe("R13.3 control: RequireRetention sees the CourtAvailability table", () 
     const stack = new Stack(app, STACK_ID, { env: ENV });
     Aspects.of(stack).add(new RequireRetention({ requireRetainedTables: true }), { priority: AspectPriority.READONLY });
     new DataTables(stack, "DataTables", {
-      config: { stage: "dev", env: ENV, alarms: false, retainData: false, ...DEV_S07 },
+      config: { stage: "dev", env: ENV, alarms: false, retainData: false, ...DEV_S07, ...S06 },
     });
     return Annotations.fromStack(stack)
       .findError("*", Match.anyValue())

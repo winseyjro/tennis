@@ -52,7 +52,11 @@ export function parsePence(formatted: string): number {
   return total;
 }
 
-/** The legacy rule (isAvailable in legacy/lambda/src/betterClient.ts): status BOOK with at least one space. */
+/**
+ * The legacy rule (isAvailable in legacy/lambda/src/betterClient.ts): status BOOK with at least one space. A null
+ * status (an entry Better can't book yet, S06 D1) fails the equality like FULL does, so it needs no branch, and its
+ * price is never parsed (R1.3).
+ */
 function isBookable(entry: BetterSlot): boolean {
   return entry.action_to_show.status === "BOOK" && entry.spaces > 0;
 }

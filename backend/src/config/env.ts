@@ -20,6 +20,20 @@ export type NotificationsApiEnv = z.infer<typeof NotificationsApiEnv>;
 
 export const SubscriptionSyncEnv = z.object({ COURT_SUBSCRIPTION_TABLE: z.string().min(1) });
 export type SubscriptionSyncEnv = z.infer<typeof SubscriptionSyncEnv>;
+export const StreamHandlerEnv = z.object({
+  COURT_SUBSCRIPTION_TABLE: z.string().min(1),
+  USER_NOTIFICATION_QUEUE_URL: z.string().min(1),
+});
+export type StreamHandlerEnv = z.infer<typeof StreamHandlerEnv>;
+// SENDER_ADDRESS is checked as an address here, so a bad deploy fails at cold start rather than at the first send.
+export const NotifierEnv = z.object({
+  USER_PREFERENCES_TABLE: z.string().min(1),
+  COURT_AVAILABILITY_TABLE: z.string().min(1),
+  NOTIFICATION_HISTORY_TABLE: z.string().min(1),
+  SENDER_ADDRESS: z.email(),
+  SES_CONFIGURATION_SET: z.string().min(1),
+});
+export type NotifierEnv = z.infer<typeof NotifierEnv>;
 
 /**
  * Parses `env` (process.env by default) with `schema`, once at cold start. Throws a ValidationError naming each bad

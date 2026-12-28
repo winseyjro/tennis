@@ -7,7 +7,8 @@ import { z } from "zod";
  */
 export interface BetterSlot {
   readonly starts_at: { readonly format_24_hour: string };
-  readonly action_to_show: { readonly status: string };
+  /** null when Better lists the entry but it can't be booked yet; a missing key is read as null (S06 D1). */
+  readonly action_to_show: { readonly status: string | null };
   readonly spaces: number;
   /** Not checked here: only BOOK entries are priced, by BetterProvider.parsePence (R5.6). */
   readonly price: { readonly formatted_amount: string };
@@ -26,7 +27,9 @@ const DATE: RegExp = /^\d{4}-\d{2}-\d{2}$/;
 
 const BetterSlotSchema: z.ZodType<BetterSlot> = z.object({
   starts_at: z.object({ format_24_hour: z.string().regex(START_TIME, "must be HH:mm from 00:00 to 23:59") }),
-  action_to_show: z.object({ status: z.string() }),
+  // A missing action_to_show, or a status that is a number, object or anything but a string or null, still fails
+  // with its path, as before (R1.4). The default fills a missing key only, never a present non-string value.
+  action_to_show: z.object({ status: z.string().nullable().default(null) }),
   spaces: z.number().int().nonnegative(),
   price: z.object({ formatted_amount: z.string() }),
   date: z.string().regex(DATE, "must be YYYY-MM-DD"),

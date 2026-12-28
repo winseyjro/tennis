@@ -1,3 +1,4 @@
+import { SESv2Client } from "@aws-sdk/client-sesv2";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { createDocumentClient } from "../adapters/dynamodb/documentClient";
@@ -8,6 +9,7 @@ import { createDocumentClient } from "../adapters/dynamodb/documentClient";
 
 let sharedDocumentClient: DynamoDBDocumentClient | undefined;
 let sharedSqsClient: SQSClient | undefined;
+let sharedSesClient: SESv2Client | undefined;
 
 export function documentClient(): DynamoDBDocumentClient {
   sharedDocumentClient ??= createDocumentClient();
@@ -17,4 +19,9 @@ export function documentClient(): DynamoDBDocumentClient {
 export function sqsClient(): SQSClient {
   sharedSqsClient ??= new SQSClient({});
   return sharedSqsClient;
+}
+// The SDK's default standard retry is kept, so a throttled send is retried inside the invocation (D19).
+export function sesClient(): SESv2Client {
+  sharedSesClient ??= new SESv2Client({});
+  return sharedSesClient;
 }

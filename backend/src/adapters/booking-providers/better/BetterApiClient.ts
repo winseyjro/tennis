@@ -59,10 +59,11 @@ export class BetterApiClient {
   }
 
   /**
-   * Every entry for `date`, BOOK and FULL alike, in response order. Returns [] for a 422 whose JSON body has a
-   * non-empty `errors.date` list, which is how Better answers for a date it hasn't released yet (D32). Throws
-   * BetterApiError on any other non-2xx status, a network error, no complete response within the timeout, or a body
-   * that fails BetterTimesResponse or holds an entry for another date.
+   * Every entry for `date`, BOOK and FULL alike, in response order. An entry Better lists but can't book yet has
+   * status null, as does one with no status key (S06 D1); BetterProvider drops both. Returns [] for a 422 whose JSON
+   * body has a non-empty `errors.date` list, which is how Better answers for a date it hasn't released yet (D32).
+   * Throws BetterApiError on any other non-2xx status, a network error, no complete response within the timeout, or
+   * a body that fails BetterTimesResponse or holds an entry for another date.
    */
   async fetchTimes(venue: BetterVenue, date: LondonDate): Promise<BetterTimesResponse["data"]> {
     const day: string = date.toString();

@@ -1,6 +1,8 @@
 import { Stack, type StackProps } from "aws-cdk-lib";
 import type { Construct } from "constructs";
 import type { StageConfig } from "../config";
+import { EmailSending } from "../constructs/EmailSending";
+import { Monitoring } from "../constructs/Monitoring";
 import { NotificationEngine } from "../constructs/NotificationEngine";
 import { PreferencesApi } from "../constructs/PreferencesApi";
 import type { StatefulAuth, StatefulTables } from "./StatefulStack";
@@ -20,12 +22,19 @@ export class AppStack extends Stack {
   constructor(scope: Construct, id: string, props: AppStackProps) {
     super(scope, id, props);
 
+    // Created before the engine, which takes its sending settings (S06 D23). Logical IDs come from construct paths,
+    // so the order moves nothing; both construct IDs are fixed for that reason.
+    const monitoring = new Monitoring(this, "Monitoring", { config: props.config });
+    const email = new EmailSending(this, "EmailSending", { config: props.config, opsTopic: monitoring.opsTopic });
+
     // Construct ID fixed: it is part of every engine resource's logical ID (design D22).
     new NotificationEngine(this, "NotificationEngine", {
       config: props.config,
       courtAvailability: props.tables.courtAvailability,
       userPreferences: props.tables.userPreferences,
       courtSubscription: props.tables.courtSubscription,
+      notificationHistory: props.tables.notificationHistory,
+      email,
     });
 
     // Construct ID fixed for the same reason (S07 design "PreferencesApi").

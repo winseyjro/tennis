@@ -7,9 +7,9 @@
 // TennisDev-App in eu-west-2 in account 711801599713. The only option is `--wait`; anything else is a usage error
 // before any AWS command, so no run can reach TennisProd-*, TennisAccount or another region.
 //
-// Exit codes: 0 the run worked; 1 the run failed (invoke error, a "court check failed" line, a non-empty failure
-// queue); 2 the script couldn't run or check (usage, wrong account, no credentials, missing `aws`, missing resource,
-// a read command failed).
+// Exit codes: 0 the run worked; 1 the run failed (invoke error, a "court check failed" or "notification failed" line,
+// a non-empty failure queue); 2 the script couldn't run or check (usage, wrong account, no credentials, missing
+// `aws`, missing resource, a read command failed).
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -75,16 +75,22 @@ export interface StackResource {
 }
 export interface DevResources {
   readonly orchestratorFunction: string; // function name
-  readonly logGroups: { readonly orchestrator: string; readonly worker: string; readonly streamHandler: string };
+  readonly logGroups: {
+    readonly orchestrator: string;
+    readonly worker: string;
+    readonly streamHandler: string;
+    readonly notifier: string;
+  };
   readonly failureQueues: {
     readonly CourtCheckDlq: string;
     readonly ScheduleDlq: string;
     readonly StreamHandlerFailures: string;
+    readonly UserNotificationDlq: string;
   }; // queue URLs
 }
 
 type QueueName = keyof DevResources["failureQueues"];
-const QUEUE_NAMES: readonly QueueName[] = ["CourtCheckDlq", "ScheduleDlq", "StreamHandlerFailures"];
+const QUEUE_NAMES: readonly QueueName[] = ["CourtCheckDlq", "ScheduleDlq", "StreamHandlerFailures", "UserNotificationDlq"];
 
 /** A precondition or read failure; the run exits with code 2. */
 export class TriggerError extends Error {
@@ -98,9 +104,11 @@ const RESOURCE_TABLE = {
   orchestratorLogs: { logicalId: "NotificationEngineOrchestratorLogs5A80596A", type: "AWS::Logs::LogGroup" },
   workerLogs: { logicalId: "NotificationEngineWorkerLogs6E10BD93", type: "AWS::Logs::LogGroup" },
   streamHandlerLogs: { logicalId: "NotificationEngineStreamHandlerLogs406CD058", type: "AWS::Logs::LogGroup" },
+  notifierLogs: { logicalId: "NotificationEngineNotifierLogsFEC42BA7", type: "AWS::Logs::LogGroup" },
   CourtCheckDlq: { logicalId: "NotificationEngineCourtCheckDlqC4171974", type: "AWS::SQS::Queue" },
   ScheduleDlq: { logicalId: "NotificationEngineScheduleDlqA011E84D", type: "AWS::SQS::Queue" },
   StreamHandlerFailures: { logicalId: "NotificationEngineStreamHandlerFailures9A0F4E99", type: "AWS::SQS::Queue" },
+  UserNotificationDlq: { logicalId: "NotificationEngineUserNotificationDlqB120EB76", type: "AWS::SQS::Queue" },
 } as const;
 
 /** Exact logical ID and type for each row of the resource table. Throws TriggerError naming every resource that is
@@ -127,11 +135,17 @@ export function resolveResources(resources: readonly StackResource[]): DevResour
   const get = (key: keyof typeof RESOURCE_TABLE): string => found[key] ?? "";
   return {
     orchestratorFunction: get("orchestratorFunction"),
-    logGroups: { orchestrator: get("orchestratorLogs"), worker: get("workerLogs"), streamHandler: get("streamHandlerLogs") },
+    logGroups: {
+      orchestrator: get("orchestratorLogs"),
+      worker: get("workerLogs"),
+      streamHandler: get("streamHandlerLogs"),
+      notifier: get("notifierLogs"),
+    },
     failureQueues: {
       CourtCheckDlq: get("CourtCheckDlq"),
       ScheduleDlq: get("ScheduleDlq"),
       StreamHandlerFailures: get("StreamHandlerFailures"),
+      UserNotificationDlq: get("UserNotificationDlq"),
     },
   };
 }
@@ -142,6 +156,11 @@ export interface RunObservations {
   // "court checked", "court check skipped" and "court check failed", by time
   readonly workerLines: readonly Readonly<Record<string, unknown>>[];
   readonly slotsOpened: number;
+  // The S06 notification path (S06 D29): one count per log message in the run's window.
+  readonly subscribersQueued: number;
+  readonly usersNotified: number;
+  readonly notificationsSkipped: number;
+  readonly notificationsFailed: number;
   readonly queueDepths: Readonly<Record<keyof DevResources["failureQueues"], number>>;
 }
 
@@ -171,7 +190,12 @@ function workerSummaryLine(line: Readonly<Record<string, unknown>>): { readonly 
   };
 }
 
-/** The summary lines and the exit code they imply: 1 if any "court check failed" line or any depth > 0, else 0. */
+function countLine(source: string, message: string, count: number): string {
+  return `${source.padEnd(14)}${message.padEnd(21)}${count} line${count === 1 ? "" : "s"}`;
+}
+
+/** The summary lines and the exit code they imply: 1 if any "court check failed" or "notification failed" line or
+ *  any depth > 0, else 0. */
 export function summarise(observed: RunObservations): { readonly lines: readonly string[]; readonly exitCode: 0 | 1 } {
   const lines: string[] = [];
   const orchestrator = observed.orchestratorLine;
@@ -186,7 +210,14 @@ export function summarise(observed: RunObservations): { readonly lines: readonly
     failed ||= summary.failed;
     lines.push(summary.text);
   }
-  lines.push(`Stream        slot opened          ${observed.slotsOpened} line${observed.slotsOpened === 1 ? "" : "s"}`);
+  lines.push(countLine("Stream", "slot opened", observed.slotsOpened));
+  lines.push(countLine("Stream", "subscribers queued", observed.subscribersQueued));
+  lines.push(countLine("Notifier", "user notified", observed.usersNotified));
+  lines.push(countLine("Notifier", "notification skipped", observed.notificationsSkipped));
+  lines.push(countLine("Notifier", "notification failed", observed.notificationsFailed));
+  // A skip is the notifier deciding on purpose not to send (already notified, nothing matches), so only a failed
+  // send fails the run, as with the worker's lines.
+  if (observed.notificationsFailed > 0) failed = true;
   lines.push(`Queues        ${QUEUE_NAMES.map((name) => `${name} ${observed.queueDepths[name]}`).join(" · ")}`);
   if (QUEUE_NAMES.some((name) => observed.queueDepths[name] > 0)) failed = true;
 
@@ -358,14 +389,32 @@ async function observe(
     startTime,
     '{ $.message = "court checked" || $.message = "court check failed" || $.message = "court check skipped" }',
   );
-  const stream = await filterLogs(deps, resources.logGroups.streamHandler, startTime, '{ $.message = "slot opened" }');
-  const depths: Record<QueueName, number> = { CourtCheckDlq: 0, ScheduleDlq: 0, StreamHandlerFailures: 0 };
+  const stream = await filterLogs(
+    deps,
+    resources.logGroups.streamHandler,
+    startTime,
+    '{ $.message = "slot opened" || $.message = "subscribers queued" }',
+  );
+  const notifier = await filterLogs(
+    deps,
+    resources.logGroups.notifier,
+    startTime,
+    '{ $.message = "user notified" || $.message = "notification skipped" || $.message = "notification failed" }',
+  );
+  const depths: Record<QueueName, number> = { CourtCheckDlq: 0, ScheduleDlq: 0, StreamHandlerFailures: 0, UserNotificationDlq: 0 };
   for (const name of QUEUE_NAMES) depths[name] = await queueDepth(deps, resources.failureQueues[name]);
+  // One read per log group returns several messages, so each count is taken by message.
+  const count = (events: readonly LogEvent[], message: string): number =>
+    events.filter((e) => e.line["message"] === message).length;
   return {
     courtsQueued,
     orchestratorLine: orchestrator[0]?.line,
     workerLines: worker.map((e) => e.line),
-    slotsOpened: stream.length,
+    slotsOpened: count(stream, "slot opened"),
+    subscribersQueued: count(stream, "subscribers queued"),
+    usersNotified: count(notifier, "user notified"),
+    notificationsSkipped: count(notifier, "notification skipped"),
+    notificationsFailed: count(notifier, "notification failed"),
     queueDepths: depths,
   };
 }

@@ -1,0 +1,20 @@
+{
+  "Records": [
+    {
+      "messageId": "3d6f1c2a-5b7e-4f80-9a1b-2c3d4e5f6a7b",
+      "receiptHandle": "AQEBwJnKyrHigUMZj6rYigCgxlaS3SLy0a7fKXaWkEQX1YMr7EXAMPLEreceipthandle0002",
+      "body": "{\"userId\":\"8c1f2e9a-3b4d-4a6e-9f10-2d7c5b8e1a23\"}",
+      "attributes": {
+        "ApproximateReceiveCount": "1",
+        "SentTimestamp": "1798365600000",
+        "SenderId": "AROAEXAMPLEROLEID:TennisDev-App-StreamHandler",
+        "ApproximateFirstReceiveTimestamp": "1798365600010"
+      },
+      "messageAttributes": {},
+      "md5OfBody": "55472fadeaebbae7dfefe545b50138f8",
+      "eventSource": "aws:sqs",
+      "eventSourceARN": "arn:aws:sqs:eu-west-2:123456789012:TennisDev-App-UserNotificationQueue",
+      "awsRegion": "eu-west-2"
+    }
+  ]
+}

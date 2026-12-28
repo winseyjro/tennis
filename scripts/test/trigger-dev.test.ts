@@ -78,6 +78,11 @@ const ROWS = {
     type: "AWS::Logs::LogGroup",
     physicalId: "TennisDev-App-NotificationEngineStreamHandlerLogs406CD058-dw8YmjdbxYGw",
   },
+  notifierLogs: {
+    logicalId: "NotificationEngineNotifierLogsFEC42BA7",
+    type: "AWS::Logs::LogGroup",
+    physicalId: "TennisDev-App-NotificationEngineNotifierLogsFEC42BA7-Wd3fR6tY9uKp",
+  },
   courtCheckDlq: {
     logicalId: "NotificationEngineCourtCheckDlqC4171974",
     type: "AWS::SQS::Queue",
@@ -92,6 +97,11 @@ const ROWS = {
     logicalId: "NotificationEngineStreamHandlerFailures9A0F4E99",
     type: "AWS::SQS::Queue",
     physicalId: `${QUEUE_URL_PREFIX}TennisDev-App-NotificationEngineStreamHandlerFailures9A0F4E99-Hj5kL1nB4Ef`,
+  },
+  userNotificationDlq: {
+    logicalId: "NotificationEngineUserNotificationDlqB120EB76",
+    type: "AWS::SQS::Queue",
+    physicalId: `${QUEUE_URL_PREFIX}TennisDev-App-NotificationEngineUserNotificationDlqB120EB76-Ns4gH7jK0lQz`,
   },
 } as const satisfies Readonly<Record<string, ResourceRow>>;
 
@@ -132,21 +142,25 @@ const EXPECTED_DEV_RESOURCES: DevResources = {
     orchestrator: ROWS.orchestratorLogs.physicalId,
     worker: ROWS.workerLogs.physicalId,
     streamHandler: ROWS.streamHandlerLogs.physicalId,
+    notifier: ROWS.notifierLogs.physicalId,
   },
   failureQueues: {
     CourtCheckDlq: ROWS.courtCheckDlq.physicalId,
     ScheduleDlq: ROWS.scheduleDlq.physicalId,
     StreamHandlerFailures: ROWS.streamHandlerFailures.physicalId,
+    UserNotificationDlq: ROWS.userNotificationDlq.physicalId,
   },
 };
 
-const QUEUE_NAMES = ["CourtCheckDlq", "ScheduleDlq", "StreamHandlerFailures"] as const;
+const QUEUE_NAMES = ["CourtCheckDlq", "ScheduleDlq", "StreamHandlerFailures", "UserNotificationDlq"] as const;
 type QueueName = (typeof QUEUE_NAMES)[number];
 
 const ORCHESTRATOR_PATTERN = `{ $.message = "court checks queued" && $.scheduledTime = "${PAYLOAD_TIME}" }`;
 const WORKER_PATTERN =
   '{ $.message = "court checked" || $.message = "court check failed" || $.message = "court check skipped" }';
-const STREAM_PATTERN = '{ $.message = "slot opened" }';
+const STREAM_PATTERN = '{ $.message = "slot opened" || $.message = "subscribers queued" }';
+const NOTIFIER_PATTERN =
+  '{ $.message = "user notified" || $.message = "notification skipped" || $.message = "notification failed" }';
 
 function stackResource(row: ResourceRow): StackResource {
   return { LogicalResourceId: row.logicalId, PhysicalResourceId: row.physicalId, ResourceType: row.type };
@@ -251,6 +265,31 @@ function slotOpened(startTime: string, timestamp: string): LogLine {
   };
 }
 
+// The S06 lines (S06 design "Log lines"); every error attribute is a plain { name, message } (D17).
+function subscribersQueued(slotsOpened: number, keysQueried: number, usersQueued: number, timestamp: string): LogLine {
+  return { level: "INFO", message: "subscribers queued", timestamp, service: "StreamHandler", slotsOpened, keysQueried, usersQueued };
+}
+
+function userNotified(userId: string, slotCount: number, sesMessageId: string, timestamp: string): LogLine {
+  return { level: "INFO", message: "user notified", timestamp, service: "Notifier", userId, slotCount, sesMessageId };
+}
+
+function notificationSkipped(userId: string, reason: string, slotCount: number, timestamp: string): LogLine {
+  return { level: "INFO", message: "notification skipped", timestamp, service: "Notifier", userId, reason, slotCount };
+}
+
+function notificationFailed(messageId: string, userId: string, name: string, message: string, timestamp: string): LogLine {
+  return {
+    level: "ERROR",
+    message: "notification failed",
+    timestamp,
+    service: "Notifier",
+    messageId,
+    userId,
+    error: { name, message },
+  };
+}
+
 function logEvents(lines: readonly LogLine[]): Record<string, unknown> {
   return {
     events: lines.map((line, index) => ({
@@ -332,6 +371,18 @@ type JournalEntry =
   | { readonly kind: "print"; readonly line: string }
   | { readonly kind: "create" | "read" | "remove"; readonly path: string };
 
+// Answers a log read the way CloudWatch would: only the lines whose message the command's --filter-pattern names.
+function asFiltered(lines: readonly LogLine[]): (cmd: ParsedCommand) => CommandResult {
+  return (cmd) => {
+    const pattern = (cmd.options["--filter-pattern"] ?? [])[0] ?? "";
+    return ok(logEvents(lines.filter((line) => pattern.includes(`$.message = "${String(line["message"])}"`))));
+  };
+}
+
+const USER_A = "26b2f2d4-3061-7064-fe0d-4070e68b3de3";
+const USER_B = "8c1f2e9a-3b4d-4a6e-9f10-2d7c5b8e1a23";
+const USER_C = "d4e5f6a7-1b2c-4d3e-8f90-a1b2c3d4e5f6";
+
 interface InvokeReply {
   readonly result: CommandResult;
   /** What the CLI writes to the response file; undefined writes nothing (as when the CLI fails). */
@@ -350,7 +401,7 @@ class FakeAws {
     result: ok({ StatusCode: 200, ExecutedVersion: "$LATEST" }),
     payload: '{"courtsQueued":2}',
   });
-  logs: Record<string, () => CommandResult> = {
+  logs: Record<string, (cmd: ParsedCommand) => CommandResult> = {
     [ROWS.orchestratorLogs.physicalId]: () => ok(logEvents([checksQueued(PAYLOAD_TIME, 2, at(621))])),
     [ROWS.workerLogs.physicalId]: () =>
       ok(
@@ -359,12 +410,14 @@ class FakeAws {
           courtChecked("tennis-court-outdoor", 13, 1, 2, at(3_081)),
         ]),
       ),
-    [ROWS.streamHandlerLogs.physicalId]: () => ok(logEvents([slotOpened("11:00", at(3_300))])),
+    [ROWS.streamHandlerLogs.physicalId]: asFiltered([slotOpened("11:00", at(3_300)), subscribersQueued(1, 1, 1, at(3_340))]),
+    [ROWS.notifierLogs.physicalId]: asFiltered([userNotified(USER_A, 1, "0102019a-example-ses-id-000000", at(4_100))]),
   };
   queues: Record<string, () => CommandResult> = {
     [ROWS.courtCheckDlq.physicalId]: () => queueDepth(0),
     [ROWS.scheduleDlq.physicalId]: () => queueDepth(0),
     [ROWS.streamHandlerFailures.physicalId]: () => queueDepth(0),
+    [ROWS.userNotificationDlq.physicalId]: () => queueDepth(0),
   };
 
   readonly run: CommandRunner = async (command: "aws", args: readonly string[]): Promise<CommandResult> => {
@@ -386,7 +439,7 @@ class FakeAws {
     }
     if (op === "logs filter-log-events") {
       const handler = this.logs[(cmd.options["--log-group-name"] ?? [])[0] ?? ""];
-      return handler === undefined ? fail(254, "An error occurred (ResourceNotFoundException)") : handler();
+      return handler === undefined ? fail(254, "An error occurred (ResourceNotFoundException)") : handler(cmd);
     }
     if (op === "sqs get-queue-attributes") {
       const handler = this.queues[(cmd.options["--queue-url"] ?? [])[0] ?? ""];
@@ -473,6 +526,8 @@ const LOG_AND_QUEUE_OPERATIONS: readonly string[] = [
   "logs filter-log-events",
   "logs filter-log-events",
   "logs filter-log-events",
+  "logs filter-log-events",
+  "sqs get-queue-attributes",
   "sqs get-queue-attributes",
   "sqs get-queue-attributes",
   "sqs get-queue-attributes",
@@ -730,7 +785,7 @@ describe("R19.7 account check", () => {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe("R19.8 resolveResources", () => {
-  it("resolves the seven Dev_Resources by exact logical ID and type", () => {
+  it("resolves the nine Dev_Resources by exact logical ID and type", () => {
     expect(resolveResources(ALL_RESOURCES.map(stackResource))).toEqual(EXPECTED_DEV_RESOURCES);
   });
 
@@ -895,18 +950,23 @@ describe("R19.13 log and queue reads", () => {
         "--start-time": START_TIME,
         "--filter-pattern": STREAM_PATTERN,
       }),
+      [ROWS.notifierLogs.physicalId]: withCommon({
+        "--log-group-name": ROWS.notifierLogs.physicalId,
+        "--start-time": START_TIME,
+        "--filter-pattern": NOTIFIER_PATTERN,
+      }),
     });
-    expect(aws.commandsFor("logs filter-log-events")).toHaveLength(3);
+    expect(aws.commandsFor("logs filter-log-events")).toHaveLength(4);
   });
 
   it("reads ApproximateNumberOfMessages once from each failure queue", async () => {
     const aws = new FakeAws();
     await triggerDev([], aws.deps());
     const reads = aws.commandsFor("sqs get-queue-attributes").map(optionsOf);
-    const expected = [ROWS.courtCheckDlq, ROWS.scheduleDlq, ROWS.streamHandlerFailures].map((row) =>
+    const expected = [ROWS.courtCheckDlq, ROWS.scheduleDlq, ROWS.streamHandlerFailures, ROWS.userNotificationDlq].map((row) =>
       withCommon({ "--queue-url": row.physicalId, "--attribute-names": "ApproximateNumberOfMessages" }),
     );
-    expect(reads).toHaveLength(3);
+    expect(reads).toHaveLength(4);
     expect(reads).toEqual(expect.arrayContaining(expected));
   });
 
@@ -1045,6 +1105,102 @@ describe("S05 R12 dev trigger shows closes and skips", () => {
   });
 });
 
+// ---------------------------------------------------------------------------------------------------------------
+// S06 R16: the notifier
+// ---------------------------------------------------------------------------------------------------------------
+
+// A count follows its message, allowing column padding and a separator such as ":" or "=".
+function countShown(lines: readonly string[], message: string, count: number): boolean {
+  const pattern = new RegExp(`${escapeRegExp(message)}[\\s:=]*${count}(?!\\d)`);
+  return lines.some((line) => pattern.test(line));
+}
+
+describe("S06 R16 dev trigger shows the notifier", () => {
+  it("resolves the notifier log group and UserNotificationDlq by exact logical ID and type (R16.1)", () => {
+    const resolved = resolveResources(ALL_RESOURCES.map(stackResource));
+    expect(resolved.logGroups.notifier).toBe(ROWS.notifierLogs.physicalId);
+    expect(resolved.failureQueues.UserNotificationDlq).toBe(ROWS.userNotificationDlq.physicalId);
+  });
+
+  it("reads the notifier log group once, from 5 s before the invoke, for its three messages (R16.2)", async () => {
+    const aws = new FakeAws();
+    await triggerDev([], aws.deps());
+    const reads = aws
+      .commandsFor("logs filter-log-events")
+      .filter((cmd) => single(cmd, "--log-group-name") === ROWS.notifierLogs.physicalId)
+      .map(optionsOf);
+    expect(reads).toEqual([
+      withCommon({
+        "--log-group-name": ROWS.notifierLogs.physicalId,
+        "--start-time": START_TIME,
+        "--filter-pattern": NOTIFIER_PATTERN,
+      }),
+    ]);
+  });
+
+  it("prints each count and the UserNotificationDlq depth, counts slot opened lines alone, and exits 0 (R16.1–R16.3)", async () => {
+    const aws = new FakeAws();
+    aws.logs[ROWS.streamHandlerLogs.physicalId] = asFiltered([
+      slotOpened("11:00", at(3_300)),
+      slotOpened("12:00", at(3_310)),
+      subscribersQueued(2, 2, 3, at(3_340)),
+    ]);
+    aws.logs[ROWS.notifierLogs.physicalId] = asFiltered([
+      userNotified(USER_A, 2, "0102019a-example-ses-id-000001", at(4_100)),
+      userNotified(USER_B, 1, "0102019a-example-ses-id-000002", at(5_200)),
+      userNotified(USER_C, 1, "0102019a-example-ses-id-000003", at(6_300)),
+      notificationSkipped(USER_A, "already-notified", 2, at(6_400)),
+      notificationSkipped(USER_B, "no-matching-slots", 0, at(6_500)),
+    ]);
+    expect(await triggerDev([], aws.deps())).toBe(0);
+    const lines = aws.lines();
+    expect(countShown(lines, "slot opened", 2)).toBe(true);
+    expect(countShown(lines, "subscribers queued", 1)).toBe(true);
+    expect(countShown(lines, "user notified", 3)).toBe(true);
+    expect(countShown(lines, "notification skipped", 2)).toBe(true);
+    expect(lines.some((l) => labelled("UserNotificationDlq", 0).test(l))).toBe(true);
+    expect(lines.filter((l) => /warning/i.test(l))).toEqual([]);
+    expect(lines).toContain("Result: OK (exit 0)");
+  });
+
+  it("exits 1 and prints the count for a notification failed line (R16.2, D29)", async () => {
+    const aws = new FakeAws();
+    aws.logs[ROWS.notifierLogs.physicalId] = asFiltered([
+      userNotified(USER_A, 1, "0102019a-example-ses-id-000001", at(4_100)),
+      notificationFailed("7d2c9e41-5a3b-4f6c-8e1d-0b9a8c7d6e5f", USER_B, "EmailSendError", "SES rejected the send", at(4_900)),
+    ]);
+    expect(await triggerDev([], aws.deps())).toBe(1);
+    const lines = aws.lines();
+    expect(countShown(lines, "notification failed", 1)).toBe(true);
+    expect(countShown(lines, "user notified", 1)).toBe(true);
+    expect(lines).toContain("Result: FAILED (exit 1)");
+  });
+
+  it("exits 1 and prints the depth when UserNotificationDlq holds messages (R16.1, D29)", async () => {
+    const aws = new FakeAws();
+    aws.queues[ROWS.userNotificationDlq.physicalId] = () => queueDepth(2);
+    expect(await triggerDev([], aws.deps())).toBe(1);
+    const lines = aws.lines();
+    expect(lines.some((l) => labelled("UserNotificationDlq", 2).test(l))).toBe(true);
+    expect(lines).toContain("Result: FAILED (exit 1)");
+  });
+
+  it.each([
+    ["the notifier log read", "filter-log-events", (aws: FakeAws): void => {
+      aws.logs[ROWS.notifierLogs.physicalId] = () => fail(254, "An error occurred (ThrottlingException): Rate exceeded");
+    }],
+    ["the UserNotificationDlq read", "get-queue-attributes", (aws: FakeAws): void => {
+      aws.queues[ROWS.userNotificationDlq.physicalId] = () => fail(254, "An error occurred (AccessDenied)");
+    }],
+  ] as const)("exits 2 naming the command when %s fails (R16.3)", async (_case: string, operation: string, breakRead: (aws: FakeAws) => void) => {
+    const aws = new FakeAws();
+    breakRead(aws);
+    expect(await triggerDev([], aws.deps())).toBe(2);
+    expect(aws.output()).toContain(operation);
+    expect(aws.lines()).toContain("Result: could not run or check (exit 2)");
+  });
+});
+
 describe("R19.17 read failures", () => {
   const groups = [
     ["orchestrator", ROWS.orchestratorLogs.physicalId],
@@ -1090,7 +1246,12 @@ describe("R19.17 read failures", () => {
 // summarise examples (R19.13–R19.16)
 // ---------------------------------------------------------------------------------------------------------------
 
-const CLEAR_DEPTHS: RunObservations["queueDepths"] = { CourtCheckDlq: 0, ScheduleDlq: 0, StreamHandlerFailures: 0 };
+const CLEAR_DEPTHS: RunObservations["queueDepths"] = {
+  CourtCheckDlq: 0,
+  ScheduleDlq: 0,
+  StreamHandlerFailures: 0,
+  UserNotificationDlq: 0,
+};
 
 describe("R19.15 / R19.16 summarise exit codes", () => {
   const base: RunObservations = {
@@ -1098,6 +1259,10 @@ describe("R19.15 / R19.16 summarise exit codes", () => {
     orchestratorLine: checksQueued(PAYLOAD_TIME, 2, at(600)),
     workerLines: [courtChecked("highbury-tennis", 0, 0, 0, at(2_600)), courtChecked("tennis-court-outdoor", 13, 1, 2, at(3_000))],
     slotsOpened: 1,
+    subscribersQueued: 1,
+    usersNotified: 1,
+    notificationsSkipped: 0,
+    notificationsFailed: 0,
     queueDepths: CLEAR_DEPTHS,
   };
 
@@ -1401,7 +1566,10 @@ interface SummaryCase {
   readonly hasOrchestratorLine: boolean;
   readonly entries: readonly WorkerEntry[];
   readonly slotsOpened: number;
-  readonly depths: readonly [number, number, number];
+  // S06 counts that can't fail a run; "notification failed" stays 0 so the oracle below is S02's.
+  readonly notifierCounts: readonly [number, number, number];
+  // The fourth depth, UserNotificationDlq, is always 0 for the same reason.
+  readonly depths: readonly [number, number, number, number];
 }
 
 const summaryCaseArb: fc.Arbitrary<SummaryCase> = fc
@@ -1410,13 +1578,15 @@ const summaryCaseArb: fc.Arbitrary<SummaryCase> = fc
     fc.boolean(),
     fc.array(workerEntryArb, { maxLength: 6 }),
     fc.integer({ min: 0, max: 50 }),
-    fc.tuple(depthArb, depthArb, depthArb),
+    fc.tuple(fc.integer({ min: 0, max: 50 }), fc.integer({ min: 0, max: 50 }), fc.integer({ min: 0, max: 50 })),
+    fc.tuple(depthArb, depthArb, depthArb, fc.constant(0)),
   )
-  .map(([courtsQueued, hasOrchestratorLine, entries, slotsOpened, depths]) => ({
+  .map(([courtsQueued, hasOrchestratorLine, entries, slotsOpened, notifierCounts, depths]) => ({
     courtsQueued,
     hasOrchestratorLine,
     entries,
     slotsOpened,
+    notifierCounts,
     depths,
   }));
 
@@ -1430,7 +1600,16 @@ function toObservations(c: SummaryCase): RunObservations {
         : courtCheckFailed(e.messageId, e.name, e.message, at(1_000 + i * 100)),
     ),
     slotsOpened: c.slotsOpened,
-    queueDepths: { CourtCheckDlq: c.depths[0], ScheduleDlq: c.depths[1], StreamHandlerFailures: c.depths[2] },
+    subscribersQueued: c.notifierCounts[0],
+    usersNotified: c.notifierCounts[1],
+    notificationsSkipped: c.notifierCounts[2],
+    notificationsFailed: 0,
+    queueDepths: {
+      CourtCheckDlq: c.depths[0],
+      ScheduleDlq: c.depths[1],
+      StreamHandlerFailures: c.depths[2],
+      UserNotificationDlq: c.depths[3],
+    },
   };
 }
 

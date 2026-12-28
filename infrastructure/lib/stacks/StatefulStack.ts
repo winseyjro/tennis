@@ -4,6 +4,7 @@ import type { ITableV2 } from "aws-cdk-lib/aws-dynamodb";
 import type { Construct } from "constructs";
 import type { StageConfig } from "../config";
 import { DataTables } from "../constructs/DataTables";
+import { SendingDomain } from "../constructs/SendingDomain";
 import { UserAuth } from "../constructs/UserAuth";
 
 export interface StatefulStackProps extends StackProps {
@@ -60,5 +61,9 @@ export class StatefulStack extends Stack {
     // every account (S07 R1.17).
     const userAuth = new UserAuth(this, "UserAuth", { config });
     this.auth = { userPool: userAuth.userPool, spaClient: userAuth.spaClient };
+
+    // Construct ID "SendingDomain" is part of the identity's and records' logical IDs; renaming it replaces the
+    // identity and its DKIM tokens (S06 D36).
+    new SendingDomain(this, "SendingDomain", { config });
   }
 }

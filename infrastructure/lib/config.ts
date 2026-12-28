@@ -14,16 +14,38 @@ export interface StageConfig {
   readonly siteOrigins: readonly string[];
   /** Allows ALLOW_ADMIN_USER_PASSWORD_AUTH on the SPA client so the CLI can get a token (S07 Q2). Dev only. */
   readonly adminPasswordAuth: boolean;
+  /** From address of every notification email (S06 Q11). Must be in the sesIdentity domain. */
+  readonly senderAddress: string;
+  /** The stage's SES domain identity, created by the Stateful stack's SendingDomain (S06 Q11). */
+  readonly sesIdentity: string;
+  /** Subscribed to the ops topic. null until supplied: dev's in the S06 deploy task, prod's in S11 (S06 Q5). */
+  readonly opsEmail: string | null;
+  /** The public zone SendingDomain writes the identity's records into; HOSTED_ZONE in both stages (S06 D40). */
+  readonly hostedZone: { readonly hostedZoneId: string; readonly zoneName: string };
+  /**
+   * SES sandbox recipients whose identities the Notifier's send grant must also name: while the account is in the
+   * sandbox, SES checks ses:SendEmail against the recipient's identity as well as the sender's (S06 R10.14, D41).
+   * S11 empties the list after production access.
+   */
+  readonly sandboxRecipients: readonly string[];
 }
 
 // Committed on purpose: account IDs aren't secret, and an explicit env keeps synth free of AWS lookups.
 export const ACCOUNT_ID = "711801599713";
-// Project rule: everything in eu-west-2. The us-east-1 CloudFront web ACL (S09) doesn't change stage config.
+// Project rule: everything in eu-west-2, except global services AWS requires in us-east-1. Those (S09's CloudFront
+// web ACL and CloudFront's ACM certificates) don't change stage config.
 export const REGION = "eu-west-2";
+// Committed on purpose, as ACCOUNT_ID is: a zone ID isn't secret, and an explicit ID keeps synth free of lookups.
+// The zone was created by the domain registration and stays outside CloudFormation (S06 R10.11).
+export const HOSTED_ZONE = { hostedZoneId: "Z06216701Z8B7HOAH2L28", zoneName: "courtping.net" } as const;
 
 // Prod lists no origin until S09 adds the CloudFront URL, so it has no CORS configuration; dev allows Vite's default
 // dev server (S07 D21). Admin password auth needs IAM credentials, so it opens nothing to the public, and prod stays
 // SRP-only (S07 D2).
+// Each stage sends from its own mail subdomain, so dev's sending reputation and DMARC policy stay apart from prod's
+// and the apex stays free for the website (S06 D6, Q11). opsEmail stays null until its owner supplies an address:
+// the user gave dev's in S06 task 15.2; prod's stays null for S11 (S06 D5). Dev's sandbox recipient is the
+// verified address the first dev send was refused for (S06 task 15.8, D41); prod sends only after production access.
 export const stages: readonly StageConfig[] = [
   {
     stage: "prod",
@@ -32,6 +54,11 @@ export const stages: readonly StageConfig[] = [
     retainData: true,
     siteOrigins: [],
     adminPasswordAuth: false,
+    senderAddress: "alerts@mail.courtping.net",
+    sesIdentity: "mail.courtping.net",
+    opsEmail: null,
+    hostedZone: HOSTED_ZONE,
+    sandboxRecipients: [],
   },
   {
     stage: "dev",
@@ -40,5 +67,10 @@ export const stages: readonly StageConfig[] = [
     retainData: false,
     siteOrigins: ["http://localhost:5173"],
     adminPasswordAuth: true,
+    senderAddress: "alerts@mail.dev.courtping.net",
+    sesIdentity: "mail.dev.courtping.net",
+    opsEmail: "winseyjro@googlemail.com",
+    hostedZone: HOSTED_ZONE,
+    sandboxRecipients: ["winseyjro@googlemail.com"],
   },
 ];

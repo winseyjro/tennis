@@ -9,6 +9,7 @@ import { LambdaInvoke } from "aws-cdk-lib/aws-scheduler-targets";
 import { Queue, QueueEncryption, type QueueProps } from "aws-cdk-lib/aws-sqs";
 import { Construct } from "constructs";
 import type { StageConfig } from "../config";
+import type { SesSending } from "./EmailSending";
 import { REPO_ROOT, TennisFunction } from "./TennisFunction";
 
 export interface NotificationEngineProps {
@@ -19,6 +20,10 @@ export interface NotificationEngineProps {
   readonly userPreferences: ITableV2;
   /** S07: the table SubscriptionSync reconciles (DATA_MODEL.md AP-12, AP-13). */
   readonly courtSubscription: ITableV2;
+  /** S06: the table the Notifier reads (AP-07) and writes (AP-08). */
+  readonly notificationHistory: ITableV2;
+  /** S06: SENDER_ADDRESS, SES_CONFIGURATION_SET and the SES grant (R10.4). An interface, for the construct lint rules. */
+  readonly email: SesSending;
 }
 
 /** Absolute entry path for a backend entrypoint, e.g. entry("engine/worker"). */
@@ -32,7 +37,8 @@ const FAILURE_RETENTION: Duration = Duration.days(14);
 /**
  * The polling path (INFRASTRUCTURE.md §6.4, design D22): schedule → orchestrator → court-check queue → worker →
  * CourtAvailability → stream → stream-handler. S05 added the ReleaseWindow schedule, and S07 the UserPreferences stream
- * → subscription-sync → CourtSubscription path; S06 adds the notifier here.
+ * → subscription-sync → CourtSubscription path; S06 the stream handler's lookup → UserNotificationQueue → notifier
+ * → SES path.
  *
  * Construct IDs are part of every logical ID and are never renamed (D2): a rename would replace the resource, and for
  * the stream mapping would restart it at LATEST and drop changes made in between.
@@ -133,6 +139,9 @@ export class NotificationEngine extends Construct {
         retryAttempts: 2,
         maxRecordAge: Duration.hours(1),
         parallelizationFactor: 1,
+        // One run's writes take about 10–15 s, so they usually land in one batch and AP-04 queues each user once per
+        // run instead of once per court (S06 R4.10, D4).
+        maxBatchingWindow: Duration.seconds(30),
         onFailure: new SqsDlq(streamFailures),
       }),
     );
@@ -231,6 +240,56 @@ export class NotificationEngine extends Construct {
         // Keeps each user's changes in stream order across batches (S07 D16).
         parallelizationFactor: 1,
         onFailure: new SqsDlq(syncFailures),
+      }),
+    );
+
+    // --- User notification (S06 D24, D25): stream handler → UserNotificationQueue. Added after the subscription-sync
+    // block so every S05 and S07 logical ID stays where it was (S06 R11.9).
+    const userNotificationDlq = this.queue("UserNotificationDlq", { retentionPeriod: FAILURE_RETENTION });
+    const userNotificationQueue = this.queue("UserNotificationQueue", {
+      // 6 × the notifier's 30 s timeout, as AWS recommends for an SQS-mapped function.
+      visibilityTimeout: Duration.seconds(180),
+      // 4 days > 5 × 180 s, so a message that fails on every receive reaches the DLQ before it expires (S06 R11.6).
+      retentionPeriod: Duration.days(4),
+      deadLetterQueue: { queue: userNotificationDlq, maxReceiveCount: 5 },
+    });
+
+    // AP-04 and the enqueue (S06 R11.7, R12.1).
+    streamHandler.fn.addEnvironment("COURT_SUBSCRIPTION_TABLE", props.courtSubscription.tableName);
+    streamHandler.fn.addEnvironment("USER_NOTIFICATION_QUEUE_URL", userNotificationQueue.queueUrl);
+    // Hand-written for the same reason as SubscriptionSync's: courtSubscription.grant would add <arn>/index/*, and AP-04
+    // queries the table's own key, so it needs no index (S06 D25).
+    streamHandler.fn.addToRolePolicy(
+      new PolicyStatement({ actions: ["dynamodb:Query"], resources: [props.courtSubscription.tableArn] }),
+    );
+    // SendMessageBatch is authorised by sqs:SendMessage, and the URL comes from env (as the orchestrator's grant).
+    userNotificationQueue.grant(streamHandler.fn, "sqs:SendMessage");
+
+    // --- Notifier (S06 D24, D25): UserNotificationQueue → Notifier → SES, AP-05 to AP-08.
+    const notifier = new TennisFunction(this, "Notifier", {
+      entry: entry("engine/notifier"),
+      // A batch of 10 sends paced 1 s apart for the SES sandbox takes about 10 s (S06 R6.12).
+      timeout: Duration.seconds(30),
+      environment: {
+        USER_PREFERENCES_TABLE: props.userPreferences.tableName,
+        COURT_AVAILABILITY_TABLE: table.tableName,
+        NOTIFICATION_HISTORY_TABLE: props.notificationHistory.tableName,
+        SENDER_ADDRESS: props.email.senderAddress,
+        SES_CONFIGURATION_SET: props.email.configurationSetName,
+      },
+    });
+    // None of these three tables has an index, so table.grant adds no index/* resource (S06 R12.2, R12.3).
+    props.userPreferences.grant(notifier.fn, "dynamodb:GetItem"); // AP-05
+    table.grant(notifier.fn, "dynamodb:Query"); // AP-06
+    props.notificationHistory.grant(notifier.fn, "dynamodb:Query", "dynamodb:PutItem"); // AP-07, AP-08
+    props.email.grantSend(notifier.fn); // S06 R10.4
+    notifier.fn.addEventSource(
+      new SqsEventSource(userNotificationQueue, {
+        batchSize: 10,
+        reportBatchItemFailures: true,
+        // Pacing holds only within one container, so two can send at the same moment; SES then throttles one and the
+        // SDK retry or SQS redelivery absorbs it (S06 Q7). No batching window: it would only add latency (S06 D24).
+        maxConcurrency: 2,
       }),
     );
   }

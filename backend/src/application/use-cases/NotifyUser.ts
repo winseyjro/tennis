@@ -77,7 +77,8 @@ export class NotifyUser {
 
     const slotIds: readonly SlotId[] = matching.map((slot: CourtSlot) => slot.id);
     // Compared with the latest only (AP-07): the same set as the last email means nothing new to say. Q9's gap (a
-    // slot that is booked and freed again isn't re-sent) is S06's to close.
+    // slot that is booked and freed again isn't re-sent) stays open: S06 Q2 kept set equality, and DATA_MODEL.md §8
+    // Q7 records the gap for a later spec.
     const latest: Notification | null = await this.notifications.latestFor(userId);
     if (latest !== null && latest.coversSameSlotsAs(slotIds)) {
       return skipped(userId, "already-notified", matching.length);

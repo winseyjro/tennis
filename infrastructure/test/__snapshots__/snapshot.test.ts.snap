@@ -63,6 +63,105 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
       },
       "Type": "AWS::CDK::Metadata",
     },
+    "EmailSendingConfigurationSetE11EEBF4": {
+      "Type": "AWS::SES::ConfigurationSet",
+    },
+    "EmailSendingConfigurationSetReputationA3D79BCE": {
+      "DependsOn": [
+        "MonitoringOpsTopicPolicyAC24F3E7",
+      ],
+      "Properties": {
+        "ConfigurationSetName": {
+          "Ref": "EmailSendingConfigurationSetE11EEBF4",
+        },
+        "EventDestination": {
+          "Enabled": true,
+          "MatchingEventTypes": [
+            "bounce",
+            "complaint",
+          ],
+          "SnsDestination": {
+            "TopicARN": {
+              "Ref": "MonitoringOpsTopicA6651D61",
+            },
+          },
+        },
+      },
+      "Type": "AWS::SES::ConfigurationSetEventDestination",
+    },
+    "MonitoringOpsTopicA6651D61": {
+      "Type": "AWS::SNS::Topic",
+    },
+    "MonitoringOpsTopicPolicyAC24F3E7": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sns:Publish",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": "*",
+              "Resource": {
+                "Ref": "MonitoringOpsTopicA6651D61",
+              },
+              "Sid": "AllowPublishThroughSSLOnly",
+            },
+            {
+              "Action": "sns:Publish",
+              "Condition": {
+                "StringEquals": {
+                  "AWS:SourceAccount": "711801599713",
+                  "AWS:SourceArn": {
+                    "Fn::Join": [
+                      "",
+                      [
+                        "arn:",
+                        {
+                          "Ref": "AWS::Partition",
+                        },
+                        ":ses:eu-west-2:711801599713:configuration-set/",
+                        {
+                          "Ref": "EmailSendingConfigurationSetE11EEBF4",
+                        },
+                      ],
+                    ],
+                  },
+                },
+              },
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ses.amazonaws.com",
+              },
+              "Resource": {
+                "Ref": "MonitoringOpsTopicA6651D61",
+              },
+              "Sid": "1",
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Topics": [
+          {
+            "Ref": "MonitoringOpsTopicA6651D61",
+          },
+        ],
+      },
+      "Type": "AWS::SNS::TopicPolicy",
+    },
+    "MonitoringOpsTopicwinseyjrogooglemailcomB7DE168F": {
+      "Properties": {
+        "Endpoint": "winseyjro@googlemail.com",
+        "Protocol": "email",
+        "TopicArn": {
+          "Ref": "MonitoringOpsTopicA6651D61",
+        },
+      },
+      "Type": "AWS::SNS::Subscription",
+    },
     "NotificationEngineCourtCheckDlqC4171974": {
       "DeletionPolicy": "Delete",
       "Properties": {
@@ -195,6 +294,234 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
       },
       "Type": "AWS::Scheduler::Schedule",
     },
+    "NotificationEngineNotifierFunction9221AF80": {
+      "DependsOn": [
+        "NotificationEngineNotifierFunctionServiceRoleDefaultPolicyBB8BF9F6",
+        "NotificationEngineNotifierFunctionServiceRoleCFD93D7A",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "8df93a1d5279ec036973803276d26b0ecba3fb968e17ce75f61493f168d665a9.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "COURT_AVAILABILITY_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesCourtAvailabilityDAB3816786AA140A",
+                "Region": "eu-west-2",
+                "StackName": "TennisDev-Stateful",
+              },
+            },
+            "NODE_OPTIONS": "--enable-source-maps",
+            "NOTIFICATION_HISTORY_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesNotificationHistory5A18C1D86DB2F10E",
+                "Region": "eu-west-2",
+                "StackName": "TennisDev-Stateful",
+              },
+            },
+            "POWERTOOLS_SERVICE_NAME": "Notifier",
+            "SENDER_ADDRESS": "alerts@mail.dev.courtping.net",
+            "SES_CONFIGURATION_SET": {
+              "Ref": "EmailSendingConfigurationSetE11EEBF4",
+            },
+            "USER_PREFERENCES_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesUserPreferencesE5A02176E1AE886F",
+                "Region": "eu-west-2",
+                "StackName": "TennisDev-Stateful",
+              },
+            },
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "NotificationEngineNotifierLogsFEC42BA7",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "NotificationEngineNotifierFunctionServiceRoleCFD93D7A",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 30,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "NotificationEngineNotifierFunctionServiceRoleCFD93D7A": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "NotificationEngineNotifierFunctionServiceRoleDefaultPolicyBB8BF9F6": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": "dynamodb:GetItem",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesUserPreferencesE5A02176ArnF5A1676B",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisDev-Stateful",
+                },
+              },
+            },
+            {
+              "Action": "dynamodb:Query",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesCourtAvailabilityDAB38167Arn9E701D33",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisDev-Stateful",
+                },
+              },
+            },
+            {
+              "Action": [
+                "dynamodb:PutItem",
+                "dynamodb:Query",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesNotificationHistory5A18C1D8ArnB1A358E6",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisDev-Stateful",
+                },
+              },
+            },
+            {
+              "Action": "ses:SendEmail",
+              "Condition": {
+                "StringEquals": {
+                  "ses:FromAddress": "alerts@mail.dev.courtping.net",
+                },
+              },
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:ses:eu-west-2:711801599713:identity/mail.dev.courtping.net",
+                "arn:aws:ses:eu-west-2:711801599713:identity/winseyjro@googlemail.com",
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      "arn:aws:ses:eu-west-2:711801599713:configuration-set/",
+                      {
+                        "Ref": "EmailSendingConfigurationSetE11EEBF4",
+                      },
+                    ],
+                  ],
+                },
+              ],
+            },
+            {
+              "Action": [
+                "sqs:ChangeMessageVisibility",
+                "sqs:DeleteMessage",
+                "sqs:GetQueueAttributes",
+                "sqs:GetQueueUrl",
+                "sqs:ReceiveMessage",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineUserNotificationQueueDD86FFBD",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "NotificationEngineNotifierFunctionServiceRoleDefaultPolicyBB8BF9F6",
+        "Roles": [
+          {
+            "Ref": "NotificationEngineNotifierFunctionServiceRoleCFD93D7A",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "NotificationEngineNotifierFunctionSqsEventSourceTennisDevAppNotificationEngineUserNotificationQueue09C67272C6269F54": {
+      "Properties": {
+        "BatchSize": 10,
+        "EventSourceArn": {
+          "Fn::GetAtt": [
+            "NotificationEngineUserNotificationQueueDD86FFBD",
+            "Arn",
+          ],
+        },
+        "FunctionName": {
+          "Ref": "NotificationEngineNotifierFunction9221AF80",
+        },
+        "FunctionResponseTypes": [
+          "ReportBatchItemFailures",
+        ],
+        "ScalingConfig": {
+          "MaximumConcurrency": 2,
+        },
+      },
+      "Type": "AWS::Lambda::EventSourceMapping",
+    },
+    "NotificationEngineNotifierLogsFEC42BA7": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
     "NotificationEngineOrchestratorFunction83206A75": {
       "DependsOn": [
         "NotificationEngineOrchestratorFunctionServiceRoleDefaultPolicyAC04CD10",
@@ -206,7 +533,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "ba8f35b2a0562a4d908f5f9cb380f8445f8f37f76f13a84dc95ca44628d005d0.zip",
+          "S3Key": "cc04294d59735a8055830f4c56cbb2b5ea141d099240669569b779359d2f4b02.zip",
         },
         "Environment": {
           "Variables": {
@@ -532,12 +859,22 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "4046a0fa5a974831b1d8bbd50f40b3aba81d641dd77491ac0324d7e686bf4a17.zip",
+          "S3Key": "3181771a4a6aac81d7035cc8c9758986bb7c69c43d616887d1b9da10b0d1f454.zip",
         },
         "Environment": {
           "Variables": {
+            "COURT_SUBSCRIPTION_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesCourtSubscriptionC9E73F907332E229",
+                "Region": "eu-west-2",
+                "StackName": "TennisDev-Stateful",
+              },
+            },
             "NODE_OPTIONS": "--enable-source-maps",
             "POWERTOOLS_SERVICE_NAME": "StreamHandler",
+            "USER_NOTIFICATION_QUEUE_URL": {
+              "Ref": "NotificationEngineUserNotificationQueueDD86FFBD",
+            },
           },
         },
         "Handler": "index.handler",
@@ -598,6 +935,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         "FunctionResponseTypes": [
           "ReportBatchItemFailures",
         ],
+        "MaximumBatchingWindowInSeconds": 30,
         "MaximumRecordAgeInSeconds": 3600,
         "MaximumRetryAttempts": 2,
         "ParallelizationFactor": 1,
@@ -678,6 +1016,27 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
                 },
               },
             },
+            {
+              "Action": "dynamodb:Query",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesCourtSubscriptionC9E73F90ArnBDBC4FCF",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisDev-Stateful",
+                },
+              },
+            },
+            {
+              "Action": "sqs:SendMessage",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineUserNotificationQueueDD86FFBD",
+                  "Arn",
+                ],
+              },
+            },
           ],
           "Version": "2012-10-17",
         },
@@ -709,7 +1068,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "5751afbfe3aeec524a9f7303b1e016275418f2137bc29f2bf3bf94536f68a967.zip",
+          "S3Key": "2e396451e6f29c53529f8d8b16b99f68777cdc8fc21ab6a51c30f2f42bbe4355.zip",
         },
         "Environment": {
           "Variables": {
@@ -947,6 +1306,100 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
       },
       "Type": "AWS::SQS::QueuePolicy",
     },
+    "NotificationEngineUserNotificationDlqB120EB76": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true,
+      },
+      "Type": "AWS::SQS::Queue",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineUserNotificationDlqPolicyA61D6892": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sqs:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineUserNotificationDlqB120EB76",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Queues": [
+          {
+            "Ref": "NotificationEngineUserNotificationDlqB120EB76",
+          },
+        ],
+      },
+      "Type": "AWS::SQS::QueuePolicy",
+    },
+    "NotificationEngineUserNotificationQueueDD86FFBD": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "MessageRetentionPeriod": 345600,
+        "RedrivePolicy": {
+          "deadLetterTargetArn": {
+            "Fn::GetAtt": [
+              "NotificationEngineUserNotificationDlqB120EB76",
+              "Arn",
+            ],
+          },
+          "maxReceiveCount": 5,
+        },
+        "SqsManagedSseEnabled": true,
+        "VisibilityTimeout": 180,
+      },
+      "Type": "AWS::SQS::Queue",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineUserNotificationQueuePolicy74A71661": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sqs:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineUserNotificationQueueDD86FFBD",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Queues": [
+          {
+            "Ref": "NotificationEngineUserNotificationQueueDD86FFBD",
+          },
+        ],
+      },
+      "Type": "AWS::SQS::QueuePolicy",
+    },
     "NotificationEngineWorkerFunction868CD230": {
       "DependsOn": [
         "NotificationEngineWorkerFunctionServiceRoleDefaultPolicyA78E775E",
@@ -958,7 +1411,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "6737deae1efa969f9814caf17865bf80f9fc8dda87f0a1ea081bf78c50762e93.zip",
+          "S3Key": "1ccae82f1991fab2515eb2b79f2e6c1d000a177dac70654929331139f236353d.zip",
         },
         "Environment": {
           "Variables": {
@@ -1353,7 +1806,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "6483b4b419f268a6f38c9da1d118e5c0d1c0e054fe85c38c3851db6fcc65c54c.zip",
+          "S3Key": "16677136ccfd28c8d55db8ccf287c45a8b7104595ee2c54977df83b8def7c85a.zip",
         },
         "Environment": {
           "Variables": {
@@ -1477,7 +1930,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "479c7974a41efed4dd43cbae91b45638daa8bfd37e4db2cb041a21526ed55dec.zip",
+          "S3Key": "88e3db13b7f205ce7c16d4fd4d19632d3bb1534e205a38105f79fc8dcaac410e.zip",
         },
         "Environment": {
           "Variables": {
@@ -1670,7 +2123,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "2e47923e00fedb78c96b3f2c0d452f35954fb91e4d12bd83677f07baa2707c26.zip",
+          "S3Key": "4eb0901737fa812c577a4eff1593fa54cda87939101809af7c5de57cc6de267a.zip",
         },
         "Environment": {
           "Variables": {
@@ -2078,6 +2531,134 @@ exports[`R8.4 stack template snapshots TennisDev-Stateful 1`] = `
       "Type": "AWS::DynamoDB::GlobalTable",
       "UpdateReplacePolicy": "Delete",
     },
+    "SendingDomainDmarc44EBED00": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "HostedZoneId": "Z06216701Z8B7HOAH2L28",
+        "Name": "_dmarc.mail.dev.courtping.net.",
+        "ResourceRecords": [
+          ""v=DMARC1; p=none"",
+        ],
+        "TTL": "1800",
+        "Type": "TXT",
+      },
+      "Type": "AWS::Route53::RecordSet",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "SendingDomainIdentity93CB5B91": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "DkimSigningAttributes": {
+          "NextSigningKeyLength": "RSA_2048_BIT",
+        },
+        "EmailIdentity": "mail.dev.courtping.net",
+        "MailFromAttributes": {
+          "MailFromDomain": "bounce.mail.dev.courtping.net",
+        },
+      },
+      "Type": "AWS::SES::EmailIdentity",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "SendingDomainIdentityDkimDnsToken14BCC0232": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "HostedZoneId": "Z06216701Z8B7HOAH2L28",
+        "Name": {
+          "Fn::GetAtt": [
+            "SendingDomainIdentity93CB5B91",
+            "DkimDNSTokenName1",
+          ],
+        },
+        "ResourceRecords": [
+          {
+            "Fn::GetAtt": [
+              "SendingDomainIdentity93CB5B91",
+              "DkimDNSTokenValue1",
+            ],
+          },
+        ],
+        "TTL": "1800",
+        "Type": "CNAME",
+      },
+      "Type": "AWS::Route53::RecordSet",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "SendingDomainIdentityDkimDnsToken2CA317E9E": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "HostedZoneId": "Z06216701Z8B7HOAH2L28",
+        "Name": {
+          "Fn::GetAtt": [
+            "SendingDomainIdentity93CB5B91",
+            "DkimDNSTokenName2",
+          ],
+        },
+        "ResourceRecords": [
+          {
+            "Fn::GetAtt": [
+              "SendingDomainIdentity93CB5B91",
+              "DkimDNSTokenValue2",
+            ],
+          },
+        ],
+        "TTL": "1800",
+        "Type": "CNAME",
+      },
+      "Type": "AWS::Route53::RecordSet",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "SendingDomainIdentityDkimDnsToken3D2131C9F": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "HostedZoneId": "Z06216701Z8B7HOAH2L28",
+        "Name": {
+          "Fn::GetAtt": [
+            "SendingDomainIdentity93CB5B91",
+            "DkimDNSTokenName3",
+          ],
+        },
+        "ResourceRecords": [
+          {
+            "Fn::GetAtt": [
+              "SendingDomainIdentity93CB5B91",
+              "DkimDNSTokenValue3",
+            ],
+          },
+        ],
+        "TTL": "1800",
+        "Type": "CNAME",
+      },
+      "Type": "AWS::Route53::RecordSet",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "SendingDomainIdentityMailFromMxRecord934E15A3": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "HostedZoneId": "Z06216701Z8B7HOAH2L28",
+        "Name": "bounce.mail.dev.courtping.net.",
+        "ResourceRecords": [
+          "10 feedback-smtp.eu-west-2.amazonses.com",
+        ],
+        "TTL": "1800",
+        "Type": "MX",
+      },
+      "Type": "AWS::Route53::RecordSet",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "SendingDomainIdentityMailFromTxtRecord234B7E7B": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "HostedZoneId": "Z06216701Z8B7HOAH2L28",
+        "Name": "bounce.mail.dev.courtping.net.",
+        "ResourceRecords": [
+          ""v=spf1 include:amazonses.com ~all"",
+        ],
+        "TTL": "1800",
+        "Type": "TXT",
+      },
+      "Type": "AWS::Route53::RecordSet",
+      "UpdateReplacePolicy": "Delete",
+    },
     "UserAuthSpaClient6594F4F7": {
       "Properties": {
         "AccessTokenValidity": 60,
@@ -2236,6 +2817,95 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
       },
       "Type": "AWS::CDK::Metadata",
     },
+    "EmailSendingConfigurationSetE11EEBF4": {
+      "Type": "AWS::SES::ConfigurationSet",
+    },
+    "EmailSendingConfigurationSetReputationA3D79BCE": {
+      "DependsOn": [
+        "MonitoringOpsTopicPolicyAC24F3E7",
+      ],
+      "Properties": {
+        "ConfigurationSetName": {
+          "Ref": "EmailSendingConfigurationSetE11EEBF4",
+        },
+        "EventDestination": {
+          "Enabled": true,
+          "MatchingEventTypes": [
+            "bounce",
+            "complaint",
+          ],
+          "SnsDestination": {
+            "TopicARN": {
+              "Ref": "MonitoringOpsTopicA6651D61",
+            },
+          },
+        },
+      },
+      "Type": "AWS::SES::ConfigurationSetEventDestination",
+    },
+    "MonitoringOpsTopicA6651D61": {
+      "Type": "AWS::SNS::Topic",
+    },
+    "MonitoringOpsTopicPolicyAC24F3E7": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sns:Publish",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": "*",
+              "Resource": {
+                "Ref": "MonitoringOpsTopicA6651D61",
+              },
+              "Sid": "AllowPublishThroughSSLOnly",
+            },
+            {
+              "Action": "sns:Publish",
+              "Condition": {
+                "StringEquals": {
+                  "AWS:SourceAccount": "711801599713",
+                  "AWS:SourceArn": {
+                    "Fn::Join": [
+                      "",
+                      [
+                        "arn:",
+                        {
+                          "Ref": "AWS::Partition",
+                        },
+                        ":ses:eu-west-2:711801599713:configuration-set/",
+                        {
+                          "Ref": "EmailSendingConfigurationSetE11EEBF4",
+                        },
+                      ],
+                    ],
+                  },
+                },
+              },
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ses.amazonaws.com",
+              },
+              "Resource": {
+                "Ref": "MonitoringOpsTopicA6651D61",
+              },
+              "Sid": "1",
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Topics": [
+          {
+            "Ref": "MonitoringOpsTopicA6651D61",
+          },
+        ],
+      },
+      "Type": "AWS::SNS::TopicPolicy",
+    },
     "NotificationEngineCourtCheckDlqC4171974": {
       "DeletionPolicy": "Delete",
       "Properties": {
@@ -2368,6 +3038,233 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
       },
       "Type": "AWS::Scheduler::Schedule",
     },
+    "NotificationEngineNotifierFunction9221AF80": {
+      "DependsOn": [
+        "NotificationEngineNotifierFunctionServiceRoleDefaultPolicyBB8BF9F6",
+        "NotificationEngineNotifierFunctionServiceRoleCFD93D7A",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "8df93a1d5279ec036973803276d26b0ecba3fb968e17ce75f61493f168d665a9.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "COURT_AVAILABILITY_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesCourtAvailabilityDAB3816786AA140A",
+                "Region": "eu-west-2",
+                "StackName": "TennisProd-Stateful",
+              },
+            },
+            "NODE_OPTIONS": "--enable-source-maps",
+            "NOTIFICATION_HISTORY_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesNotificationHistory5A18C1D86DB2F10E",
+                "Region": "eu-west-2",
+                "StackName": "TennisProd-Stateful",
+              },
+            },
+            "POWERTOOLS_SERVICE_NAME": "Notifier",
+            "SENDER_ADDRESS": "alerts@mail.courtping.net",
+            "SES_CONFIGURATION_SET": {
+              "Ref": "EmailSendingConfigurationSetE11EEBF4",
+            },
+            "USER_PREFERENCES_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesUserPreferencesE5A02176E1AE886F",
+                "Region": "eu-west-2",
+                "StackName": "TennisProd-Stateful",
+              },
+            },
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "NotificationEngineNotifierLogsFEC42BA7",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "NotificationEngineNotifierFunctionServiceRoleCFD93D7A",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 30,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "NotificationEngineNotifierFunctionServiceRoleCFD93D7A": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "NotificationEngineNotifierFunctionServiceRoleDefaultPolicyBB8BF9F6": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": "dynamodb:GetItem",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesUserPreferencesE5A02176ArnF5A1676B",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisProd-Stateful",
+                },
+              },
+            },
+            {
+              "Action": "dynamodb:Query",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesCourtAvailabilityDAB38167Arn9E701D33",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisProd-Stateful",
+                },
+              },
+            },
+            {
+              "Action": [
+                "dynamodb:PutItem",
+                "dynamodb:Query",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesNotificationHistory5A18C1D8ArnB1A358E6",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisProd-Stateful",
+                },
+              },
+            },
+            {
+              "Action": "ses:SendEmail",
+              "Condition": {
+                "StringEquals": {
+                  "ses:FromAddress": "alerts@mail.courtping.net",
+                },
+              },
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:ses:eu-west-2:711801599713:identity/mail.courtping.net",
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      "arn:aws:ses:eu-west-2:711801599713:configuration-set/",
+                      {
+                        "Ref": "EmailSendingConfigurationSetE11EEBF4",
+                      },
+                    ],
+                  ],
+                },
+              ],
+            },
+            {
+              "Action": [
+                "sqs:ChangeMessageVisibility",
+                "sqs:DeleteMessage",
+                "sqs:GetQueueAttributes",
+                "sqs:GetQueueUrl",
+                "sqs:ReceiveMessage",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineUserNotificationQueueDD86FFBD",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "NotificationEngineNotifierFunctionServiceRoleDefaultPolicyBB8BF9F6",
+        "Roles": [
+          {
+            "Ref": "NotificationEngineNotifierFunctionServiceRoleCFD93D7A",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "NotificationEngineNotifierFunctionSqsEventSourceTennisProdAppNotificationEngineUserNotificationQueueBED4F5707DE2E225": {
+      "Properties": {
+        "BatchSize": 10,
+        "EventSourceArn": {
+          "Fn::GetAtt": [
+            "NotificationEngineUserNotificationQueueDD86FFBD",
+            "Arn",
+          ],
+        },
+        "FunctionName": {
+          "Ref": "NotificationEngineNotifierFunction9221AF80",
+        },
+        "FunctionResponseTypes": [
+          "ReportBatchItemFailures",
+        ],
+        "ScalingConfig": {
+          "MaximumConcurrency": 2,
+        },
+      },
+      "Type": "AWS::Lambda::EventSourceMapping",
+    },
+    "NotificationEngineNotifierLogsFEC42BA7": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
     "NotificationEngineOrchestratorFunction83206A75": {
       "DependsOn": [
         "NotificationEngineOrchestratorFunctionServiceRoleDefaultPolicyAC04CD10",
@@ -2379,7 +3276,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "ba8f35b2a0562a4d908f5f9cb380f8445f8f37f76f13a84dc95ca44628d005d0.zip",
+          "S3Key": "cc04294d59735a8055830f4c56cbb2b5ea141d099240669569b779359d2f4b02.zip",
         },
         "Environment": {
           "Variables": {
@@ -2705,12 +3602,22 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "4046a0fa5a974831b1d8bbd50f40b3aba81d641dd77491ac0324d7e686bf4a17.zip",
+          "S3Key": "3181771a4a6aac81d7035cc8c9758986bb7c69c43d616887d1b9da10b0d1f454.zip",
         },
         "Environment": {
           "Variables": {
+            "COURT_SUBSCRIPTION_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesCourtSubscriptionC9E73F907332E229",
+                "Region": "eu-west-2",
+                "StackName": "TennisProd-Stateful",
+              },
+            },
             "NODE_OPTIONS": "--enable-source-maps",
             "POWERTOOLS_SERVICE_NAME": "StreamHandler",
+            "USER_NOTIFICATION_QUEUE_URL": {
+              "Ref": "NotificationEngineUserNotificationQueueDD86FFBD",
+            },
           },
         },
         "Handler": "index.handler",
@@ -2771,6 +3678,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         "FunctionResponseTypes": [
           "ReportBatchItemFailures",
         ],
+        "MaximumBatchingWindowInSeconds": 30,
         "MaximumRecordAgeInSeconds": 3600,
         "MaximumRetryAttempts": 2,
         "ParallelizationFactor": 1,
@@ -2851,6 +3759,27 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
                 },
               },
             },
+            {
+              "Action": "dynamodb:Query",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesCourtSubscriptionC9E73F90ArnBDBC4FCF",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisProd-Stateful",
+                },
+              },
+            },
+            {
+              "Action": "sqs:SendMessage",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineUserNotificationQueueDD86FFBD",
+                  "Arn",
+                ],
+              },
+            },
           ],
           "Version": "2012-10-17",
         },
@@ -2882,7 +3811,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "5751afbfe3aeec524a9f7303b1e016275418f2137bc29f2bf3bf94536f68a967.zip",
+          "S3Key": "2e396451e6f29c53529f8d8b16b99f68777cdc8fc21ab6a51c30f2f42bbe4355.zip",
         },
         "Environment": {
           "Variables": {
@@ -3120,6 +4049,100 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
       },
       "Type": "AWS::SQS::QueuePolicy",
     },
+    "NotificationEngineUserNotificationDlqB120EB76": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true,
+      },
+      "Type": "AWS::SQS::Queue",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineUserNotificationDlqPolicyA61D6892": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sqs:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineUserNotificationDlqB120EB76",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Queues": [
+          {
+            "Ref": "NotificationEngineUserNotificationDlqB120EB76",
+          },
+        ],
+      },
+      "Type": "AWS::SQS::QueuePolicy",
+    },
+    "NotificationEngineUserNotificationQueueDD86FFBD": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "MessageRetentionPeriod": 345600,
+        "RedrivePolicy": {
+          "deadLetterTargetArn": {
+            "Fn::GetAtt": [
+              "NotificationEngineUserNotificationDlqB120EB76",
+              "Arn",
+            ],
+          },
+          "maxReceiveCount": 5,
+        },
+        "SqsManagedSseEnabled": true,
+        "VisibilityTimeout": 180,
+      },
+      "Type": "AWS::SQS::Queue",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineUserNotificationQueuePolicy74A71661": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sqs:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineUserNotificationQueueDD86FFBD",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Queues": [
+          {
+            "Ref": "NotificationEngineUserNotificationQueueDD86FFBD",
+          },
+        ],
+      },
+      "Type": "AWS::SQS::QueuePolicy",
+    },
     "NotificationEngineWorkerFunction868CD230": {
       "DependsOn": [
         "NotificationEngineWorkerFunctionServiceRoleDefaultPolicyA78E775E",
@@ -3131,7 +4154,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "6737deae1efa969f9814caf17865bf80f9fc8dda87f0a1ea081bf78c50762e93.zip",
+          "S3Key": "1ccae82f1991fab2515eb2b79f2e6c1d000a177dac70654929331139f236353d.zip",
         },
         "Environment": {
           "Variables": {
@@ -3511,7 +4534,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "6483b4b419f268a6f38c9da1d118e5c0d1c0e054fe85c38c3851db6fcc65c54c.zip",
+          "S3Key": "16677136ccfd28c8d55db8ccf287c45a8b7104595ee2c54977df83b8def7c85a.zip",
         },
         "Environment": {
           "Variables": {
@@ -3635,7 +4658,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "479c7974a41efed4dd43cbae91b45638daa8bfd37e4db2cb041a21526ed55dec.zip",
+          "S3Key": "88e3db13b7f205ce7c16d4fd4d19632d3bb1534e205a38105f79fc8dcaac410e.zip",
         },
         "Environment": {
           "Variables": {
@@ -3828,7 +4851,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "2e47923e00fedb78c96b3f2c0d452f35954fb91e4d12bd83677f07baa2707c26.zip",
+          "S3Key": "4eb0901737fa812c577a4eff1593fa54cda87939101809af7c5de57cc6de267a.zip",
         },
         "Environment": {
           "Variables": {
@@ -4234,6 +5257,134 @@ exports[`R8.4 stack template snapshots TennisProd-Stateful 1`] = `
         },
       },
       "Type": "AWS::DynamoDB::GlobalTable",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "SendingDomainDmarc44EBED00": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "HostedZoneId": "Z06216701Z8B7HOAH2L28",
+        "Name": "_dmarc.mail.courtping.net.",
+        "ResourceRecords": [
+          ""v=DMARC1; p=none"",
+        ],
+        "TTL": "1800",
+        "Type": "TXT",
+      },
+      "Type": "AWS::Route53::RecordSet",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "SendingDomainIdentity93CB5B91": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "DkimSigningAttributes": {
+          "NextSigningKeyLength": "RSA_2048_BIT",
+        },
+        "EmailIdentity": "mail.courtping.net",
+        "MailFromAttributes": {
+          "MailFromDomain": "bounce.mail.courtping.net",
+        },
+      },
+      "Type": "AWS::SES::EmailIdentity",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "SendingDomainIdentityDkimDnsToken14BCC0232": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "HostedZoneId": "Z06216701Z8B7HOAH2L28",
+        "Name": {
+          "Fn::GetAtt": [
+            "SendingDomainIdentity93CB5B91",
+            "DkimDNSTokenName1",
+          ],
+        },
+        "ResourceRecords": [
+          {
+            "Fn::GetAtt": [
+              "SendingDomainIdentity93CB5B91",
+              "DkimDNSTokenValue1",
+            ],
+          },
+        ],
+        "TTL": "1800",
+        "Type": "CNAME",
+      },
+      "Type": "AWS::Route53::RecordSet",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "SendingDomainIdentityDkimDnsToken2CA317E9E": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "HostedZoneId": "Z06216701Z8B7HOAH2L28",
+        "Name": {
+          "Fn::GetAtt": [
+            "SendingDomainIdentity93CB5B91",
+            "DkimDNSTokenName2",
+          ],
+        },
+        "ResourceRecords": [
+          {
+            "Fn::GetAtt": [
+              "SendingDomainIdentity93CB5B91",
+              "DkimDNSTokenValue2",
+            ],
+          },
+        ],
+        "TTL": "1800",
+        "Type": "CNAME",
+      },
+      "Type": "AWS::Route53::RecordSet",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "SendingDomainIdentityDkimDnsToken3D2131C9F": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "HostedZoneId": "Z06216701Z8B7HOAH2L28",
+        "Name": {
+          "Fn::GetAtt": [
+            "SendingDomainIdentity93CB5B91",
+            "DkimDNSTokenName3",
+          ],
+        },
+        "ResourceRecords": [
+          {
+            "Fn::GetAtt": [
+              "SendingDomainIdentity93CB5B91",
+              "DkimDNSTokenValue3",
+            ],
+          },
+        ],
+        "TTL": "1800",
+        "Type": "CNAME",
+      },
+      "Type": "AWS::Route53::RecordSet",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "SendingDomainIdentityMailFromMxRecord934E15A3": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "HostedZoneId": "Z06216701Z8B7HOAH2L28",
+        "Name": "bounce.mail.courtping.net.",
+        "ResourceRecords": [
+          "10 feedback-smtp.eu-west-2.amazonses.com",
+        ],
+        "TTL": "1800",
+        "Type": "MX",
+      },
+      "Type": "AWS::Route53::RecordSet",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "SendingDomainIdentityMailFromTxtRecord234B7E7B": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "HostedZoneId": "Z06216701Z8B7HOAH2L28",
+        "Name": "bounce.mail.courtping.net.",
+        "ResourceRecords": [
+          ""v=spf1 include:amazonses.com ~all"",
+        ],
+        "TTL": "1800",
+        "Type": "TXT",
+      },
+      "Type": "AWS::Route53::RecordSet",
       "UpdateReplacePolicy": "Retain",
     },
     "UserAuthSpaClient6594F4F7": {

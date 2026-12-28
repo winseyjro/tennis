@@ -37,10 +37,26 @@ interface ConfigCase {
 }
 
 // Expected values below come from `retainData` and `adminPasswordAuth` only; the stage names are deliberately mixed.
+// S06 added hostedZone, sesIdentity, senderAddress and opsEmail; UserAuth reads none (mechanical, S06 R15.10, D40).
+const S06 = {
+  hostedZone: { hostedZoneId: "Z0AUTHTEST", zoneName: "auth-test.test" },
+  sesIdentity: "mail.auth-test.test",
+  senderAddress: "notify@mail.auth-test.test",
+  opsEmail: null,
+  sandboxRecipients: [],
+} as const;
 const CONFIGS: readonly ConfigCase[] = [
   {
     name: "prod, retainData true, adminPasswordAuth false",
-    config: { stage: "prod", env: ENV, alarms: true, retainData: true, siteOrigins: [], adminPasswordAuth: false },
+    config: {
+      stage: "prod",
+      env: ENV,
+      alarms: true,
+      retainData: true,
+      siteOrigins: [],
+      adminPasswordAuth: false,
+      ...S06,
+    },
   },
   {
     name: "dev, retainData false, adminPasswordAuth true",
@@ -51,11 +67,20 @@ const CONFIGS: readonly ConfigCase[] = [
       retainData: false,
       siteOrigins: ["http://localhost:5173"],
       adminPasswordAuth: true,
+      ...S06,
     },
   },
   {
     name: "prod, retainData false, adminPasswordAuth true",
-    config: { stage: "prod", env: ENV, alarms: true, retainData: false, siteOrigins: [], adminPasswordAuth: true },
+    config: {
+      stage: "prod",
+      env: ENV,
+      alarms: true,
+      retainData: false,
+      siteOrigins: [],
+      adminPasswordAuth: true,
+      ...S06,
+    },
   },
   {
     name: "dev, retainData true, adminPasswordAuth false",
@@ -66,6 +91,7 @@ const CONFIGS: readonly ConfigCase[] = [
       retainData: true,
       siteOrigins: ["http://localhost:5173"],
       adminPasswordAuth: false,
+      ...S06,
     },
   },
 ];
