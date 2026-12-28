@@ -187,14 +187,39 @@ interface ConfigCase {
   readonly config: StageConfig;
 }
 
+// S06 added hostedZone, sesIdentity, senderAddress and opsEmail; PreferencesApi reads none (mechanical, S06 R15.10,
+// D40). The real StatefulStack in each build uses them for its SendingDomain.
+const S06 = {
+  hostedZone: { hostedZoneId: "Z0APITEST", zoneName: "api-test.test" },
+  sesIdentity: "mail.api-test.test",
+  senderAddress: "notify@mail.api-test.test",
+  opsEmail: null,
+  sandboxRecipients: [],
+} as const;
 const CONFIGS: readonly ConfigCase[] = [
   {
     name: "the dev site origin",
-    config: { stage: "prod", env: ENV, alarms: false, retainData: false, siteOrigins: [DEV_ORIGIN], adminPasswordAuth: true },
+    config: {
+      stage: "prod",
+      env: ENV,
+      alarms: false,
+      retainData: false,
+      siteOrigins: [DEV_ORIGIN],
+      adminPasswordAuth: true,
+      ...S06,
+    },
   },
   {
     name: "no site origin",
-    config: { stage: "dev", env: ENV, alarms: false, retainData: false, siteOrigins: [], adminPasswordAuth: false },
+    config: {
+      stage: "dev",
+      env: ENV,
+      alarms: false,
+      retainData: false,
+      siteOrigins: [],
+      adminPasswordAuth: false,
+      ...S06,
+    },
   },
 ];
 

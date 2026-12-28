@@ -131,3 +131,84 @@ describe.each<[string, string, string, string]>([
     for (const other of Object.values(EVERY_VARIABLE)) expect(message).not.toContain(other);
   });
 });
+
+// The S06 schemas are looked up by name with s07Schema for the same reason: before they exist only these cases fail.
+const USER_NOTIFICATION_QUEUE_URL: string =
+  "https://sqs.eu-west-2.amazonaws.com/123456789012/TennisDev-App-UserNotificationQueue";
+const SENDER_ADDRESS: string = "courts@example.com";
+const CONFIGURATION_SET: string = "TennisDev-App-EmailSending-ConfigurationSet";
+
+// EVERY_VARIABLE plus the variables only S06 functions read.
+const S06_EVERY_VARIABLE: NodeJS.ProcessEnv = {
+  ...EVERY_VARIABLE,
+  USER_NOTIFICATION_QUEUE_URL,
+  SENDER_ADDRESS,
+  SES_CONFIGURATION_SET: CONFIGURATION_SET,
+};
+
+describe.each<[string, string, Readonly<Record<string, string>>]>([
+  [
+    "R11.7",
+    "StreamHandlerEnv",
+    { COURT_SUBSCRIPTION_TABLE: SUBSCRIPTION_TABLE, USER_NOTIFICATION_QUEUE_URL },
+  ],
+  [
+    "R8.4",
+    "NotifierEnv",
+    {
+      USER_PREFERENCES_TABLE: PREFERENCES_TABLE,
+      COURT_AVAILABILITY_TABLE: TABLE_NAME,
+      NOTIFICATION_HISTORY_TABLE: NOTIFICATIONS_TABLE,
+      SENDER_ADDRESS,
+      SES_CONFIGURATION_SET: CONFIGURATION_SET,
+    },
+  ],
+])("S06 %s %s", (_requirement: string, schemaName: string, own: Readonly<Record<string, string>>) => {
+  /** The error thrown for S06_EVERY_VARIABLE with `variable` replaced, or removed when `value` is undefined. */
+  function errorWith(variable: string, value: string | undefined): unknown {
+    const env: NodeJS.ProcessEnv = { ...S06_EVERY_VARIABLE };
+    if (value === undefined) delete env[variable];
+    else env[variable] = value;
+    return thrownBy(() => loadEnv(s07Schema(schemaName), env));
+  }
+
+  /** Asserts a ValidationError that names `variable` and holds no environment value. */
+  function expectNamesOnly(error: unknown, variable: string): void {
+    expect(error).toBeInstanceOf(ValidationError);
+    const message: string = (error as ValidationError).message;
+    expect(message).toContain(variable);
+    for (const value of Object.values(S06_EVERY_VARIABLE)) expect(message).not.toContain(value);
+  }
+
+  it(`returns exactly ${Object.keys(own).join(", ")}`, () => {
+    expect(loadEnv(s07Schema(schemaName), S06_EVERY_VARIABLE)).toEqual(own);
+  });
+
+  it("requires no other variable", () => {
+    expect(loadEnv(s07Schema(schemaName), { ...own })).toEqual(own);
+  });
+
+  it.each(
+    Object.keys(own).flatMap((variable: string) => [
+      { variable, state: "missing", value: undefined },
+      { variable, state: "empty", value: "" },
+    ]),
+  )(
+    "throws a ValidationError naming $variable, and no value, when it is $state",
+    ({ variable, value }: { variable: string; value: string | undefined }) => {
+      expectNamesOnly(errorWith(variable, value), variable);
+    },
+  );
+});
+
+describe("S06 R8.4 NotifierEnv SENDER_ADDRESS", () => {
+  it("throws a ValidationError naming SENDER_ADDRESS, and no value, when it is not-an-address", () => {
+    const env: NodeJS.ProcessEnv = { ...S06_EVERY_VARIABLE, SENDER_ADDRESS: "not-an-address" };
+    const error: unknown = thrownBy(() => loadEnv(s07Schema("NotifierEnv"), env));
+    expect(error).toBeInstanceOf(ValidationError);
+    const message: string = (error as ValidationError).message;
+    expect(message).toContain("SENDER_ADDRESS");
+    expect(message).not.toContain("not-an-address");
+    for (const value of Object.values(S06_EVERY_VARIABLE)) expect(message).not.toContain(value);
+  });
+});

@@ -8,6 +8,10 @@
 > worker `dynamodb:UpdateItem`, and deployed to dev (§5, §6.4, §7, §10). S07 (`07-auth-and-preferences-api`) added
 > the user pool and SPA client to `StatefulStack` (§6.2), the HTTP API with its three functions to `AppStack` (§6.3),
 > and subscription-sync with its failure queue to `NotificationEngine` (§6.4, §7), and deployed them to dev (§10).
+> S06 (`06-matching-and-notification`) added each stage's SES identity and its DNS records on `courtping.net`
+> (`SendingDomain`) to `StatefulStack` (§2, §6.5), the ops topic (`Monitoring`, §6.7) and `EmailSending` (§6.5) to
+> `AppStack`, and the user-notification queues, the notifier and the stream handler's subscriber step to
+> `NotificationEngine` (§6.4, §7, §8), and deployed them to dev (§10).
 > Each section marks what is built; everything else is still the proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where),
@@ -27,7 +31,7 @@ when the code is written.
 | Area | Decision |
 |---|---|
 | CDK version | `aws-cdk-lib ^2.279`. The CLI `aws-cdk` is pinned exactly (2.1152.x); it's now versioned separately from the library. The current 2.172 is missing props this plan needs. |
-| Stacks | `StatefulStack` (Cognito, DynamoDB) and `AppStack` (everything else) per stage, plus an `AccountStack` deployed once (budget) |
+| Stacks | `StatefulStack` (Cognito, DynamoDB, the SES identity and its DNS records) and `AppStack` (everything else) per stage, plus an `AccountStack` deployed once (budget) |
 | Cross-stack references | Typed stack props, one direction only (Stateful → App), weak references by default (`@aws-cdk/core:defaultCrossStackReferences: "weak"`) |
 | Physical names | None hard-coded. Generated names reach Lambdas through environment variables. |
 | Stateful protection | Termination protection on `StatefulStack`. `deletionProtection: true` and `RETAIN` on every table and the user pool. Tests lock their logical IDs. |
@@ -38,7 +42,7 @@ when the code is written.
 | Stream consumers | Source filter, bounded retries and record age, bisect on error, partial batch responses, SQS on-failure destination, iterator-age alarms |
 | Auth | Cognito user pool on the Essentials plan (10,000 monthly active users free), email sign-in, an SPA client with no secret using SRP, token rotation and revocation, no `ALLOW_REFRESH_TOKEN_AUTH`. Dev's client also allows admin password auth, so the CLI can get a token (§6.2). |
 | API | `HttpApi` L2, Cognito user-pool authorizer tied to the SPA client, explicit `$default` stage throttled to 2 requests a second (burst 10) with JSON access logs, CORS only for the stage's listed origins (§6.3) |
-| Email | Import the existing SES identity, one configuration set, bounce and complaint events to the ops topic, `ses:SendEmail` scoped to the identity, configuration set and sender address |
+| Email | Each stage's own SES domain identity on `courtping.net` (`mail.courtping.net`, `mail.dev.courtping.net`), created with its Easy DKIM, MAIL FROM and DMARC records by the Stateful stack; one configuration set, bounce and complaint events to the ops topic, `ses:SendEmail` scoped to the identity, configuration set and sender address (plus dev's sandbox recipients) (§6.5) |
 | Region and hosting plan | `eu-west-2` (London) for everything except the CloudFront web ACL (us-east-1). CloudFront on the Free flat-rate plan. |
 | Hosting | Private S3 bucket + CloudFront with origin access control (OAC), a CloudFront Function for SPA routes, `config.json` written at deploy time |
 | Monitoring | 12 alarm metrics, 10 of them in the free tier, sent to one SNS email topic. The orchestrator gets a heartbeat alarm. |
@@ -57,7 +61,7 @@ flowchart TB
             BUD["AWS Budget + email alerts"]
         end
         subgraph PROD["Stage: prod"]
-            SP["TennisProd-Stateful<br/>terminationProtection: true<br/>UserAuth, DataTables"]
+            SP["TennisProd-Stateful<br/>terminationProtection: true<br/>DataTables, UserAuth, SendingDomain"]
             AP["TennisProd-App<br/>NotificationEngine, PreferencesApi,<br/>EmailSending, WebHosting, Monitoring"]
             SP -- "typed props<br/>(tables, userPool, client)" --> AP
         end
@@ -118,6 +122,15 @@ There are no `CfnOutput`s for the pool, client or API IDs (S07 design D24). The 
 `app.test.ts` checks that every App reference names its own stage's Stateful stack and that no template uses
 `Fn::ImportValue`.
 
+**As built (S06).** `StatefulStack` creates `SendingDomain` after `UserAuth` (construct ID `SendingDomain`, which is
+part of its resources' logical IDs). It holds the stage's SES domain identity and its six DNS records in the
+`courtping.net` hosted zone (§6.5), so an App redeploy or destroy never resets the identity's DKIM tokens,
+verification or sending reputation (S06 design D36). Each Stateful stack went from 7 to 14 resources, with no new
+parameter or output: the records name the zone by its ID, and `EmailSending` in the App stack imports the identity
+by its config name, not by reference (S06 D35). `AppStack` creates `Monitoring` and `EmailSending` before
+`NotificationEngine`, which takes `email` (the `SesSending` interface, §6.5) and `notificationHistory` as new props.
+The S06 code reads only Stateful outputs that S02 and S07 already publish.
+
 **Environments.** Each stage has `env: { account, region }` written explicitly in `infrastructure/lib/config.ts`.
 Using `CDK_DEFAULT_*` makes the synthesised template depend on whoever runs it, which CDK guidance says not to do for
 production. Only `bin/app.ts` imports config values and passes them to `buildApp()` in `lib/app.ts`; files under
@@ -132,22 +145,26 @@ Every stack is tagged `Project=tennis-notifier`, `ManagedBy=cdk` and `Stage=prod
 (with `@aws-cdk/core:explicitStackTags`, `Tags.of(stack)` doesn't produce stack-level tags).
 
 ```ts
-// infrastructure/lib/config.ts (illustrative)
+// infrastructure/lib/config.ts (as built in S06, comments shortened)
 export interface StageConfig {
   readonly stage: "prod" | "dev";
   readonly env: { readonly account: string; readonly region: string };
-  readonly senderAddress: string;          // e.g. alerts@winseyjro.uk
-  readonly sesIdentity: string;            // winseyjro.uk, already verified in `region`
-  readonly opsEmail: string;               // alarm + budget notifications
   readonly alarms: boolean;
   readonly retainData: boolean;            // RETAIN + deletionProtection when true
   readonly siteOrigins: readonly string[]; // CORS allow-list (CloudFront URL, localhost in dev)
   readonly adminPasswordAuth: boolean;     // dev only: lets the CLI get a token (§6.2)
+  readonly senderAddress: string;          // From address of every notification email, in the sesIdentity domain
+  readonly sesIdentity: string;            // the stage's SES domain identity, created by SendingDomain
+  readonly opsEmail: string | null;        // subscribed to the ops topic; null until its owner supplies one
+  readonly hostedZone: { readonly hostedZoneId: string; readonly zoneName: string }; // HOSTED_ZONE in both stages
+  readonly sandboxRecipients: readonly string[]; // SES sandbox recipients the send grant must also name
 }
+export const HOSTED_ZONE = { hostedZoneId: "Z06216701Z8B7HOAH2L28", zoneName: "courtping.net" } as const;
 ```
 
 The built `StageConfig` holds `stage`, `env`, `alarms` and `retainData`, plus `siteOrigins` and `adminPasswordAuth`
-since S07. Each later field is added by the spec that first uses it.
+since S07, and `senderAddress`, `sesIdentity`, `opsEmail`, `hostedZone` and `sandboxRecipients` since S06. Each later
+field is added by the spec that first uses it.
 
 | Stage | `siteOrigins` | `adminPasswordAuth` |
 |---|---|---|
@@ -158,6 +175,41 @@ since S07. Each later field is added by the spec that first uses it.
 there is no prod site yet; S09 adds the CloudFront URL, which turns CORS on in prod (§6.3). Both are flags that the
 constructs read instead of the stage name, like `alarms` and `retainData`. `app.test.ts` swaps their values between
 the stages, so a value read from the wrong stage, or hard-coded in `lib/`, fails a test.
+
+The S06 fields (S06 design D5, D6, D40, D41):
+
+| Stage | `senderAddress` | `sesIdentity` | `opsEmail` | `hostedZone` | `sandboxRecipients` |
+|---|---|---|---|---|---|
+| prod | `alerts@mail.courtping.net` | `mail.courtping.net` | `null` until S11 | `HOSTED_ZONE` | `[]` |
+| dev | `alerts@mail.dev.courtping.net` | `mail.dev.courtping.net` | `winseyjro@googlemail.com` (given in S06 task 15.2) | `HOSTED_ZONE` | `["winseyjro@googlemail.com"]` |
+
+- **`HOSTED_ZONE`** is `{ hostedZoneId: "Z06216701Z8B7HOAH2L28", zoneName: "courtping.net" }`, the public zone that
+  the user's Route 53 registration of `courtping.net` created on 2026-12-28. It is committed by value, as
+  `ACCOUNT_ID` is: a zone ID isn't secret, and a fixed ID keeps synthesis free of lookups. The zone stays outside
+  CloudFormation; `SendingDomain` imports it with `fromPublicHostedZoneAttributes` and only adds records (S06 D38). Both
+  stages set `hostedZone: HOSTED_ZONE`, the way both set `env` from `ACCOUNT_ID`, so `SendingDomain` reads
+  `props.config.hostedZone` and `lib/` keeps its type-only import of `config.ts` (S06 D40). If the zone is ever recreated,
+  its ID changes and `HOSTED_ZONE` must follow.
+- **The `courtping.net` name plan (S06 Q11).** Each stage sends from its own mail subdomain, so dev's sending
+  reputation and DMARC policy stay apart from prod's, and the apex stays free for the website:
+
+  | Name | Use | Built by |
+  |---|---|---|
+  | `courtping.net` | prod website | S09 (§6.6); no record yet |
+  | `dev.courtping.net` | dev website | S09 (§6.6); no record yet |
+  | `mail.courtping.net` | prod SES identity, MAIL FROM `bounce.mail.courtping.net` | S06, in `TennisProd-Stateful`; created by the first prod deploy (S11) |
+  | `mail.dev.courtping.net` | dev SES identity, MAIL FROM `bounce.mail.dev.courtping.net` | S06, in `TennisDev-Stateful`; deployed and verified (§10) |
+
+- **`opsEmail`** may be `null`, and a `null` stage gets the ops topic with no subscription, so no placeholder address
+  is ever committed. A config test rejects empty, malformed and reserved-domain values, and a second one fails while
+  dev's is `null`, which kept the dev deploy from running without an address (S06 D30).
+- **`sandboxRecipients`** lists the verified addresses that the notifier's send grant also names while the account is
+  in the SES sandbox (§6.5, §7). S11 empties dev's list after production access.
+- **Config tests** check that `senderAddress` is in its `sesIdentity` domain, that each `sesIdentity` is a subdomain of
+  the zone, and that the two stages' identities differ. A source scan checks that no file under `infrastructure/lib/`
+  other than `config.ts`, and none under `backend/src/`, holds a stage's `sesIdentity`, the zone name or the legacy
+  `winseyjro.uk`. `app.test.ts`' variant stages give each stage its own zone, identity, sender and recipients, so a
+  value hard-coded in `lib/` fails a test.
 
 **Physical names.** Nothing is hard-coded (`tableName`, `queueName`, `functionName`, `ruleName`). A fixed name stops a
 stack being deployed twice in one account, and stops CloudFormation replacing a resource when an immutable property
@@ -179,6 +231,7 @@ environment variables set from `table.tableName` and `queue.queueUrl`.
 | CourtSubscription | RETAIN | true | off | Can be rebuilt from UserPreferences, but rebuilding is a chore |
 | NotificationHistory | RETAIN | true | off | 90-day log. Losing it at worst sends each user one repeat email, so PITR stays off (DATA_MODEL.md §8 Q3, answered in S04). |
 | CourtAvailability | RETAIN | true | off | Rebuilt by the next poll. Kept anyway, because recreating it changes the stream ARN and orphans the event source mapping. |
+| SES identity and its six DNS records (`SendingDomain`, S06) | RETAIN | n/a | n/a | A new identity means new DKIM tokens, another verification wait and a reset sending reputation |
 | Log groups | DESTROY | n/a | n/a | Retention-limited anyway |
 | Web bucket | DESTROY + `autoDeleteObjects` | n/a | n/a | Rebuilt from git on every deploy |
 | Queues, topics, schedules | default (DESTROY) | n/a | n/a | No durable state |
@@ -186,7 +239,10 @@ environment variables set from `table.tableName` and `queue.queueUrl`.
 In the dev stage (`retainData: false`), every row uses DESTROY with no deletion protection. The four table rows are
 built: CourtAvailability in S02, the other three in S04. The user pool row is built too (S07): `UserAuth` keys the
 pool's `removalPolicy` and `DeletionProtection` off `retainData` in the same way, and `UserAuth.test.ts` checks all
-four `retainData`/stage combinations. The SPA client has no retention policy in either stage, so CloudFormation's
+four `retainData`/stage combinations. The SES row is built too (S06): `SendingDomain` applies the policy from
+`retainData` to all seven of its resources with `RemovalPolicies.of(this)`, which also reaches the records
+`EmailIdentity` creates as L1 children, so prod has `Retain`/`Retain` on each and dev `Delete`/`Delete`. A
+`cdk destroy TennisDev-Stateful` therefore deletes the dev identity, and the next deploy waits for verification again. The SPA client has no retention policy in either stage, so CloudFormation's
 default (delete) applies. Losing it loses no data, only the client ID, which the authorizer's audience and the SPA's
 config would then have to follow; its logical ID is locked like the pool's, so it is never replaced by accident. `DataTables` keys `removalPolicy` and `deletionProtection`
 off `retainData`, not the stage name, and `DataTables.test.ts` checks all four `retainData`/stage combinations for
@@ -220,20 +276,21 @@ infrastructure/
 ├── bin/app.ts                         # the only importer of config values; calls buildApp(new App(), stages)
 ├── lib/
 │   ├── app.ts                         # buildApp(): creates the stacks, applies tags, RequireRetention and cdk-nag
-│   ├── config.ts                      # StageConfig per stage (§2)
+│   ├── config.ts                      # StageConfig per stage and HOSTED_ZONE (§2)
 │   ├── stacks/
-│   │   ├── StatefulStack.ts           # UserAuth + DataTables
+│   │   ├── StatefulStack.ts           # DataTables, UserAuth, SendingDomain
 │   │   ├── AppStack.ts                # NotificationEngine, PreferencesApi, EmailSending, WebHosting, Monitoring
 │   │   └── AccountStack.ts            # CostGuardrails
 │   ├── constructs/
 │   │   ├── TennisFunction.ts          # shared Lambda defaults (§5)
 │   │   ├── DataTables.ts              # four TableV2s (§6.1); S02 built CourtAvailability, S04 the other three
 │   │   ├── UserAuth.ts                # user pool + SPA client (§6.2); built in S07
+│   │   ├── SendingDomain.ts           # SES domain identity, DKIM, MAIL FROM and DMARC records (§6.5); built in S06
 │   │   ├── PreferencesApi.ts          # HttpApi, authorizer, stage, three API functions (§6.3); built in S07
-│   │   ├── NotificationEngine.ts      # schedules, queues, five engine functions, event sources (§6.4); S02 built the polling path, S07 subscription-sync
-│   │   ├── EmailSending.ts            # identity import, configuration set, grantSend() helper (§6.5)
+│   │   ├── NotificationEngine.ts      # schedules, queues, five engine functions, event sources (§6.4); S02 built the polling path, S07 subscription-sync, S06 the notifier
+│   │   ├── EmailSending.ts            # identity import, configuration set, grantSend() helper (§6.5); built in S06
 │   │   ├── WebHosting.ts              # bucket, distribution, routing function, deployment (§6.6)
-│   │   ├── Monitoring.ts              # ops topic + alarms (§6.7)
+│   │   ├── Monitoring.ts              # ops topic (S06) + alarms (S08) (§6.7)
 │   │   └── CostGuardrails.ts          # CfnBudget (§6.8)
 │   └── aspects/
 │       └── RequireRetention.ts        # synth fails on a log group without retention or a table without RETAIN in prod
@@ -247,8 +304,11 @@ queues, the orchestrator, worker and stream-handler) to `AppStack`; `AccountStac
 UserPreferences, CourtSubscription and NotificationHistory to `DataTables`. S05 added the second schedule,
 `ReleaseWindow`, to `NotificationEngine`. S07 added `UserAuth` to `StatefulStack` after `DataTables`,
 `PreferencesApi` to `AppStack` after `NotificationEngine`, and subscription-sync to `NotificationEngine` after its
-schedules. Each was added after the existing constructs, so no existing construct ID or logical ID moved. The other
-constructs arrive with the specs that use them.
+schedules. S06 added `SendingDomain` to `StatefulStack` after `UserAuth`, `Monitoring` (the ops topic only) and
+`EmailSending` to `AppStack` before `NotificationEngine` (which needs `email` at construction), and the
+user-notification queues and the notifier to `NotificationEngine` after subscription-sync. Each was added after the
+existing constructs, or at a new construct path, so no existing construct ID or logical ID moved: logical IDs come
+from construct paths, not creation order. The other constructs arrive with the specs that use them.
 
 Each construct takes its dependencies as typed, readonly props and exposes only what other constructs need, for
 example `DataTables.userPreferences: ITableV2` and `EmailSending.grantSend(fn)`. Function permissions are granted
@@ -383,7 +443,8 @@ No table sets `tableName`.
 - **Wired in S07:** the three S04 tables now have readers and writers. get-preferences reads UserPreferences and
   put-preferences writes it (§6.3), list-notifications reads NotificationHistory (§6.3), and subscription-sync reads
   the UserPreferences stream and reconciles CourtSubscription (§6.4). Each holds only the actions its access patterns
-  need (§7). S06 adds the notifier's and stream-handler's grants on them.
+  need (§7). S06 added the notifier's grants on UserPreferences, CourtAvailability and NotificationHistory and the
+  stream handler's `Query` on CourtSubscription (§7).
 
 ### 6.2 UserAuth (StatefulStack)
 
@@ -623,9 +684,9 @@ timeout, and AWS recommends 6×. DLQ retention must be longer than the source qu
 original enqueue time when it moves to the DLQ.
 
 **As built (S02, S05).** `CourtCheckQueue` (with `CourtCheckDlq`), `ScheduleDlq` and `StreamHandlerFailures` exist
-with the values in the table. S07 added the second stream on-failure queue, `SyncFailures` (below); the
-user-notification queue arrives in S06. Each of the five has SSE-SQS and exactly one queue policy, the TLS-only deny
-that `enforceSSL` adds. S05 changed only the court-check
+with the values in the table. S07 added the second stream on-failure queue, `SyncFailures` (below), and S06 the
+user-notification row, `UserNotificationQueue` with `UserNotificationDlq` (below). Each of the seven has SSE-SQS and
+exactly one queue policy, the TLS-only deny that `enforceSSL` adds. S05 changed only the court-check
 row: the worker timeout from 180 s to 30 s, and the visibility timeout from 1,080 s to 180 s. `maxReceiveCount` 5,
 the 1-hour retention and the DLQ's 14 days are unchanged.
 
@@ -656,9 +717,9 @@ the worker's `court check failed` error logs and as a message in `CourtCheckDlq`
 | Function | `SqsEventSource` props | Handler |
 |---|---|---|
 | worker | `batchSize: 1`, `reportBatchItemFailures: true`, `maxConcurrency: 2` | Powertools `BatchProcessor(EventType.SQS)`. `maxConcurrency` limits the load on the booking APIs and caps cost without reserved concurrency. |
-| notifier | `batchSize: 10`, `reportBatchItemFailures: true`, `maxConcurrency: 2` | `processInParallel: false` while SES is in the sandbox, which allows 1 email per second |
+| notifier | `batchSize: 10`, `reportBatchItemFailures: true`, `maxConcurrency: 2`, no batching window | Powertools `BatchProcessor(EventType.SQS)` with `processInParallel: false`, so a second message for the same user sees the first one's NotificationHistory write. Sends start at least 1,000 ms apart in each execution environment, under the sandbox's 1 email a second (S06 D7, D16). |
 
-The worker row is built (S02) and unchanged in S05. Its handler also passes `processInParallel: false`, so a batch
+The worker row is built (S02) and unchanged in S05. The notifier row is built (S06, below). Its handler also passes `processInParallel: false`, so a batch
 larger than 1 would still check courts one after another. Since S05 each check sends its 7 Better requests at once, so
 `maxConcurrency: 2` allows up to 14 requests in flight against Better, where S02 had at most 2.
 
@@ -694,6 +755,7 @@ to be captured.
 | `maxRecordAge` | 1 hour | 24 hours |
 | `parallelizationFactor` | 1 | 1 (keeps per-user ordering) |
 | `onFailure` | `new SqsDlq(streamHandlerFailures)` | `new SqsDlq(syncFailures)` |
+| `maxBatchingWindow` | 30 s (S06). The worker checks 2 courts at a time, so one run's writes usually land in one batch and a user is queued once per run. | not set |
 
 `retryAttempts` and `maxRecordAge` both default to −1, meaning unlimited. Left like that, one bad record blocks its
 shard until the 24-hour stream retention expires, and then it's lost silently. An SQS on-failure destination receives
@@ -702,7 +764,7 @@ back from the stream within 24 hours. An S3 failure destination keeps the full p
 (`S3OnFailureDestination` in `aws-lambda-event-sources`, §12 item 6), but subscription-sync doesn't use it (below).
 
 The stream-handler column is built (S02) exactly as listed, on the CourtAvailability stream, with
-`StreamHandlerFailures` as the on-failure queue. The mapping starts at `LATEST` when it is enabled, a minute or so
+`StreamHandlerFailures` as the on-failure queue; S06 added the batching window (below). The mapping starts at `LATEST` when it is enabled, a minute or so
 after the deploy, so take deploy evidence from a scheduled run that starts after the deploy finished.
 
 **As built (S07): the subscription-sync column.** The column is built exactly as listed, on the UserPreferences
@@ -741,6 +803,41 @@ environment variable, created after the schedules so every S05 logical ID stays 
   none was expected.
 - **Latency in dev:** a save's subscription rows were in place about 4 s after the PUT (§10, S07 deploy notes).
 
+**As built (S06): the notification path.** The stream handler now looks up the subscribers of every slot a batch
+opens (AP-04) and queues each user once on `UserNotificationQueue`; the notifier reads each message, emails the user
+their matching open slots and records the email (AP-05 to AP-08). S06 created the new resources after the
+subscription-sync block, so every S05 and S07 logical ID stayed where it was. Each App stack went from 60 to 73
+resources (dev 74, with the ops subscription, §6.7).
+
+| Resource | Logical ID (both App stacks) | Settings |
+|---|---|---|
+| `UserNotificationQueue` | `NotificationEngineUserNotificationQueueDD86FFBD` | visibility 180 s (6 × the notifier's 30 s), retention 4 days (345,600 s), redrive to `UserNotificationDlq` after 5 receives, SSE-SQS, TLS-only policy `NotificationEngineUserNotificationQueuePolicy74A71661` |
+| `UserNotificationDlq` | `NotificationEngineUserNotificationDlqB120EB76` | retention 14 days, SSE-SQS, TLS-only policy `NotificationEngineUserNotificationDlqPolicyA61D6892`, no consumer |
+| Notifier function | `NotificationEngineNotifierFunction9221AF80` | `TennisFunction`, 30 s, 256 MB; `USER_PREFERENCES_TABLE`, `COURT_AVAILABILITY_TABLE`, `NOTIFICATION_HISTORY_TABLE`, `SENDER_ADDRESS`, `SES_CONFIGURATION_SET` |
+| Notifier log group | `NotificationEngineNotifierLogsFEC42BA7` | 1 month, DESTROY, like every `TennisFunction` group |
+| Notifier mapping | `NotificationEngineNotifierFunctionSqsEventSource<stack name>NotificationEngineUserNotificationQueue<hash>` (dev `…09C67272C6269F54`, prod `…BED4F5707DE2E225`) | `BatchSize` 10, `ReportBatchItemFailures`, `MaximumConcurrency` 2, no batching window |
+
+- **Stream handler.** `NotificationEngineStreamHandlerFunctionBC2EBAD3` keeps its construct ID and 10 s timeout, and
+  gains `COURT_SUBSCRIPTION_TABLE` (the Stateful output `PublishOutputRefDataTablesCourtSubscriptionC9E73F907332E229`)
+  and `USER_NOTIFICATION_QUEUE_URL` (`Ref` of the queue). Its mapping
+  (`NotificationEngineStreamHandlerFunctionDynamoDBEventSource<stack name>DataTablesCourtAvailability<hash>`, dev
+  `…76D49D087BBAC293`) gained `MaximumBatchingWindowInSeconds` 30 and was updated in place, so it kept its shard
+  position. When AP-04 or the enqueue fails, every decoded record in the batch fails, and bisect narrows the retry; a
+  user queued twice is skipped by the notifier's AP-07 check (S06 D15).
+- **The batching window (S06 Q4).** It adds up to 30 s before the stream handler runs and costs nothing. It doesn't
+  remove every duplicate: a retried stream batch, a court checked more than 30 s after the first write, or records on
+  different shards can still split a run, and two notifier invocations can then both read "no email yet" and both
+  send. Expect at most an occasional second email.
+- **A message that fails every time** is received at about 0, 3, 6, 9 and 12 minutes and moved to
+  `UserNotificationDlq` at about 15 minutes, well inside the 4-day retention. The notifier has no stale-age skip.
+  Every send failure, including a permanent SES rejection, takes this path (R6.8); S11 is to treat permanent
+  rejections as a recorded failure instead (§11). The path worked in dev for a real SES rejection (§10, S06 deploy
+  notes).
+- **Pacing and the sandbox.** `PacedEmailSender` starts each send at least 1,000 ms after the previous one in the same
+  execution environment, so a batch of 10 takes about 10 s, inside the 30 s timeout. With `maxConcurrency` 2, two
+  environments can still send in the same second; SES then throttles, the SDK's standard retry tries again, and if
+  that fails SQS retries the record.
+
 **Worker cost flag (recomputed in S05, estimate).** Worker duration is the biggest variable cost. These figures are
 an **estimate, not a measurement**: the S05 dev evidence that would measure the worker's `AWS/Lambda` `Duration`
 Maximums over a release window (S05 task 9.4) hasn't been collected yet (§10). They use the S05 design's guess of
@@ -769,23 +866,63 @@ per-minute Maximum overstates the average check, so it gives a cautious figure.
 
 ### 6.5 EmailSending (AppStack)
 
-- **Identity:** import the domain that's already verified, with
-  `EmailIdentity.fromEmailIdentityName(this, 'Sender', config.sesIdentity)`. Creating it with `new EmailIdentity`
-  would clash with the existing identity and take over its DNS and DKIM settings.
-- **Configuration set:** one `ConfigurationSet`, with bounce and complaint events sent to the ops SNS topic
-  (`addEventDestination('Reputation', { destination: EventDestination.snsTopic(opsTopic), events: [BOUNCE, COMPLAINT] })`).
-  At tens of users, an email per bounce is the right amount of signal. Handling bounces automatically (pausing a user)
-  is a later feature and would add a consumer here.
-- **IAM:** under SESv2, `SendEmail` is authorised against the identity **and** the configuration set, so
-  `grantSendEmail()` alone isn't enough. The construct exposes `grantSend(fn)`, which adds:
-  `actions: ['ses:SendEmail']`, `resources: [identityArn, configurationSetArn]`,
-  `conditions: { StringEquals: { 'ses:FromAddress': config.senderAddress } }`. This replaces today's
-  `resources: ['*']` with `ses:FromAddress: '*'`, which restricts nothing.
-- **SDK:** `@aws-sdk/client-sesv2` `SendEmailCommand` with `ConfigurationSetName`.
-- **Sandbox:** SES sandbox status and identity verification are **per region**. Deploy to the region where
-  `winseyjro.uk` is verified. In the sandbox, recipients must be verified, and sending is limited to 200 emails a day
-  and 1 a second. Production access is requested with `aws sesv2 put-account-details`, and AWS replies within about
-  96 hours.
+The plan imported an existing, already-verified identity (`winseyjro.uk`). After the user registered
+`courtping.net`, S06 instead gave each stage its own domain identity there, created by the Stateful stack's
+`SendingDomain` (S06 Q11, D36), and the App stack's `EmailSending` imports it by name. The pre-deploy SES check later
+found `winseyjro.uk` `FAILED` in eu-west-2, so the original plan would have stopped there (§12 item 14). The new
+stacks don't use `winseyjro.uk`; the legacy stack keeps using it unchanged.
+
+**As built (S06): the identity, `SendingDomain` (StatefulStack).** The identity is a small `Identity` subclass that
+names the stage's `sesIdentity` inside the parent zone, so `EmailIdentity` writes the DKIM and MAIL FROM records
+itself. (`Identity.publicHostedZone` would make the apex the identity, and CDK writes the DKIM records as L1 records
+because an L2 record whose name is a token gets the zone name appended, S06 D37.) The DMARC record is S06's own
+`TxtRecord`. All six records are in the zone `Z06216701Z8B7HOAH2L28` (`HOSTED_ZONE`, §2); the import creates nothing.
+
+| Construct path | Logical ID (both Stateful stacks) | Type | Dev value |
+|---|---|---|---|
+| `SendingDomain/Identity` | `SendingDomainIdentity93CB5B91` | `AWS::SES::EmailIdentity` | `mail.dev.courtping.net`; Easy DKIM, `NextSigningKeyLength` `RSA_2048_BIT`; `MailFromDomain` `bounce.mail.dev.courtping.net`; no configuration set, no feedback attributes |
+| `SendingDomain/Identity/DkimDnsToken1`–`3` | `SendingDomainIdentityDkimDnsToken14BCC0232`, `SendingDomainIdentityDkimDnsToken2CA317E9E`, `SendingDomainIdentityDkimDnsToken3D2131C9F` | `AWS::Route53::RecordSet` `CNAME`, TTL 1800 | name and value from the identity's `DkimDNSTokenName1`–`3` and `DkimDNSTokenValue1`–`3` |
+| `SendingDomain/Identity/MailFromMxRecord` | `SendingDomainIdentityMailFromMxRecord934E15A3` | `MX`, TTL 1800 | `bounce.mail.dev.courtping.net.` → `10 feedback-smtp.eu-west-2.amazonses.com` |
+| `SendingDomain/Identity/MailFromTxtRecord` | `SendingDomainIdentityMailFromTxtRecord234B7E7B` | `TXT`, TTL 1800 | `bounce.mail.dev.courtping.net.` → `"v=spf1 include:amazonses.com ~all"` |
+| `SendingDomain/Dmarc` | `SendingDomainDmarc44EBED00` | `TXT`, TTL 1800 | `_dmarc.mail.dev.courtping.net.` → `"v=DMARC1; p=none"` |
+
+Prod's are the same with `mail.courtping.net` in every name. Every record name ends in the stage's `sesIdentity`, so
+nothing touches `courtping.net` or `dev.courtping.net`, and the two stages never share a record. DKIM and the MAIL
+FROM domain both align with the From domain, so DMARC passes; `p=none` with no reporting address can't drop mail
+while dev settles (S06 D39). A stricter policy and apex hardening (`v=spf1 -all`, DMARC `p=reject` on `courtping.net`)
+are S11's. `SendingDomain.test.ts` and `app.test.ts` lock the seven logical IDs, captured at the first synthesis
+(aws-cdk-lib 2.279.0); renaming a construct replaces the identity and its DKIM tokens.
+
+**As built (S06): `EmailSending` (AppStack).** Construct ID `EmailSending`, created with `Monitoring` before
+`NotificationEngine`.
+- **Identity:** `EmailIdentity.fromEmailIdentityName(this, 'Sender', config.sesIdentity)`, which creates no resource
+  and no cross-stack reference. No `AWS::SES::EmailIdentity` is in the App stack.
+- **Configuration set:** one `ConfigurationSet` with no name and no properties
+  (`EmailSendingConfigurationSetE11EEBF4`), and one event destination, `Reputation`
+  (`EmailSendingConfigurationSetReputationA3D79BCE`), sending `bounce` and `complaint` events to the ops topic (§6.7).
+  `EventDestination.snsTopic` adds the topic-policy statement that lets `ses.amazonaws.com` publish, limited by
+  `AWS:SourceAccount` and `AWS:SourceArn` (the configuration set). At tens of users, an email per bounce is the right
+  amount of signal. Handling bounces automatically (pausing a user) is a later feature and would add a consumer here.
+- **IAM:** under SESv2, `SendEmail` is authorised against the identity **and** the configuration set, and in the
+  sandbox also against the verified recipient's identity. `grantSendEmail()` would add `ses:SendRawEmail` and leave
+  out the set and the condition, so the construct exposes `grantSend(fn)` through the `SesSending` interface
+  (`senderAddress`, `configurationSetName`, `grantSend`). It adds one statement: `ses:SendEmail` on the identity ARN,
+  the configuration-set ARN (built with `Stack.formatArn`, because `ConfigurationSet` has no ARN attribute in
+  aws-cdk-lib 2.279.0) and the identity ARN of each `sandboxRecipients` address, with `StringEquals`
+  `ses:FromAddress` = `senderAddress`. The recipients are named one by one; `identity/*` would cover every identity
+  in the account and need an IAM5 acknowledgement (S06 D41). The synthesised statement is in §7.
+- **SDK:** `@aws-sdk/client-sesv2` 3.1197.0 `SendEmailCommand` with `FromEmailAddress` `SENDER_ADDRESS` and
+  `ConfigurationSetName` `SES_CONFIGURATION_SET`, through one shared `SESv2Client` with the SDK's standard retry.
+- **Sandbox:** SES sandbox status and identity verification are **per region**, and everything is in eu-west-2. On
+  2026-12-28 the account there was in the sandbox (`ProductionAccessEnabled` `false`, `Max24HourSend` 200,
+  `MaxSendRate` 1, `SendingEnabled` `true`, `EnforcementStatus` `HEALTHY`). In the sandbox, recipients must be
+  verified, and the first dev send showed that the grant must also name each recipient's identity (§10, S06 deploy
+  notes). Production access is requested with `aws sesv2 put-account-details`, and AWS replies within about 96 hours.
+  S11 requests it, after adding a guard that keeps dev sending to verified addresses only (S06 Q8), and then empties
+  dev's `sandboxRecipients`.
+- **Verification:** SES verifies a domain identity once it sees the DKIM CNAMEs. AWS allows up to 72 hours; the dev
+  identity passed within minutes of the deploy (§10). Until it passes, every send fails and is retried into
+  `UserNotificationDlq`. `mail.courtping.net` is created and verified by the first prod deploy (S11).
 
 ### 6.6 WebHosting (AppStack)
 
@@ -798,7 +935,7 @@ per-minute Maximum overstates the average check, so it gives a cautious figure.
 | Headers | The managed `ResponseHeadersPolicy.SECURITY_HEADERS` policy (HSTS, nosniff, `X-Frame-Options: SAMEORIGIN`, referrer policy). The Free plan only allows custom response-headers policies on Business tier and above, so this assumes managed policies are allowed on Free **(verify)**. The CSP goes in a `<meta http-equiv="Content-Security-Policy">` tag in `index.html`, with `connect-src` limited to the API and `cognito-idp.eu-west-2.amazonaws.com`. A meta-tag CSP can't set `frame-ancestors`, so clickjacking protection relies on `X-Frame-Options`. |
 | WAF | The Free plan includes a web ACL with up to 5 rules, and **the distribution must have one associated**. A CloudFront web ACL lives in us-east-1. Decide while building whether the plan subscription creates and manages it, or whether CDK does through a small us-east-1 stack and `webAclId` **(verify)**. |
 | Deploy | Two `BucketDeployment`s, both with `prune: false`; with pruning on, each would delete the other's files. (1) Hashed assets with `max-age=31536000, immutable`. (2) `index.html` plus `Source.jsonData('config.json', { apiUrl, userPoolId, userPoolClientId, region })` with `no-cache`, invalidating only `/index.html` and `/config.json`. Each deployment gets an explicit `logGroup`, since its custom-resource Lambda otherwise keeps logs forever. |
-| Domain | Start on `*.cloudfront.net`. A custom domain later needs an ACM certificate **in us-east-1**: a small certificate stack with `crossRegionReferences: true` and bootstrapping in us-east-1. A Route 53 hosted zone costs about $0.50 a month. |
+| Domain | The site names are settled (S06 Q11, handed to S09): `courtping.net` for prod and `dev.courtping.net` for dev, in the existing `courtping.net` hosted zone (`HOSTED_ZONE`, §2), whose $0.50 a month is already a running cost (§11). S06 created no record on either name; the mail subdomains are separate (§6.5). Each name needs a CloudFront alias, an ACM certificate **in us-east-1** (a small certificate stack with `crossRegionReferences: true` and bootstrapping in us-east-1) and the site's URL in that stage's `siteOrigins`. Until then, the distribution can run on `*.cloudfront.net`. |
 
 `config.json` holds only public values: the API URL, the user pool ID and the client ID. The SPA reads it at start-up,
 so the frontend build doesn't depend on stack outputs.
@@ -823,6 +960,22 @@ through the Free plan.
   unencrypted, because CloudWatch alarms can't publish to a topic encrypted with the AWS-managed `aws/sns` key, and a
   customer-managed key costs about $1 a month **(verify)**.
 - Each alarm calls `addAlarmAction(new SnsAction(topic))` and `addOkAction(...)`.
+
+**As built (S06): the ops topic only; the alarms are S08's.** `Monitoring` (construct ID `Monitoring` in `AppStack`)
+creates `Monitoring/OpsTopic` (`MonitoringOpsTopicA6651D61`) in both stages, because S06 needs it for SES bounce and
+complaint events (§6.5). S08 adds the alarms below to the same construct without renaming it. The topic is standard
+(SES event destinations don't support FIFO topics), unencrypted for the reason above, with `enforceSSL: true`. Its
+policy (`MonitoringOpsTopicPolicyAC24F3E7`) holds the TLS-only deny and CDK's SES publish statement (§6.5, §7). The
+email subscription exists only when the stage's `opsEmail` is set (§2):
+
+| Stage | Subscription | State |
+|---|---|---|
+| dev | `MonitoringOpsTopicwinseyjrogooglemailcomB7DE168F` (`email`, `winseyjro@googlemail.com`) | confirmed 2026-12-28 (§10) |
+| prod | none: `opsEmail` is `null` until S11 | n/a |
+
+The dev topic is `arn:aws:sns:eu-west-2:711801599713:TennisDev-App-MonitoringOpsTopicA6651D61-vxmMjUq3Oguu`. Its
+subscription's logical ID is built from the address, so changing dev's `opsEmail` replaces the subscription, and the
+new address has to confirm AWS's email again.
 
 | # | Alarm | Metric (CDK) | Condition | Missing data |
 |---|---|---|---|---|
@@ -871,7 +1024,7 @@ from `SqsDlq`.
 | orchestrator | none | `sqs:SendMessage` on court-check (`queue.grant(fn, "sqs:SendMessage")`) |
 | worker | CourtAvailability: `Query` (AP-01), `PutItem` (AP-02), `UpdateItem` (AP-03, added in S05) | outbound HTTPS only |
 | stream-handler | CourtSubscription (table only): `Query` | `sqs:SendMessage` on user-notification |
-| notifier | UserPreferences: `GetItem`. CourtAvailability: `Query`. NotificationHistory: `Query`, `PutItem` | `ses:SendEmail` (identity + configuration set, `ses:FromAddress` condition) |
+| notifier | UserPreferences: `GetItem`. CourtAvailability: `Query`. NotificationHistory: `Query`, `PutItem` | `ses:SendEmail` (identity + configuration set + each sandbox recipient's identity, `ses:FromAddress` condition) |
 | subscription-sync | CourtSubscription: `BatchWriteItem`; index `SubscriptionsByUser`: `Query` | none. **No write access to UserPreferences**, so a stream loop is impossible. |
 | get-preferences | UserPreferences: `GetItem` | none |
 | put-preferences | UserPreferences: `UpdateItem` | none |
@@ -939,9 +1092,39 @@ attached, like the S02 ones. Each `DefaultPolicy` holds exactly these statements
   `apigateway.amazonaws.com`, with `SourceArn` `<api>/*/GET/me/preferences`, `<api>/*/PUT/me/preferences` or
   `<api>/*/GET/me/notifications`, so a function can be invoked only through its own route (§6.3).
 
+**As built (S06).** The stream-handler role gained two statements, and the notifier has a new role that trusts
+`lambda.amazonaws.com` with `AWSLambdaBasicExecutionRole` attached, like the others. These are the synthesised
+`DefaultPolicy` statements, which `NotificationEngine.test.ts` checks with `Match.objectEquals` after normalisation.
+Every table ARN is a weak reference to a Stateful output; neither role has an `index/*` resource or a wildcard
+action.
+
+| Role (`DefaultPolicy` logical ID) | Statements |
+|---|---|
+| stream-handler (`NotificationEngineStreamHandlerFunctionServiceRoleDefaultPolicyD8B3A621`) | X-Ray write on `*`; `dynamodb:DescribeStream`, `GetRecords`, `GetShardIterator` and `ListStreams` on the CourtAvailability stream ARN (from `DynamoEventSource`); `sqs:GetQueueAttributes`, `GetQueueUrl` and `SendMessage` on `StreamHandlerFailures` (from `SqsDlq`); **S06:** `dynamodb:Query` on the CourtSubscription table ARN (hand-written, no index); `sqs:SendMessage` on `UserNotificationQueue` |
+| notifier (`NotificationEngineNotifierFunctionServiceRoleDefaultPolicyBB8BF9F6`) | X-Ray write on `*`; `dynamodb:GetItem` on the UserPreferences table ARN; `dynamodb:Query` on the CourtAvailability table ARN; `dynamodb:PutItem` and `dynamodb:Query` on the NotificationHistory table ARN; `ses:SendEmail` on `arn:aws:ses:eu-west-2:711801599713:identity/mail.dev.courtping.net`, `arn:aws:ses:eu-west-2:711801599713:identity/winseyjro@googlemail.com` and `arn:aws:ses:eu-west-2:711801599713:configuration-set/` + `Ref` of `EmailSendingConfigurationSetE11EEBF4`, with `StringEquals` `ses:FromAddress` `alerts@mail.dev.courtping.net` (dev; prod has `identity/mail.courtping.net`, no recipient identity and `alerts@mail.courtping.net`); `sqs:ChangeMessageVisibility`, `DeleteMessage`, `GetQueueAttributes`, `GetQueueUrl` and `ReceiveMessage` on `UserNotificationQueue` (from `SqsEventSource`) |
+
+- **The stream handler's CourtSubscription `Query` is hand-written,** for the same reason as subscription-sync's
+  (S07 D18): `TableV2.grant` would add `<table ARN>/index/*`. AP-04 queries the table, not the index.
+- **`sqs:SendMessage` alone on `UserNotificationQueue`.** The stream handler calls only `SendMessageBatch`, which
+  `sqs:SendMessage` authorises, and gets the URL from its environment, so the construct uses
+  `queue.grant(fn, "sqs:SendMessage")` rather than `grantSendMessages`, as for the orchestrator.
+- **The notifier's table grants use `table.grant`.** None of the three tables has an index, so no `index/*` resource
+  is added. The notifier has no permission on CourtSubscription and no write on UserPreferences or
+  CourtAvailability.
+- **The sandbox recipient's identity (S06 D41).** The first dev send was refused with `AccessDeniedException` on
+  `identity/winseyjro@googlemail.com`: in the sandbox SES also checks `ses:SendEmail` against the verified
+  recipient's identity. Dev's `sandboxRecipients` adds that one ARN to the same statement, with the same condition.
+  CDK reorders a statement's resources when it renders the policy, and writes the recipient ARN as a literal string,
+  because the stack's account and region are known. The list authorises sends to the named addresses; it isn't the
+  recipient guard S11 adds before production access.
+- **Resource policies (S06):** the two new queues' TLS-only `Deny sqs:*`; the ops topic's TLS-only deny and CDK's
+  SES publish statement (`sns:Publish` for `ses.amazonaws.com`, `StringEquals` `AWS:SourceAccount` 711801599713 and
+  `AWS:SourceArn` the configuration set's ARN).
+
 **Confused-deputy protection.** Each API Gateway invoke permission has a `SourceArn` naming its API, method and path
 (§6.3), and CDK sets `sourceArn` on the OAC bucket policy. The scheduler role's trust policy has both `aws:SourceAccount` and
-`aws:SourceArn` (the default schedule group) conditions (§6.4, §12 item 5).
+`aws:SourceArn` (the default schedule group) conditions (§6.4, §12 item 5), and so does the ops topic's SES publish
+statement (the configuration set, S06).
 
 **Secrets.** None are needed. SES uses IAM, the SPA client has no secret, JWT checks need no shared secret, and the
 booking APIs are public. If provider logins are ever added, they go in SSM SecureString or Secrets Manager, and are
@@ -978,7 +1161,8 @@ per event after its 30-day trial, so its cost is unpredictable against a £5 cap
 | IAM4 | AWS-managed policy (`AWSLambdaBasicExecutionRole`) | Suppress (decided). `TennisFunction` acknowledges `AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]` on its role: the policy is AWS-maintained and only grants the log actions. |
 | IAM5 | Wildcard permissions | Mostly avoided by §7's narrow grants. Suppress only X-Ray `*`, log-stream wildcards and CDK-generated wildcards that grant nothing extra, naming each one. `TennisFunction` acknowledges `AwsSolutions-IAM5[Resource::*]` on its role's `DefaultPolicy` for the X-Ray actions. The scheduler role's `<orchestrator ARN>:*` is acknowledged too (below). |
 | L1 | Latest Lambda runtime | **Comply** (Node 26) |
-| SQS3 / SQS4 | DLQ / TLS enforced | **Comply.** SQS3 is acknowledged on the schedule DLQ and the two stream on-failure queues (`SyncFailures` since S07): cdk-nag 3.1.0 treats a queue as a DLQ only when a redrive policy or a Lambda `DeadLetterConfig` points at it, and these queues are themselves failure destinations. |
+| SQS3 / SQS4 | DLQ / TLS enforced | **Comply.** SQS3 is acknowledged on the schedule DLQ and the two stream on-failure queues (`SyncFailures` since S07): cdk-nag 3.1.0 treats a queue as a DLQ only when a redrive policy or a Lambda `DeadLetterConfig` points at it, and these queues are themselves failure destinations. `UserNotificationDlq` (S06) complies without one, because `UserNotificationQueue`'s redrive policy points at it. |
+| SNS3 | Publishers must use TLS | **Comply** (S06): the ops topic has `enforceSSL: true`. cdk-nag 3.1.0 has no SNS encryption rule and no SES rule, so `Monitoring`, `EmailSending` and `SendingDomain` need no acknowledgement. |
 | S1 | S3 access logs | Suppress: the bucket holds public assets, and the CloudFront access logs are also skipped |
 | S2 / S10 | Public access block / TLS enforced | **Comply** |
 | CFR1 | Geo restriction | Suppress: users are in the UK, and blocking by country adds nothing here |
@@ -987,13 +1171,13 @@ per event after its 30-day trial, so its cost is unpredictable against a £5 cap
 | CFR4 | Outdated TLS with the default certificate | Suppress until there's a custom domain |
 | CFR7 | OAC | **Comply** |
 
-**Acknowledgements as built (S02, S04, S07).** Each has a written reason in the code, and
+**Acknowledgements as built (S02, S04, S06, S07).** Each has a written reason in the code, and
 `NotificationEngine.test.ts`, `DataTables.test.ts` and `UserAuth.test.ts` check the list is exactly this, with each
 ID once per construct:
 
 | Construct | ID | Reason, in short |
 |---|---|---|
-| Each `TennisFunction` role (orchestrator, worker, stream-handler; S07: subscription-sync, get-preferences, put-preferences, list-notifications) | `AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]` | AWS-maintained, grants only the log actions |
+| Each `TennisFunction` role (orchestrator, worker, stream-handler; S07: subscription-sync, get-preferences, put-preferences, list-notifications; S06: notifier) | `AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]` | AWS-maintained, grants only the log actions |
 | Each `TennisFunction` role's `DefaultPolicy` | `AwsSolutions-IAM5[Resource::*]` | X-Ray write actions have no resource-level permissions |
 | `DataTables/CourtAvailability` | `AwsSolutions-DDB3` | The next poll rebuilds the table; doesn't fire in cdk-nag 3.1.0 (§6.1) |
 | `DataTables/CourtSubscription` (S04) | `AwsSolutions-DDB3` | Derived from UserPreferences, which has PITR; subscription-sync can rebuild every row |
@@ -1009,6 +1193,14 @@ needed none, because the API complies. `NotificationEngine.test.ts` compares onl
 `NotificationEngine/`, because the API functions sit in `PreferencesApi`. Their two acknowledgements come from
 `TennisFunction` itself, which `TennisFunction.test.ts` checks, and `nag.test.ts` checks that the whole app
 synthesises with no finding.
+
+S06 added 2 acknowledgements per stage, 4 in all: IAM4 on `NotificationEngine/Notifier/Function/ServiceRole` and
+IAM5 on `NotificationEngine/Notifier/Function/ServiceRole/DefaultPolicy`, both from `TennisFunction`, so no S06 file
+calls `acknowledge`. They reach `NotificationEngine.test.ts`' list through its function table. Since S06 each stage
+holds 25: 5 in its Stateful stack (DDB3 on the three PITR-off tables, COG2 and COG8 on the pool) and 20 in its App
+stack (IAM4 and IAM5 on the 8 `TennisFunction`s, SQS3 on `ScheduleDlq`, `StreamHandlerFailures` and `SyncFailures`,
+and IAM5 on `SchedulerRole/DefaultPolicy`); `TennisAccount` holds none. `npm run synth -- --quiet` gives no cdk-nag
+or `RequireRetention` finding (S06 task 14).
 
 The ID with the orchestrator's logical ID is built in code with `Stack.getLogicalId`, so it follows the function's
 construct path. The S02 design also expected an `AwsSolutions-IAM5[Resource::*]` acknowledgement for
@@ -1046,7 +1238,7 @@ Tests live in `infrastructure/test/`, one file per construct, using `aws-cdk-lib
 | Hosting | OAC present, bucket blocks public access, policy limited to the distribution |
 | Alarms | Count and names when `alarms: true`; none in dev |
 | cdk-nag | The test synthesises with the checks and expects no errors |
-| Bundles | `bundles.test.ts` (S02) builds every function with local esbuild, imports each `index.mjs` in a child Node process with dummy env values and no network access, and checks it exports a `handler`. It also invokes the stream-handler bundle with a stream fixture. This is what would catch a bundle that needs the `createRequire` banner (§12 item 2). S07 added the four new bundles and two invokes that need no network: get-preferences with a claim-less event (401), and subscription-sync with one undecodable record (`FullBatchFailureError`, §6.4). |
+| Bundles | `bundles.test.ts` (S02) builds every function with local esbuild, imports each `index.mjs` in a child Node process with dummy env values and no network access, and checks it exports a `handler`. It also invokes the stream-handler bundle with a stream fixture. This is what would catch a bundle that needs the `createRequire` banner (§12 item 2). S07 added the four new bundles and two invokes that need no network: get-preferences with a claim-less event (401), and subscription-sync with one undecodable record (`FullBatchFailureError`, §6.4). S06 added the notifier bundle, invoked with a `{}` body (`notification failed`, `FullBatchFailureError`), and replaced the stream-handler invoke with two: a record that opens nothing (no failure, no line) and an INSERT that stops at credential resolution (`subscribers lookup failed`, `FullBatchFailureError`). |
 | Snapshot | One per stack, as a safety net for unexpected changes. Not a substitute for the assertions above. |
 
 `@aws-cdk/integ-tests-alpha` (deployed integration tests) is left out for now. End-to-end checking happens in the dev stage.
@@ -1075,7 +1267,7 @@ The npm scripts run from the repo root, and the `npx cdk` commands from `infrast
 | Verify | `npm run verify` | Must pass before every deploy (project rule: build before deploying). Includes the tests, cdk-nag and `synth --strict`. |
 | Synth | `npm run synth` | Credential-free. Warnings fail the build. |
 | Diff | `aws-vault exec tennis -- npx cdk diff TennisProd-Stateful TennisProd-App` | Stop if a stateful resource shows `[-]` or "requires replacement" |
-| Deploy (dev) | `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App` | First run in S01 with the empty stacks: both reached `CREATE_COMPLETE`. S02 deployed the table and the engine, S04 the three new tables, S05 the polling changes, and S07 the user pool, the API and subscription-sync: both stacks reached `UPDATE_COMPLETE` each time (below). |
+| Deploy (dev) | `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App` | First run in S01 with the empty stacks: both reached `CREATE_COMPLETE`. S02 deployed the table and the engine, S04 the three new tables, S05 the polling changes, S07 the user pool, the API and subscription-sync, and S06 the email path: both stacks reached `UPDATE_COMPLETE` each time (below). |
 | Deploy | `aws-vault exec tennis -- npx cdk deploy TennisProd-Stateful TennisProd-App` | Run by the user only |
 | Dev loop | `aws-vault exec tennis -- npx cdk watch TennisDev-App` or `deploy --hotswap-fallback` | **Dev stage only.** Hotswap creates drift on purpose, and `cdk deploy --revert-drift` fixes it. Never use hotswap or `--express` against prod. |
 | Drift check | `aws-vault exec tennis -- npx cdk drift TennisProd-Stateful --fail` | After any console change |
@@ -1202,11 +1394,16 @@ the synthesised templates. Evidence is in S05 tasks 9.1 and 9.2 in
     `updatedAt` inside that run.
   - **DLQ redrive (9.5, R14.6):** send `{"courtId":"no-such-court"}` to `CourtCheckQueue`; within 20 minutes the
     worker logs 5 `court check failed` lines for its message ID, about 3 minutes apart, and the message is in
-    `CourtCheckDlq`; then purge the DLQ. One such message was already sent at 21:03 London on 2026-12-27
-    (`MessageId` `c75b1f3b-27f6-46ff-b0b3-96e378ad7021`), but its failure lines and its arrival in the DLQ weren't
-    recorded. It may still be in `CourtCheckDlq` (14 days from the send, so until about 2027-01-10), and the worker
-    logs keep its failure lines for a month. Read the DLQ count before sending another message, because the check
-    expects exactly 1 before the purge.
+    `CourtCheckDlq`; then purge the DLQ. One such message was sent at 21:03 London on 2026-12-27 (`MessageId`
+    `c75b1f3b-27f6-46ff-b0b3-96e378ad7021`). S06's read of the worker logs (S06 design D11) found its 5 failure
+    lines (`ValidationError` "Unknown court no-such-court") at 21:03:54, 21:06:55, 21:09:54, 21:12:55 and 21:15:55,
+    180 s apart, as these settings predict. The same evening the Better `null`-status bug (fixed in S06) failed every
+    court check from 21:00 to 21:57: the 21:00, 21:15, 21:30 and 21:45 runs each queued one message per court, and
+    each of those 12 was received 5 times and moved to `CourtCheckDlq`. On 2026-12-28 at about 21:10 London, after
+    the S06 deploy, `CourtCheckDlq` held **13** messages (12 `null`-status ones plus the `no-such-court` one, the
+    count S06 D11 predicted), and the user purged it then (S06 task 15.6). The logs and the count show the redrive
+    working for 13 real messages; 9.5 itself, with a fresh message, is still open. It now starts from an empty DLQ
+    and expects exactly 1 message before its purge.
   - **Failure queues and trigger (9.6, R14.7, R14.8):** after the purge, `CourtCheckDlq`, `ScheduleDlq` and
     `StreamHandlerFailures` each report `ApproximateNumberOfMessages` 0, and `npm run trigger:dev` exits 0 with
     `courtsQueued` 3 and `slotsClosed` on each `court checked` line.
@@ -1295,6 +1492,83 @@ diff, the deploy and every evidence step were run and checked. Evidence is in S0
 - **Clean-up:** `admin-delete-user` removed the test user, and `delete-item` on its UserPreferences row produced a
   REMOVE record that the sync logged with `added` 0 and `removed` 0, because the pause had already cleared the rows.
 
+**Deploy notes (S06).** S06 deployed to dev only, on 2026-12-28; prod stays on the S02 templates until the user
+deploys it, and `mail.courtping.net` doesn't exist in SES until then (S11). Evidence is in S06 tasks 15.1 to 15.10 in
+[`tasks.md`](../../.kiro/specs/06-matching-and-notification/tasks.md). The user ended the evidence after 15.10 and
+closed S06 out (below).
+- **SES before the deploy (about 20:35 London):** `get-account` showed the sandbox (§6.5), and
+  `list-email-identities` held only `winseyjro.uk` (`FAILED`) and the user's verified address, so neither the domain
+  `mail.dev.courtping.net` nor an address identity `alerts@mail.dev.courtping.net` existed yet. An address identity
+  for the sender would be checked by IAM instead of the domain identity and fail the grant, so the check stops if one
+  exists.
+- **Ops address:** the user gave dev's just before the deploy, and the config guard that fails while it is `null`
+  then passed (§2).
+- **Diff:** `TennisDev-Stateful` showed only `[+]`, exactly the 7 `SendingDomain` resources (§6.5).
+  `TennisDev-App` showed 14 `[+]` (the ops topic, its policy and subscription, the configuration set and its event
+  destination, the two user-notification queues and their policies, and the notifier's log group, role, policy,
+  function and mapping) and `[~]` only on `Code.S3Key` of the 7 existing functions, the stream handler's two new
+  variables and two new statements, and its mapping's `MaximumBatchingWindowInSeconds` 30. Nothing was removed or
+  marked "requires replacement". Every IAM change matched §7.
+- **Deploy (just after 21:05 London):** run straight after `npm run build` and `npm run verify` passed (all eight
+  steps). The user pasted the IAM prompt before approving it, and it matched the reviewed diff. Both stacks reached
+  `UPDATE_COMPLETE`.
+- **Physical IDs** from `describe-stack-resources` (`TennisDev-App`): ops topic
+  `arn:aws:sns:eu-west-2:711801599713:TennisDev-App-MonitoringOpsTopicA6651D61-vxmMjUq3Oguu`; `UserNotificationQueue`
+  `https://sqs.eu-west-2.amazonaws.com/711801599713/TennisDev-App-NotificationEngineUserNotificationQueueDD86FFBD-7HmTyZgsrPkU`;
+  `UserNotificationDlq`
+  `https://sqs.eu-west-2.amazonaws.com/711801599713/TennisDev-App-NotificationEngineUserNotificationDlqB120EB76-bjR1lSHUF87l`;
+  `CourtCheckDlq`
+  `https://sqs.eu-west-2.amazonaws.com/711801599713/TennisDev-App-NotificationEngineCourtCheckDlqC4171974-qUwAMZDtfkP9`;
+  notifier log group `TennisDev-App-NotificationEngineNotifierLogsFEC42BA7-IrgjrHeYU7e9`; stream-handler log group
+  `TennisDev-App-NotificationEngineStreamHandlerLogs406CD058-dw8YmjdbxYGw`. The configuration set's name is its
+  physical ID in the same listing.
+- **Identity verified within minutes:** right after the deploy, `get-email-identity` for `mail.dev.courtping.net`
+  printed `True SUCCESS SUCCESS` (`VerifiedForSendingStatus`, DKIM, MAIL FROM), far inside SES's 72 hours. Read it
+  with:
+
+  ```sh
+  aws-vault exec tennis -- aws sesv2 get-email-identity --email-identity mail.dev.courtping.net --region eu-west-2 \
+    --query '[VerifiedForSendingStatus,DkimAttributes.Status,MailFromAttributes.MailFromDomainStatus]' --output text
+  ```
+
+- **Ops subscription:** the user confirmed the link in AWS's email, and `list-subscriptions-by-topic` showed the
+  address with a subscription ARN, not `PendingConfirmation`.
+- **`CourtCheckDlq`:** 13 messages before the purge, purged at about 21:10 London (S05 deferred-check bullet above).
+- **First send refused, then the S06 D41 fix:** the first controlled reopening (S06 D32: set one stored open slot
+  `available = false`, then trigger a run, so the worker writes it back open) queued the test user, but between 21:32
+  and 21:38 the notifier logged 4 `notification failed` lines with `AccessDeniedException` on the recipient's
+  identity, `identity/winseyjro@googlemail.com` (§7). The fix added `sandboxRecipients` (§2) and its ARN to the send
+  statement. The user redeployed `TennisDev-App`, which reached `UPDATE_COMPLETE` at 21:53:53.
+- **IAM propagation took a minute or two:** the next run's send, at 21:55:15, under 90 s after `UPDATE_COMPLETE`, was
+  refused again, because the new statement hadn't reached SES's authorisation yet. SQS redelivered the message after the
+  180 s visibility timeout and the send succeeded. After an IAM change, wait a couple of minutes before testing a
+  send. That retry is also the first real use of the §6.4 retry path.
+- **One real email:** the notifier logged `user notified` at 21:58:15 (`slotCount` 1, with the SES message ID),
+  NotificationHistory held exactly one item for the test user (`deliveryStatus` `sent`, the same message ID), and the
+  user received one email listing the reopened slot. Repeating the reopening at 21:59 logged `notification skipped`
+  with reason `already-notified` and sent no second email.
+- **Bounce to the ops inbox:** at about 22:05 an `aws sesv2 send-email` from `alerts@mail.dev.courtping.net` to
+  `bounce@simulator.amazonses.com` with the configuration set returned a message ID, and the SNS bounce notification
+  reached the ops address.
+- **Better `null` statuses:** the four trigger runs between 21:38 and 22:01 London checked all three courts' 7 dates
+  with no `court check failed` line. Whether Better listed `null` entries during those runs wasn't recorded.
+- **Trigger:** `npm run trigger:dev` now also reads the notifier log group and `UserNotificationDlq`. It prints the
+  `subscribers queued`, `user notified`, `notification skipped` and `notification failed` counts next to `slot
+  opened`, and the `UserNotificationDlq` depth next to the other failure queues; a `notification failed` line or a
+  non-empty `UserNotificationDlq` makes it exit 1. Use `--wait 90`, because the notifier runs up to 30 s (the
+  batching window) plus a few seconds after the worker.
+- **`UserNotificationDlq` holds 2 messages** from the refused sends before the fix (`12264a16…` and `b799ed3f…`), so
+  the trigger exits 1 until they are purged. The clean-up commands (S06 task 15.12: read the five failure queues,
+  purge, run the trigger) were given to the user; the result is recorded there when it is run.
+- **Schedules disabled:** the user disabled the dev schedules `Every15Minutes` and `ReleaseWindow` in the console
+  during the test. **Re-enable both by hand** (EventBridge Scheduler console) before relying on dev polling. A later
+  deploy won't do it, because the template still says `ENABLED` and CloudFormation only updates resources whose
+  template changed; `aws-vault exec tennis -- npx cdk drift TennisDev-App` shows the difference.
+- **Not run, by the user's decision at close-out:** an evening of scheduled polling after the deploy (S06 task 15.7),
+  a malformed message to `UserNotificationQueue` to watch its 5 receives and DLQ arrival (15.11), and the recorded
+  Better `null`-status fixture (2.1, 2.2). The `null`-status fix stays covered by hand-written test entries and a
+  property test.
+
 **CI (later):** GitHub Actions with OIDC (`aws-actions/configure-aws-credentials`, `role-to-assume`). Use no stored
 keys, and a trust policy limited to this repo and branch. Pull requests run tests, `synth --strict` and `diff`. A push
 to `main` runs the deploy.
@@ -1312,18 +1586,19 @@ prices weren't checked separately.
 
 | Service | Expected | Basis |
 |---|---|---|
-| Lambda | $0 | At 3 courts the worker uses about 7,800 GB-seconds a month at the design's 5 s estimate and at most about 46,600 if every check hit the 30 s timeout, inside the 400,000 free (§6.4 cost flag, an estimate until the S05 `Duration` measurement). The orchestrator's ~2,100 invocations a month are inside the 1 million free, and so are S07's ~3,150 API and sync invocations. |
+| Lambda | $0 | At 3 courts the worker uses about 7,800 GB-seconds a month at the design's 5 s estimate and at most about 46,600 if every check hit the 30 s timeout, inside the 400,000 free (§6.4 cost flag, an estimate until the S05 `Duration` measurement). The orchestrator's ~2,100 invocations a month are inside the 1 million free, and so are S07's ~3,150 API and sync invocations and S06's ≤ ~9,200 notifier and stream-handler invocations. |
 | DynamoDB | < $0.50 | On-demand, small items; PITR on a table of a few KB. S07's API and sync add a few hundred reads and writes a month at 10 users (under $0.01); a full replacement of one user's rows at the cap of 50 is about 100 write units. |
 | Cognito (Essentials) | $0 | 10,000 monthly active users free, then $0.015 each; both pools together have about 20. The default sender's emails cost nothing. |
 | HTTP API | ~$0.003 | About 3,000 requests a month at $1 per million. The 12-month free tier applies only to new accounts, so it doesn't apply here. |
 | EventBridge Scheduler | $0 | 14 million free |
-| SQS | $0–$0.30 | 1 million requests free, shared with the legacy stack's queues. Idle polling by event source mappings uses most of it (below). |
-| SES | ~$0.10 | $0.10 per 1,000 emails |
+| SQS | $0–$0.95 | 1 million requests free, shared with the legacy stack's queues. Idle polling by event source mappings uses most of it, and S06's notifier mapping adds up to $0.64 (below). |
+| SES | ~$0.09 | About 900 emails a month at $0.10 per 1,000 (S06). The sandbox caps dev at 200 a day, so at most about $0.60. Identities and their DNS records cost nothing. |
+| Route 53 | $0.50 | The `courtping.net` hosted zone, created by the domain registration on 2026-12-28, not by CDK. Queries for the mail records (six per stage) are far below $0.40 per million. The domain's yearly registration is paid separately through Route 53 Domains. |
 | CloudFront + WAF | $0 | Free flat-rate plan, no overage charges (§6.6) |
 | S3 | ~$0 | A few MB of SPA assets. Invalidations: first 1,000 paths a month free. |
 | CloudWatch | ~$0.20 | 12 alarm metrics (10 free). Logs within 5 GB. X-Ray within 100,000 traces. |
 | Budgets | $0 | No actions |
-| **Total** | **≈ $1 a month** | |
+| **Total** | **≈ $1.50 a month** | Up to about $2.75 at the top of every range, under the $6 (about £5) budget. Since S06 the hosted zone is a running cost, not a deferred one. |
 
 **SQS idle polling.** An SQS event source mapping keeps long-polling its queue even when the queue is empty. When
 traffic is low, Lambda scales back to a few pollers, as few as 2
@@ -1331,9 +1606,12 @@ traffic is low, Lambda scales back to a few pollers, as few as 2
 that comes to roughly hundreds of thousands of `ReceiveMessage` requests a month per mapped queue, whether or not any
 message arrives. The account's 1 million free requests are shared with the legacy stack's two queues. In the S02 dev
 stage only `CourtCheckQueue` has a mapping. The failure queues (four since S07 added `SyncFailures`) have no
-consumer, and DynamoDB stream polling by Lambda is free, so subscription-sync adds no idle polling. The dev stage's estimate stays at about $0–$0.30 a month. Check Cost Explorer for SQS a week after
-the S02 deploy (from 2027-01-02) and record the real figure here. Each later queue with a mapping (user-notification
-in S06) adds its own idle polling.
+consumer, and DynamoDB stream polling by Lambda is free, so subscription-sync adds no idle polling. Until S06 the dev
+stage's estimate was about $0–$0.30 a month. S06's notifier mapping long-polls `UserNotificationQueue` even when it
+is empty: about 260,000 to 650,000 requests a month (2 to 5 pollers). With `CourtCheckQueue`'s mapping and the legacy
+stack's two queues, the free 1 million may then run out; the overage is $0.40 per million, and the S06 design puts
+the new mapping at up to about $0.64 a month. Check Cost Explorer for SQS a week after the S02 deploy (from
+2027-01-02) and record the real figure here.
 
 **Better load (S05).** Better's API is free to call, so the load costs nothing in AWS, but it is the main external
 effect of polling. Each run makes 21 requests (7 dates × 3 courts), with up to 14 in flight at once (2 workers × 7
@@ -1344,6 +1622,42 @@ throttles the requests; §6.4 describes what happens if Better throttles.
 **Auth and API (S07).** At 10 users, S07 adds about $0.01 a month: about 3,000 API requests ($0.003), their access-log
 lines and traces inside the free tiers, a few hundred DynamoDB reads and writes, and no Cognito charge. `SyncFailures`
 has no consumer, so it costs nothing. Normal use is effectively $0, and the total above doesn't change.
+
+**Notification path (S06).** At 10 users, each watching about 20 court-hours, S06's additions cost about
+**$0.10–$0.75 a month** (estimates at us-east-1 list prices):
+
+| Item | Normal month | Basis |
+|---|---|---|
+| SES | ~$0.09 | ~900 emails at $0.10 per 1,000 (a user's set changes a few times a day); at most ~$0.60 under the sandbox's 200 a day |
+| Notifier Lambda | $0 | ≤ 3,000 invocations, ~0.5 s at 256 MB (~375 GB-s), inside the free tier the worker shares |
+| Stream-handler Lambda | $0 | ≤ ~6,200 invocations a month, well under a second each |
+| SQS messages | $0 | ~3,000 messages, sent and received in batches |
+| SQS idle polling | $0–$0.64 | The notifier mapping (above) |
+| DynamoDB | ~$0.02 | Per message 1 `GetItem`, 21 `Query`s (3 courts × 7 dates) and 1 `Query`, about 23 read units; ~70,000 read units and ≤ 900 writes a month |
+| SNS | $0 | Bounce emails are rare; the first 1,000 email notifications a month are free |
+| CloudWatch Logs, X-Ray | $0 | ~10,000 lines and ~9,000 traces, inside the free tiers |
+| SES identities, Route 53 records | $0 | Identities and records in an existing zone cost nothing |
+
+The hosted zone ($0.50) and the domain's yearly registration started with the user's registration, not with S06, so
+they aren't in S06's figure; the zone is a row of the table above.
+
+**£5 flag: open sign-up and email (accepted in S06).** Self sign-up is open (S07), so the number of users is bounded only by
+Cognito's default sender, 50 emails a day for the account, about 1,500 new verified users a month. A scripted user
+can subscribe to 50 court-hours (the S07 row cap) and is then queued on about every stream batch with an opening, up
+to about 200 messages a day.
+- **In the sandbox (now).** Sends to addresses SES hasn't verified are rejected, so each such message is retried 5
+  times and ends in `UserNotificationDlq`. The notifier's `maxConcurrency` 2 and 1 s pacing allow about 2 send
+  attempts a second, about 5.2 million a month: about 120 million DynamoDB read units (~$15–$36), ~1.3 million GB-s
+  of Lambda (~$12), ~2.6 million X-Ray traces (~$13) and a few dollars of SQS, so about **$45–$65 a month**. The
+  bounds are the notifier's concurrency and pacing, the 4-day queue retention, the 50-row cap and Cognito's 50 emails
+  a day.
+- **After production access (S11).** Sends succeed, so each user can get an email every time their set changes, up
+  to about 200 a day. 1,500 such users would be 300,000 emails a day, which SES's starting production quota (often
+  50,000 a day) caps at about 1.5 million a month, about **$150 a month** in SES alone. The bound is the SES quota.
+- **Status.** The user accepted this for S06 as is on 2026-12-28: both worst cases apply only under attack or
+  abuse, the dev pool's client ID and API URL aren't published, and S08's $6 budget alerts (§6.8) are the backstop.
+  S06 added no control. S11 adds two before production access: a per-user daily email cap, and treating permanent
+  SES rejections (`MessageRejected`, not verified) as a recorded `failed` notification instead of 5 retries.
 
 **£5 flag: open sign-up (accepted in S07).** Self sign-up is open, so anyone can create an account, get an ID token
 and send requests up to the stage throttle. These are estimates at us-east-1 list prices; eu-west-2's weren't checked.
@@ -1365,6 +1679,8 @@ and send requests up to the stage throttle. These are estimates at us-east-1 lis
 **Things that would break the £5 budget, each kept out or gated:**
 - **Abuse through open sign-up** (above): accepted, bounded only by the API stage throttle, with S08's budget alerts
   as the backstop.
+- **Email under open sign-up** (S06, above): about $45–$65 a month in the sandbox and about $150 after production
+  access; S11's per-user cap and permanent-rejection rule come before production access.
 - **Worker duration at many courts** (§6.4): S05 fetches the 7 dates in parallel. On the estimate, about 25 courts
   fit the free tier at 256 MB even if every check ran to the 30 s timeout, and about 150 at 5 s a check. `COURT_LIMIT`
   (8) fails a unit test before the catalogue can grow past it; redo the estimate, from measured `Duration` Maximums,
@@ -1374,7 +1690,6 @@ and send requests up to the stage throttle. These are estimates at us-east-1 lis
 - **Cognito Plus**.
 - **Customer-managed KMS keys** (~$1 each a month).
 - **Contributor Insights**.
-- **A Route 53 hosted zone** ($0.50).
 - **Composite alarms** ($0.50 each).
 - **A dev stage with alarms on**.
 - **DEBUG log level left on**.
@@ -1434,13 +1749,22 @@ found.
     first settles it. **Settled (S07):** yes. In aws-cdk-lib 2.279.0, `TableV2.grant` adds `<table ARN>/index/*`
     whenever the table has an index. Subscription-sync therefore has two hand-written statements: `BatchWriteItem` on
     the table ARN and `Query` on `<table ARN>/index/SubscriptionsByUser` (§7, S07 design D18). S06's stream-handler
-    grant on CourtSubscription (AP-04, a `Query` on the table) has to be hand-written for the same reason.
+    grant on CourtSubscription (AP-04, a `Query` on the table) is hand-written for the same reason (§7).
 13. CloudFront Free plan details:
     - whether this account is eligible (it must not be on the AWS Free Tier account plan);
     - whether managed response-headers policies and `priceClass` are allowed on the plan;
     - how the required web ACL is created and associated (by the plan subscription, or by CDK in us-east-1);
     - whether the subscription has a CloudFormation resource yet.
 14. Whether `winseyjro.uk` is verified in SES in eu-west-2, and what the account's SES sandbox status is there.
+    **Settled (S06):** `winseyjro.uk` is **not** verified there. On 2026-12-28, before the dev deploy,
+    `list-email-identities` in eu-west-2 showed it as a `DOMAIN` identity with `VerificationStatus` `FAILED` and
+    `SendingEnabled` `false`, so the plan to send from it would have stopped at that check. S06 had already moved to
+    `courtping.net` (Q11), so the question no longer blocks anything: each stage's identity is created by its
+    Stateful stack (§6.5). The same check found the account in the sandbox in eu-west-2: `ProductionAccessEnabled`
+    `false`, `Max24HourSend` 200, `MaxSendRate` 1, `SendingEnabled` `true`, `EnforcementStatus` `HEALTHY`, with the
+    user's own address verified as an `EMAIL_ADDRESS` identity. After the deploy, `mail.dev.courtping.net` verified
+    within minutes (`True SUCCESS SUCCESS` for sending, DKIM and MAIL FROM, §10). Production access, and the prod
+    identity's verification at the first prod deploy, are S11's.
 
 ---
 
@@ -1494,7 +1818,8 @@ found.
 **Decided (December 2026):**
 
 1. **Region: `eu-west-2` (London)** for every stage. SES sandbox status and identity verification are per region, so
-   check that `winseyjro.uk` is verified in eu-west-2, and request SES production access there. The only exception is
+   each stage's `courtping.net` mail identity must be verified in eu-west-2 (dev's is, since S06; prod's at its
+   first deploy, §12 item 14), and SES production access is requested there (S11). The only exception is
    the CloudFront web ACL, which AWS requires in us-east-1 (§6.6).
 2. **Runtime: Node.js 26** (`Runtime.NODEJS_26_X`), which satisfies cdk-nag L1.
 3. **CloudFront: Free flat-rate plan,** with the managed security-headers policy and a CSP `<meta>` tag (§6.6).

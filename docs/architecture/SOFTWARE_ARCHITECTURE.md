@@ -10,8 +10,9 @@
 > vanished slots (AP-03) and keeps going when one date fails (§5.1, §6.4), and the worker handler skips stale
 > court-check messages (§7). Deployed code now calls `DynamoSlotRepository`'s AP-01, AP-02 and AP-03. S07
 > (`07-auth-and-preferences-api`) wired the preferences API's three Lambdas and the subscription sync (§5.1, §6.1,
-> §6.3, §7), so deployed code also calls AP-09 to AP-13. The notifier and the stream handler's subscriber lookup (S06)
-> are still the proposed plan.
+> §6.3, §7), so deployed code also calls AP-09 to AP-13. S06 (`06-matching-and-notification`) wired the stream
+> handler's subscriber lookup and the notifier (§5.1, §6.1, §7), and added the SQS and SES adapters, the send pacing
+> and the Better rule for entries that can't be booked yet (§8), so deployed code now calls every access pattern.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where) and
 > [`DATA_MODEL.md`](./DATA_MODEL.md) (tables and access patterns `AP-01`…`AP-13`).
@@ -198,9 +199,10 @@ straight from its constructor. Domain values the use case needs (`CourtCatalogue
 services (`SlotChangeDetector`, `SubscriptionPlan`, which have defaults) are constructor arguments too, but they aren't
 ports. Each `execute` returns a result object for its handler to log; no use case logs.
 
-All eight are built. S02 wired the first two. S07 wired `GetPreferences`, `SavePreferences`, `ListNotifications` and
-`SyncSubscriptions`, each into its own Lambda through one composition builder (§6.1). `FindSubscribersForOpenedSlots`
-and `NotifyUser` were built in S03 against the in-memory fakes and are used only by tests until S06 wires them.
+All eight are built and wired, each into its own Lambda through one composition builder (§6.1). S02 wired the first
+two. S07 wired `GetPreferences`, `SavePreferences`, `ListNotifications` and `SyncSubscriptions`. S06 wired
+`FindSubscribersForOpenedSlots` and `NotifyUser`, which S03 had built against the in-memory fakes; neither class
+changed in S06 apart from a comment in `NotifyUser.ts`.
 
 | Use case | Triggered by (entrypoint) | Ports used | Access patterns | Returns |
 |---|---|---|---|---|
@@ -278,13 +280,34 @@ How S07 wired its four use cases (builders in §6.1, handlers in §7):
   still make `apply` calls: the records replay in stream order against the rows stored at that moment, so a REMOVE
   then an INSERT for one user removes the rows and adds them back (S07 R11.9, as amended).
 
+How S06 wired its two use cases (builders in §6.1, handlers in §7, adapters in §8):
+- **`FindSubscribersForOpenedSlots`** runs once per CourtAvailability stream batch, not once per record, because
+  AP-04's deduplication across records is the point of the batch. `composition/findSubscribers.ts` gives it
+  `DynamoSubscriptionRepository` for AP-04 and `SqsUserNotificationQueue` for the user-notification queue. The handler
+  passes every decoded change, and the use case keeps only those that `opensSlot()`. The handler doesn't call it when
+  nothing in the batch opens (S06 D14). The stream mapping's 30 s batching window (S06 D4) puts one polling run's
+  writes into one batch in most cases, so a user subscribed to several slots that open together is queued once.
+- **`NotifyUser`** runs once per user-notification message. `composition/notifyUser.ts` gives it
+  `DynamoPreferencesRepository` (AP-05), `DynamoSlotRepository` (AP-06), `DynamoNotificationRepository` (AP-07,
+  AP-08), all on one shared `documentClient()`, then `PacedEmailSender` wrapped around `SesEmailSender` as its
+  `EmailSender`, `new EmailComposer(new CourtCatalogue(COURTS))` and `systemClock`. The dedupe stays set equality
+  against the latest notification (S06 D2): a slot that is booked and freed again isn't sent a second time, and
+  `DATA_MODEL.md` §8 Q7 records that gap for a later spec. The notifier runs its records one after another, so a
+  second message for the same user sees the first one's AP-08 write and is skipped as `already-notified` (S06 D16).
+  A user queued twice, for example after a stream batch is retried, is skipped in the same way.
+- **Send pacing is wiring, not use-case logic.** `NotifyUser` doesn't know about SES's rate limit. The
+  `PacedEmailSender` that `buildNotifyUser` builds once per cold start starts each send at least `SEND_INTERVAL_MS`
+  (1,000 ms, exported from `composition/notifyUser.ts`) after the previous one, which keeps one container under the
+  sandbox's 1 email a second (S06 D7, §8).
+
 `EmailComposer` (`application/services/`) is a pure application service. `compose(recipient, slots)` turns a
 `Preferences` and its slots into an `OutgoingEmail` with subject, text and HTML, and `NotifyUser` uses it. Rendering
 is kept apart from sending, so the email format can be tested without SES. It groups slots by court (display name, or
 the court ID if the catalogue no longer has the court), orders them by date and start time, prints prices as `£x.yy`
 from pence and weekdays from a fixed English table (no `Intl` or locale call), and HTML-escapes every interpolated
-value, which the legacy notifier didn't. S03 built it with structural and escaping tests; S06 adds the golden-file
-test and owns the final wording.
+value, which the legacy notifier didn't. S03 built it with structural and escaping tests. S06 kept S03's wording and
+locked it with golden files: `EmailComposer.golden.test.ts` compares the subject, text and HTML of five cases byte
+for byte with the files in `backend/test/fixtures/emails/`, and rewrites them only when run with `UPDATE_GOLDEN=1`.
 
 ### 5.2 Ports
 
@@ -384,8 +407,9 @@ AP-06) since S04, and each use case depends on only the methods it calls:
 - `CheckCourtAvailability` takes `Pick<SlotRepository, "listForCourtDay" | "save" | "close">` (AP-01, AP-02, AP-03),
   and `composition/checkCourtAvailability.ts` passes `DynamoSlotRepository`. The worker's role has
   `dynamodb:UpdateItem` for AP-03, next to `Query` and `PutItem` (`INFRASTRUCTURE.md` §7).
-- `NotifyUser` takes `Pick<SlotRepository, "listOpenForCourtDay">`, because the notifier never writes slots. Any full
-  `SlotRepository` fits, so S06 can pass `DynamoSlotRepository`.
+- `NotifyUser` takes `Pick<SlotRepository, "listOpenForCourtDay">` (AP-06), because the notifier never writes slots.
+  `composition/notifyUser.ts` passes `DynamoSlotRepository`, and the notifier's role has only `dynamodb:Query` on
+  CourtAvailability (`INFRASTRUCTURE.md` §7).
 
 `BookingProvider` came from `legacy/lambda/types/booking-provider.ts`. It now lives in `application/ports` and returns
 domain `CourtSlot`s instead of `NormalizedSlot`.
@@ -489,11 +513,11 @@ What each table's folder adds:
 | `court-subscription/` | `DynamoSubscriptionRepository` | AP-04, AP-12, AP-13 | AP-04 reads whole items with no projection, so the schema checks every read. AP-12 queries the index named by `SUBSCRIPTIONS_BY_USER` in `courtSubscriptionKeys.ts`. `apply` rejects a key in both lists before any request, drops repeats within each list (`BatchWriteItem` rejects two requests for one key), then calls `batchWrite` |
 | `notification-history/` | `DynamoNotificationRepository` | AP-07, AP-08, AP-11 | Both reads use `queryPage`, newest first: AP-07 with limit 1, AP-11 with the caller's limit. `record` is a `put` guarded by `attribute_not_exists(sentAt)`. `listFor` checks the limit (1–100), then the cursor, before any request. `notificationHistoryKeys.ts` holds `cursorFor`, `startKeyFor(cursor, caller)` and `pageEndKey`, which checks a `LastEvaluatedKey` before it becomes a cursor |
 
-**Which builder constructs which repository (S05, S07).** Each Lambda's composition builder constructs only the
-repository its use case needs, on the shared `documentClient()` (rule 9), with the one table name its env schema reads.
-A function then holds no table name its IAM role can't use (`INFRASTRUCTURE.md` §7). Each builder takes the parsed env
-as an optional argument and calls `loadEnv(<schema>)` only when none is given, so tests build the use case with an
-explicit env and no AWS call.
+**Which builder constructs which repository (S05, S06, S07).** Each Lambda's composition builder constructs only the
+repositories its use case needs, on the shared `documentClient()` (rule 9), with the table names its env schema
+reads. A function then holds no table name its IAM role can't use (`INFRASTRUCTURE.md` §7). Each builder takes the
+parsed env as an optional argument and calls `loadEnv(<schema>)` only when none is given, so tests build the use case
+with an explicit env and no AWS call.
 
 | Builder (`composition/`) | Lambda | Repository | Env schema (`config/env.ts`) | Variable | Patterns called |
 |---|---|---|---|---|---|
@@ -502,12 +526,16 @@ explicit env and no AWS call.
 | `buildSavePreferences` | put-preferences | `DynamoPreferencesRepository` | `PreferencesApiEnv` | `USER_PREFERENCES_TABLE` | AP-10 |
 | `buildListNotifications` | list-notifications | `DynamoNotificationRepository` | `NotificationsApiEnv` | `NOTIFICATION_HISTORY_TABLE` | AP-11 |
 | `buildSyncSubscriptions` | subscription-sync | `DynamoSubscriptionRepository` | `SubscriptionSyncEnv` | `COURT_SUBSCRIPTION_TABLE` | AP-12, AP-13 |
+| `buildFindSubscribers` | stream-handler | `DynamoSubscriptionRepository` | `StreamHandlerEnv` | `COURT_SUBSCRIPTION_TABLE` (and `USER_NOTIFICATION_QUEUE_URL` for `SqsUserNotificationQueue`) | AP-04 |
+| `buildNotifyUser` | notifier | `DynamoPreferencesRepository`, `DynamoSlotRepository`, `DynamoNotificationRepository` | `NotifierEnv` | `USER_PREFERENCES_TABLE`, `COURT_AVAILABILITY_TABLE`, `NOTIFICATION_HISTORY_TABLE` (and `SENDER_ADDRESS`, `SES_CONFIGURATION_SET` for `SesEmailSender`) | AP-05, AP-06, AP-07, AP-08 |
 
 The get and put functions share `PreferencesApiEnv`, but each is its own Lambda with its own builder, because each
 role grants one action (`GetItem` or `UpdateItem`). The sync's env names only CourtSubscription: it never receives the
 UserPreferences table name, and its role can only read that table's stream, so it can't write to the table it listens
-to and start a loop. AP-04 to AP-08 have
-no builder yet; S06's stream handler and notifier wire them.
+to and start a loop. The stream handler's env names only CourtSubscription and the queue, so it can read
+subscriptions but can't touch the CourtAvailability table whose stream it reads. `NotifierEnv` checks
+`SENDER_ADDRESS` as an email address, so a bad deploy fails at cold start instead of at the first send; the address
+appears in no backend file (S06 D21).
 
 ### 6.2 Rules for repositories
 
@@ -784,8 +812,8 @@ export function createWorkerHandler(deps: WorkerHandlerDeps): WorkerHandler { //
 |---|---|---|---|
 | orchestrator | `entrypoints/engine/orchestrator.ts` | EventBridge schedule | |
 | worker | `entrypoints/engine/worker.ts` | SQS, batch size 1 | Powertools `BatchProcessor(SQS)` |
-| stream-handler | `entrypoints/engine/stream-handler.ts` | CourtAvailability stream | `BatchProcessor(DynamoDBStreams)`. Filtering is done in CDK `FilterCriteria`, not in code. |
-| notifier | `entrypoints/engine/notifier.ts` | SQS, batch size 10 | `BatchProcessor(SQS)` |
+| stream-handler | `entrypoints/engine/stream-handler.ts` | CourtAvailability stream, batch size 100, 30 s batching window | Decodes the whole batch, runs `FindSubscribersForOpenedSlots` once, then `BatchProcessor(DynamoDBStreams)` reports the outcomes (S06). Filtering is done in CDK `FilterCriteria`, not in code. |
+| notifier | `entrypoints/engine/notifier.ts` | SQS user-notification queue, batch size 10, `maxConcurrency` 2 | `BatchProcessor(SQS)`, records one after another (S06) |
 | subscription-sync | `entrypoints/engine/subscription-sync.ts` | UserPreferences stream | `BatchProcessor(DynamoDBStreams)`, records one after another (S07) |
 | get-preferences | `entrypoints/api/get-preferences.ts` | HTTP API, `GET /me/preferences` | Powertools HTTP `Router` with one route (S07) |
 | put-preferences | `entrypoints/api/put-preferences.ts` | HTTP API, `PUT /me/preferences` | One-route Router; the body is checked with `PreferencesBody.safeParse`, not the Router's `validation` option (S07) |
@@ -793,8 +821,8 @@ export function createWorkerHandler(deps: WorkerHandlerDeps): WorkerHandler { //
 
 Each Lambda has two files in its folder:
 - **The entry file** (`<name>.ts`, the path in the table and the `TennisFunction` entry) is wiring only: it imports its
-  factory, its composition builder (the stream handler imports its stream decoder instead, and subscription-sync
-  imports both its builder and `decodePreferencesChange`, §6.3) and `logger` from
+  factory, its composition builder (the stream handler also imports `decodeSlotChange`, and subscription-sync
+  `decodePreferencesChange`, §6.3) and `logger` from
   `entrypoints/shared/observability.ts`, and its only other statement is
   `export const handler = create<Name>Handler({ <use case>: build<UseCase>(), logger })`. The worker also passes
   `clock: workerClock`, imported from the same composition module (§6.4), because its factory can't import the
@@ -802,30 +830,35 @@ Each Lambda has two files in its folder:
   first invocation with its name. The three API entries annotate their handler as `ApiHandler`. That type is declared
   in `createGetPreferencesHandler.ts` and re-exported by the put and list factories, so each entry imports it from its
   own factory and the "only its factory, its builder and the logger" rule holds for all three.
-- **The factory** (`create<Name>Handler.ts`) takes its dependencies (the use case as `Pick<UseCase, "execute">`, or
-  the stream decoder; for the worker also a `Clock`) and a `LogSink`, and returns the handler. It holds the event
-  parsing, logging and batch handling. Tests import the factory with fakes, so they never run composition, parse the environment or build SDK
-  clients. Factories don't import `composition/`, `config/`, adapters, the AWS SDK or the Powertools Logger. The API
-  factories also import the Powertools `Router`, `@tennis/api-contracts`, `mappers.ts` and the shared `auth.ts` and
-  `httpErrors.ts`.
+- **The factory** (`create<Name>Handler.ts`) takes its dependencies (the use case as `Pick<UseCase, "execute">`;
+  for the stream handler and subscription-sync also the stream decoder; for the worker also a `Clock`) and a
+  `LogSink`, and returns the handler. It holds the event parsing, logging and batch handling. Tests import the factory
+  with fakes, so they never run composition, parse the environment or build SDK clients. Factories don't import
+  `composition/`, `config/`, adapters, the AWS SDK or the Powertools Logger. The API factories also import the
+  Powertools `Router`, `@tennis/api-contracts`, `mappers.ts` and the shared `auth.ts` and `httpErrors.ts`.
 
 A source-scan test in `backend/test/unit/architecture/entrypoint-layout.test.ts` enforces this layout. It also fixes
-each folder's file list: `entrypoints/engine/` holds exactly its four entries and their four factories (the notifier's
-pair joins in S06), and `entrypoints/api/` exactly the three entries, their three factories and `mappers.ts`. Code the
+each folder's file list: `entrypoints/engine/` holds exactly its five entries and their five factories (the notifier's
+pair joined in S06), and `entrypoints/api/` exactly the three entries, their three factories and `mappers.ts`. Code the
 API factories share therefore goes into `mappers.ts` or `entrypoints/shared/`, never a new file next to them.
 
 **Queue message contracts live next to their ports.** A queue message's Zod schema and inferred type are exported
 from the port file, for example `CourtCheckMessage` in `application/ports/CourtCheckQueue.ts`. The SQS adapter encodes
 with it and the consuming entrypoint decodes with it, so producer and consumer share one definition and the
-entrypoint never imports `adapters/sqs`. `UserNotificationMessage` in `application/ports/UserNotificationQueue.ts`
-(S03) follows the same pattern.
+entrypoint never imports `adapters/sqs`. `UserNotificationMessage` (`{ userId }`, strict) in
+`application/ports/UserNotificationQueue.ts` (S03) follows the same pattern: `SqsUserNotificationQueue` builds every
+body through it and `createNotifierHandler` parses with it (S06). `entrypoint-layout.test.ts` checks that only the
+port file declares it and that those two files import it by value.
 
 **Only entrypoints log.** Use cases return result objects (for example `{ courtId, dates, slotsFetched,
 slotsWritten, slotsClosed }`) and the handler logs them; domain, application and adapters never log. Every handler
 calls `logger.addContext(context)` first. Batch handlers build a new Powertools `BatchProcessor` per invocation, so no
 state leaks between invocations, and failed records are reported in `batchItemFailures`. The worker also logs each
 failed record at error level (`court check failed`) before rethrowing it, and runs its records one after another
-(`processInParallel: false`) so a larger batch never multiplies the load on Better.
+(`processInParallel: false`) so a larger batch never multiplies the load on Better. The stream handler and the
+notifier (S06) log every error attribute as a plain `{ name, message }`, without the stack: the Powertools Logger
+copies every own property of an `Error` into the line, which could carry a `ValidationError`'s `details` or an SDK
+error's metadata (S06 D17).
 
 **Stale court-check messages (S05).** The worker handler takes each record through these steps, in this order:
 1. **`SentTimestamp`.** The record's SQS `SentTimestamp` attribute (epoch milliseconds, set when the orchestrator
@@ -855,6 +888,58 @@ Worker log lines:
 Powertools serialises errors nested in arrays, and no stack is logged per date. A `court check failed` line comes
 from an invalid `SentTimestamp`, an invalid body, an unknown court, a `CourtCheckError` or any other error from the
 use case, and in every case the record is reported in `batchItemFailures`.
+
+**Stream handler (S06).** `createStreamHandler` takes `decode` (`decodeSlotChange`), `findSubscribers`
+(`Pick<FindSubscribersForOpenedSlots, "execute">`) and a `LogSink`. Each invocation:
+1. **Decodes every record.** A REMOVE decodes to `null` and is skipped. A record the decoder rejects is logged as
+   `slot change undecodable` and fails on its own; the others carry on.
+2. **Logs each opening.** One `slot opened` line per decoded change whose `opensSlot()` is true, with S02's
+   attributes.
+3. **Looks up subscribers once.** If at least one change opens a slot, it calls `findSubscribers.execute` once with
+   every decoded change and logs `subscribers queued` with the result. A batch that opens nothing makes no call and
+   writes no line (S06 D14). If AP-04 or the enqueue fails, it logs `subscribers lookup failed` and every decoded
+   record fails, because the use case gives no per-record result (S06 D15). The mapping then retries and bisects the
+   batch, and a user queued twice is skipped by the notifier's AP-07 check.
+4. **Reports the outcomes.** A new `BatchProcessor(EventType.DynamoDBStreams)` runs over the batch with a reporter that
+   throws each record's stored error, from a map keyed by the record objects Powertools passes through unchanged. So
+   the response keeps S02's behaviour: a record with no `SequenceNumber` is reported as `""`, and when every record
+   failed Powertools rejects with `FullBatchFailureError` and Lambda retries the whole batch (S06 D13).
+
+The filter (only INSERT or MODIFY records whose new image is open), the 30 s batching window, the retries, bisecting
+and the `StreamHandlerFailures` destination are set on the event source mapping (`INFRASTRUCTURE.md` §6.4).
+
+**Notifier handler (S06).** `createNotifierHandler` takes `notifyUser` (`Pick<NotifyUser, "execute">`) and a
+`LogSink`. Each invocation builds a new `BatchProcessor(EventType.SQS)` and runs the records one after another
+(`processInParallel: false`), so a second message for the same user sees the first one's AP-08 write (S06 D16). Per
+record:
+1. **Body.** `JSON.parse`, `UserNotificationMessage.safeParse` and `UserId.of`. Every failure is a `ValidationError`
+   that names the problem without quoting the body; `JSON.parse`'s own message is dropped, because it quotes the start
+   of the body.
+2. **Use case.** `notifyUser.execute(userId)`, then `user notified` for a send or `notification skipped` for a skip.
+   When the send succeeded but `record` returned `false`, it also logs `notification not recorded` at warn and the
+   record still succeeds, because the email has gone and a retry would send it again (S06 R6.9).
+3. **Errors.** Any error is logged as `notification failed` and rethrown, so Powertools reports the record in
+   `batchItemFailures` and SQS retries only that user. When every record fails, Powertools rejects with
+   `FullBatchFailureError` instead.
+
+The pacing between sends lives in the email sender the builder wraps, not in the handler (§5.1, §8).
+
+Stream handler and notifier log lines:
+
+| Lambda | Message | Level | Attributes |
+|---|---|---|---|
+| stream-handler | `slot opened` | info | `courtId`, `date`, `startTime`, `spaces`, `costPence`, `eventName` (S02, unchanged) |
+| stream-handler | `slot change undecodable` | error | `eventID`, `sequenceNumber`, `error` (`{ name, message }`) |
+| stream-handler | `subscribers queued` | info | `slotsOpened`, `keysQueried`, `usersQueued` |
+| stream-handler | `subscribers lookup failed` | error | `records` (the number of decoded records failed), `error` (`{ name, message }`) |
+| notifier | `user notified` | info | `userId`, `slotCount`, `sesMessageId` |
+| notifier | `notification skipped` | info | `userId`, `reason` (`no-preferences`, `inactive`, `no-matching-slots`, `already-notified`), `slotCount` |
+| notifier | `notification not recorded` | warn | `userId`, `sesMessageId` |
+| notifier | `notification failed` | error | `messageId` (SQS), `userId` (when the body parsed), `error` (`{ name, message }`) |
+
+No line holds an email address, a name, a message body or validation details. An `EmailSendError`'s message has
+every address replaced by `<address>` (§8), so `notification failed` can't carry a recipient either. A thrown
+non-`Error` is logged with the name `Error`.
 
 Shared entrypoint code lives in `entrypoints/shared/`:
 - `observability.ts`: the one Powertools `Logger`, and the `LogSink` type (`Pick<Logger, "info" | "warn" | "error" |
@@ -1018,10 +1103,10 @@ tennis_app/
 │   │   │   │   └── streams/               # decodeSlotChange, decodePreferencesChange, streamImage (§6.3)
 │   │   │   ├── booking-providers/
 │   │   │   │   ├── BookingProviderRegistry.ts
-│   │   │   │   ├── better/                # BetterApiClient, BetterProvider, API types
+│   │   │   │   ├── better/                # BetterApiClient, BetterProvider, betterApi.ts (response schema)
 │   │   │   │   └── clubspark/
-│   │   │   ├── ses/                       # SesEmailSender
-│   │   │   ├── sqs/                       # SqsCourtCheckQueue, SqsUserNotificationQueue
+│   │   │   ├── ses/                       # SesEmailSender, PacedEmailSender (S06)
+│   │   │   ├── sqs/                       # SqsCourtCheckQueue, SqsUserNotificationQueue (S06)
 │   │   │   └── clock/                     # systemClock
 │   │   ├── entrypoints/
 │   │   │   ├── api/                       # get-preferences, put-preferences, list-notifications
@@ -1050,6 +1135,58 @@ tennis_app/
 │
 └── frontend/                              # later
 ```
+
+**Adapters added in S06.** The SQS and SES adapters take their SDK client as `Pick<Client, "send">` and their
+settings through the constructor, so tests pass a recording client and no adapter reads `process.env`. `composition/clients.ts` creates one
+`SESv2Client` per execution environment (`sesClient()`, like `sqsClient()`), with the SDK's standard retry kept, so a
+throttled send is retried inside the invocation before SQS retries the record (S06 D19).
+- **`SqsUserNotificationQueue`** implements `UserNotificationQueue`. It sends one message per user, with the body
+  built through `UserNotificationMessage.parse` (exactly `{"userId":"<id>"}`), in `SendMessageBatch` calls of at most
+  10 entries, in list order, with each entry's `Id` its position in the batch. Entries SQS rejects don't stop later
+  batches: every batch is sent, then the rejected entries are thrown together as one `UserNotificationQueueError`
+  naming each user ID, code and message. A `send` that rejects outright is rethrown unchanged at once, because later
+  calls would most likely fail the same way. It copies `SqsCourtCheckQueue`'s structure rather than sharing a generic
+  with it, so S02 code is unchanged (S06 D20). User IDs are Cognito `sub`s, so the error may name them.
+- **`SesEmailSender`** implements `EmailSender` with one SESv2 `SendEmail` call: `FromEmailAddress` is the configured
+  sender (`SENDER_ADDRESS`), `Destination.ToAddresses` is `[email.to]`, `Content.Simple` holds the subject, text and
+  HTML, each with `Charset: "UTF-8"`, and `ConfigurationSetName` is `SES_CONFIGURATION_SET`. It sets no reply-to,
+  tags or list options. It resolves to SES's `MessageId`. A rejected call becomes an `EmailSendError` whose message
+  is `describeSesError(error)`; a response with no or an empty `MessageId` becomes
+  `EmailSendError("MissingMessageId: …")`, because AP-08 can't record a notification without it.
+- **Address redaction.** `EmailSendError` has no `cause`, because SES messages can name the recipient (for example
+  "Email address is not verified. The following identities failed the check in region EU-WEST-2: <address>"), and
+  Lambda's runtime and Powertools would serialise a cause into the logs (S06 D18). `describeSesError` builds
+  `<name>: <message>` (`UnknownError: …` for a non-`Error`) and replaces, across the whole line, every match of
+  `/[^\s<>()",;:@]+@[^\s<>()"',;:@]+/g` with `<address>`. The pattern is deliberately loose, because a missed
+  address leaks personal data while an over-eager match only hides a word. It allows `'` before the `@`, because RFC
+  5322 permits it in local parts (`o'brien@example.com`). Property 3 found that the design's pattern, which excluded
+  `'` on both sides, left an address whose local part ends in `'` (`a'@example.com`) whole, and hid only the part
+  after the `'` in `o'brien@example.com`. The looser pattern also hides a little more than the address, which
+  is harmless: an opening quote just before an address, and text joined to it by a character the pattern allows,
+  such as the `identity/` before the recipient in the dev `AccessDenied` message (S06 task 15.8).
+- **`PacedEmailSender`** is a decorator on any `EmailSender`. Its `Pacing` holds `minIntervalMs`, `nowMs` and
+  `sleep`; production passes `SEND_INTERVAL_MS` (1,000), `Date.now` and a `setTimeout` wait, and tests a manual clock.
+  Each send starts at least `minIntervalMs` after the previous start, waiting exactly the remainder or not at all,
+  and the first send never waits. The start is recorded before the inner call, so a send that fails still counts:
+  SES saw the request. `buildNotifyUser` builds one per cold start, so the spacing also holds across warm
+  invocations, and the notifier never calls it concurrently. Two containers (`maxConcurrency` 2) can still send in
+  the same second; SES then throttles one, and the SDK retry or SQS absorbs it (S06 D7).
+
+**Better entries that can't be booked yet (S06).** Better can list an entry with `action_to_show.status` `null`.
+S02's schema required a string, so such a response failed its date and with it the court check: on 27 December 2026
+the dev worker logged 60 `CourtCheckError`s between 21:00 and 21:57 London, each failing on London today + 6 with
+`data.N.action_to_show.status: Invalid input: expected string, received null`, and none after the 22:00 release
+(S06 D11). The working explanation is that the newest date's entries carry a `null` status in the hour before they
+are released; a recorded response to confirm it is still to be captured (S06 task 2). The rule since S06:
+- `betterApi.ts` reads the status as `z.string().nullable().default(null)`, so `BetterSlot.action_to_show.status` is
+  `string | null`, and a `null` status and a missing `status` key both become `null` (S06 D1). The default fills a
+  missing key only. A missing `action_to_show`, or a status that is a number, boolean, object or array, still throws
+  `BetterApiError` naming the date and the field, so a real API change stays visible.
+- `BetterProvider.isBookable` (status `"BOOK"` and at least one space) drops a `null` entry as it drops `FULL`, with
+  no branch of its own, and never parses its price, so a label such as `Members only` can't fail it. A stored open
+  slot whose entry turns `null` is closed by AP-03 like any slot missing from the fetch.
+- Only comments changed in `BetterApiClient.ts` and `BetterProvider.ts` (S06 D12). The request, the timeout, the 422
+  rule and the start-time, spaces, price, date and date-mismatch checks are unchanged (S06 R1.6).
 
 Root scripts (none of them touch `legacy/`):
 
@@ -1169,8 +1306,8 @@ Since S01 the current code lives under `legacy/`: the `lambda/` paths below are 
 | `types/court-ids.ts`, `src/config.ts` (`COURT_CONFIGS`) | `domain/courts/` | Environment config separates out into `config/` |
 | `src/userStore.ts` (matching logic) | `domain/preferences/` (`Preferences.wants`, `DayTimeWindow.contains`) | Ported in S03 with its 12 `tests/userStore.test.ts` cases. The exclusive `hourEnd` rule is kept; the two cases that expected Sunday 14:00 to match a window ending at 14 were stale (the README records the fix to exclusive) and were ported with corrected expectations. The two "empty array" cases became `create` rejections, since empty courts or windows are no longer allowed. Its DynamoDB code is replaced by repositories. |
 | `src/worker.ts` | `entrypoints/engine/worker.ts` + `CheckCourtAvailability` + `SlotChangeDetector` + `DynamoSlotRepository` | The "stored open slot missing from the response" comparison is `SlotChangeDetector`'s `toClose` (S03); since S05 the worker closes those slots with AP-03 |
-| `src/stream-handler.ts` | `entrypoints/engine/stream-handler.ts` + `FindSubscribersForOpenedSlots` | The scan is replaced by AP-04. `FindSubscribersForOpenedSlots` built in S03; S06 wires it into the stream handler |
-| `src/notifier.ts` | `entrypoints/engine/notifier.ts` + `NotifyUser` + `EmailComposer` + `SesEmailSender` | `NotifyUser` and `EmailComposer` built in S03 (the legacy email layout, plus a text part and HTML escaping); S06 adds the entrypoint, `SesEmailSender` and the email golden file |
+| `src/stream-handler.ts` | `entrypoints/engine/stream-handler.ts` + `FindSubscribersForOpenedSlots` | The scan is replaced by AP-04. `FindSubscribersForOpenedSlots` built in S03; S06 wired it into the stream handler |
+| `src/notifier.ts` | `entrypoints/engine/notifier.ts` + `NotifyUser` + `EmailComposer` + `SesEmailSender` | `NotifyUser` and `EmailComposer` built in S03 (the legacy email layout, plus a text part and HTML escaping); S06 added the entrypoint, `SesEmailSender`, `PacedEmailSender` and the email golden files |
 | `src/orchestrator.ts` | `entrypoints/engine/orchestrator.ts` + `QueueCourtChecks` | |
 | `types/state.ts` | `adapters/dynamodb/court-availability/CourtAvailabilityItem.ts` | Legacy fields dropped (`DATA_MODEL.md` §7) |
 | `src/index.ts`, `src/checker.ts`, `src/stateDiffer.ts` | delete | The legacy single-Lambda path. `index.ts` already says it's replaced. |

@@ -1,5 +1,6 @@
 // Bundle load test: Requirements 14.1, 14.2, 14.4 (design D24; INFRASTRUCTURE.md §5 and §12 item 2); S07 R14.4
-// and D30 for the subscription-sync and API bundles.
+// and D30 for the subscription-sync and API bundles; S06 R13.3, R13.4 and D28 for the stream handler's AP-04 wiring
+// and the Notifier bundle.
 //
 // S01 deferred the question of whether the ESM bundles need a `createRequire` banner: esbuild's ESM output throws
 // "Dynamic require of … is not supported" when a bundled CommonJS module requires a Node built-in. Only loading the
@@ -15,6 +16,8 @@ import os from "node:os";
 import path from "node:path";
 import { AssetStaging, type CfnElement, Stack } from "aws-cdk-lib";
 import { Template } from "aws-cdk-lib/assertions";
+import { EmailSending } from "../lib/constructs/EmailSending";
+import { Monitoring } from "../lib/constructs/Monitoring";
 import { NotificationEngine } from "../lib/constructs/NotificationEngine";
 import { PreferencesApi } from "../lib/constructs/PreferencesApi";
 import { REPO_ROOT, TennisFunction } from "../lib/constructs/TennisFunction";
@@ -35,22 +38,37 @@ const CONFIG: StageConfig = {
   retainData: false,
   siteOrigins: ["http://localhost:5173"],
   adminPasswordAuth: true,
+  // S06 StageConfig fields (mechanical, S06 R15.10, D40); values unlike config.ts.
+  hostedZone: { hostedZoneId: "Z0BUNDLETEST", zoneName: "bundle-test.test" },
+  sesIdentity: "mail.bundle-test.test",
+  senderAddress: "notify@mail.bundle-test.test",
+  opsEmail: null,
+  sandboxRecipients: [],
 };
 // Stack names follow the app's `<Prefix>-<Stack>` form, as in NotificationEngine.test.ts.
 const STATEFUL_ID = "BundleTest-Stateful";
 const ENGINE_STACK_ID = "BundleTest-App";
 const FIXTURES_DIR: string = path.join(REPO_ROOT, "backend", "test", "fixtures", "events");
 const STREAM_INSERT_FIXTURE: string = path.join(FIXTURES_DIR, "stream-insert-open.json");
+const STREAM_MODIFY_SPACES_FIXTURE: string = path.join(FIXTURES_DIR, "stream-modify-open-spaces-changed.json");
 const HTTP_GET_PREFERENCES_FIXTURE: string = path.join(FIXTURES_DIR, "http-get-preferences.json");
 const PREFERENCES_INSERT_FIXTURE: string = path.join(FIXTURES_DIR, "preferences-insert.json");
+const SQS_USER_NOTIFICATION_FIXTURE: string = path.join(FIXTURES_DIR, "sqs-user-notification.json");
 /** The child prints its report on one line after this marker, so Powertools' JSON log lines can't be mistaken for it. */
 const REPORT_MARKER = "BUNDLE_TEST_REPORT ";
 const CHILD_TIMEOUT_MS = 30_000;
 
-type EngineFunctionId = "Orchestrator" | "Worker" | "StreamHandler" | "SubscriptionSync";
+type EngineFunctionId = "Orchestrator" | "Worker" | "StreamHandler" | "SubscriptionSync" | "Notifier";
 type ApiFunctionId = "GetPreferences" | "PutPreferences" | "ListNotifications";
 type FunctionId = EngineFunctionId | ApiFunctionId;
-const ENGINE_FUNCTION_IDS: readonly EngineFunctionId[] = ["Orchestrator", "Worker", "StreamHandler", "SubscriptionSync"];
+const ENGINE_FUNCTION_IDS: readonly EngineFunctionId[] = [
+  "Orchestrator",
+  "Worker",
+  "StreamHandler",
+  "SubscriptionSync",
+  // S06 R13.3.
+  "Notifier",
+];
 const API_FUNCTION_IDS: readonly ApiFunctionId[] = ["GetPreferences", "PutPreferences", "ListNotifications"];
 // Every function in the app: the esbuild count below checks that no function is left out of this list.
 const FUNCTION_IDS: readonly FunctionId[] = [...ENGINE_FUNCTION_IDS, ...API_FUNCTION_IDS];
@@ -149,11 +167,16 @@ function buildBundles(): { readonly bundles: readonly Bundle[]; readonly spawnCa
     const app = newCliLikeApp();
     const stateful = new StatefulStack(app, STATEFUL_ID, { env: ENV, config: CONFIG });
     const stack = new Stack(app, ENGINE_STACK_ID, { env: ENV });
+    // S06: the engine takes the sending settings from EmailSending, which takes the ops topic from Monitoring (D23).
+    const monitoring = new Monitoring(stack, "Monitoring", { config: CONFIG });
+    const email = new EmailSending(stack, "EmailSending", { config: CONFIG, opsTopic: monitoring.opsTopic });
     const engine = new NotificationEngine(stack, "NotificationEngine", {
       config: CONFIG,
       courtAvailability: stateful.tables.courtAvailability,
       userPreferences: stateful.tables.userPreferences,
       courtSubscription: stateful.tables.courtSubscription,
+      notificationHistory: stateful.tables.notificationHistory,
+      email,
     });
     // The construct IDs AppStack uses, so the functions sit at the same paths as in the app.
     const api = new PreferencesApi(stack, "PreferencesApi", {
@@ -308,46 +331,89 @@ describe("R14.1 each bundle loads in Node and exports a handler function", () =>
       "NODE_OPTIONS",
       "POWERTOOLS_SERVICE_NAME",
     ]);
+    // S06 R11.7: the AP-04 lookup's table and the user-notification queue.
     expect(Object.keys(bundleFor("StreamHandler").environment).sort()).toEqual([
+      "COURT_SUBSCRIPTION_TABLE",
       "NODE_OPTIONS",
       "POWERTOOLS_SERVICE_NAME",
+      "USER_NOTIFICATION_QUEUE_URL",
     ]);
   });
 });
 
-describe("R14.2 the StreamHandler bundle handles the INSERT fixture without calling AWS", () => {
-  let run: ChildRun;
+// S06 D28 replaces S02's R14.2 block: an opening now reaches DynamoDB, so the INSERT fixture can no longer succeed
+// offline. A record that opens nothing still returns no failure; an opening runs the real wiring as far as the
+// DynamoDB client's credential resolution, which fails before any request in the credential-free child.
+describe("S06 R13.4 the StreamHandler bundle handles a record that opens nothing, and stops an opening at credential resolution", () => {
+  describe("a MODIFY that only changes spaces (no opening)", () => {
+    let run: ChildRun;
 
-  beforeAll(() => {
-    run = runBundle(bundleFor("StreamHandler"), STREAM_INSERT_FIXTURE);
-  });
+    beforeAll(() => {
+      run = runBundle(bundleFor("StreamHandler"), STREAM_MODIFY_SPACES_FIXTURE);
+    });
 
-  it('returns { "batchItemFailures": [] }', () => {
-    expect({ status: run.status, signal: run.signal, stderr: run.stderr, report: run.report }).toEqual({
-      status: 0,
-      signal: null,
-      stderr: "",
-      report: { handlerType: "function", result: { batchItemFailures: [] } },
+    it('returns { "batchItemFailures": [] } with nothing on stderr', () => {
+      expect({ status: run.status, signal: run.signal, stderr: run.stderr, report: run.report }).toEqual({
+        status: 0,
+        signal: null,
+        stderr: "",
+        report: { handlerType: "function", result: { batchItemFailures: [] } },
+      });
+    });
+
+    it("writes no log line: no `slot opened`, no lookup and no `subscribers queued` (S06 R4.11)", () => {
+      expect(run.logLines).toEqual([]);
     });
   });
 
-  it("logs exactly one `slot opened` line for the fixture's slot (R9.1, R9.2)", () => {
-    const opened = run.logLines.filter((l: Record<string, unknown>) => l["message"] === "slot opened");
-    expect(opened).toHaveLength(1);
-    expect(opened[0]).toMatchObject({
-      level: "INFO",
-      service: "StreamHandler",
-      courtId: "highbury-tennis",
-      date: "2026-12-27",
-      startTime: "10:00",
-      spaces: 2,
-      costPence: 1285,
-      eventName: "INSERT",
-    });
-  });
+  describe("the INSERT fixture (an opening)", () => {
+    let run: ChildRun;
 
-  it("writes no error-level log line", () => {
-    expect(run.logLines.filter((l: Record<string, unknown>) => l["level"] === "ERROR")).toEqual([]);
+    beforeAll(() => {
+      run = runBundle(bundleFor("StreamHandler"), STREAM_INSERT_FIXTURE);
+    });
+
+    it("rejects with FullBatchFailureError, the batch's only record having failed", () => {
+      // stderr holds the handler's `subscribers lookup failed` ERROR line, checked below.
+      expect({ status: run.status, signal: run.signal, stderrOther: run.stderrOther, report: run.report }).toEqual({
+        status: 0,
+        signal: null,
+        stderrOther: [],
+        report: {
+          handlerType: "function",
+          error: {
+            name: "FullBatchFailureError",
+            message: "All records failed processing. See individual errors below.",
+          },
+        },
+      });
+    });
+
+    it("logs `slot opened` for the fixture's slot, then `subscribers lookup failed` with the SDK's credentials error, and nothing else", () => {
+      expect(run.logLines.map((l: Record<string, unknown>) => l["message"])).toEqual([
+        "slot opened",
+        "subscribers lookup failed",
+      ]);
+      expect(run.logLines[0]).toMatchObject({
+        level: "INFO",
+        service: "StreamHandler",
+        courtId: "highbury-tennis",
+        date: "2026-12-27",
+        startTime: "10:00",
+        spaces: 2,
+        costPence: 1285,
+        eventName: "INSERT",
+      });
+      // A plain { name, message } (S06 D17). CredentialsProviderError is what the SDK's default chain throws when no
+      // provider has credentials, so the lookup got as far as signing its first DynamoDB request and no further.
+      expect(run.logLines[1]).toMatchObject({
+        level: "ERROR",
+        service: "StreamHandler",
+        records: 1,
+        error: { name: "CredentialsProviderError", message: "Could not load credentials from any providers" },
+      });
+      expect(Object.keys(run.logLines[1]?.["error"] as Record<string, unknown>).sort()).toEqual(["message", "name"]);
+    });
   });
 });
 
@@ -432,5 +498,50 @@ describe("S07 R14.4 the SubscriptionSync bundle rejects a batch whose only recor
       sequenceNumber: SEQUENCE_NUMBER,
       error: { name: "ValidationError" },
     });
+  });
+});
+
+// S06 D28: a `{}` body fails the message schema before any DynamoDB or SES call, so the real bundle and wiring run
+// with no network. The record is the only one in the batch, so Powertools throws once it has failed.
+describe("S06 R13.3 the Notifier bundle rejects a batch whose only body is {}", () => {
+  let messageId: string;
+  let run: ChildRun;
+
+  beforeAll(() => {
+    const fixture = JSON.parse(readFileSync(SQS_USER_NOTIFICATION_FIXTURE, "utf8")) as {
+      Records: readonly { readonly messageId: string }[];
+    };
+    const [first] = fixture.Records;
+    if (first === undefined) throw new Error("sqs-user-notification.json has no record");
+    const record = { ...first, body: "{}" };
+    messageId = record.messageId;
+    run = runBundle(bundleFor("Notifier"), writeEvent("sqs-user-notification-empty-body.json", { Records: [record] }));
+  });
+
+  it("rejects with FullBatchFailureError", () => {
+    // stderr holds the handler's `notification failed` ERROR line, checked below.
+    expect({ status: run.status, signal: run.signal, stderrOther: run.stderrOther, report: run.report }).toEqual({
+      status: 0,
+      signal: null,
+      stderrOther: [],
+      report: {
+        handlerType: "function",
+        error: {
+          name: "FullBatchFailureError",
+          message: "All records failed processing. See individual errors below.",
+        },
+      },
+    });
+  });
+
+  it("logs `notification failed` for that message with a ValidationError and no user ID, and nothing else", () => {
+    expect(run.logLines.map((l: Record<string, unknown>) => l["message"])).toEqual(["notification failed"]);
+    expect(run.logLines[0]).toMatchObject({
+      level: "ERROR",
+      service: "Notifier",
+      messageId,
+      error: { name: "ValidationError" },
+    });
+    expect(run.logLines[0]).not.toHaveProperty("userId");
   });
 });

@@ -1,0 +1,367 @@
+import { FullBatchFailureError } from "@aws-lambda-powertools/batch";
+import type { SQSBatchResponse, SQSEvent, SQSRecord } from "aws-lambda";
+import type { OutgoingEmail } from "../../../../src/application/ports/EmailSender";
+import { EmailComposer } from "../../../../src/application/services/EmailComposer";
+import { NotifyUser } from "../../../../src/application/use-cases/NotifyUser";
+import { CourtCatalogue } from "../../../../src/domain/courts/CourtCatalogue";
+import { CourtId } from "../../../../src/domain/courts/CourtId";
+import { COURTS } from "../../../../src/domain/courts/courts";
+import { Notification } from "../../../../src/domain/notifications/Notification";
+import { DayTimeWindow } from "../../../../src/domain/preferences/DayTimeWindow";
+import { Preferences } from "../../../../src/domain/preferences/Preferences";
+import { UserId } from "../../../../src/domain/shared/UserId";
+import type { CourtSlot } from "../../../../src/domain/slots/CourtSlot";
+import type { SlotId } from "../../../../src/domain/slots/SlotId";
+import { createNotifierHandler, type NotifierHandler } from "../../../../src/entrypoints/engine/createNotifierHandler";
+import { FixedClock } from "../../../fakes/FixedClock";
+import { InMemoryNotificationRepository } from "../../../fakes/InMemoryNotificationRepository";
+import { InMemoryPreferencesRepository } from "../../../fakes/InMemoryPreferencesRepository";
+import { InMemorySlotRepository } from "../../../fakes/InMemorySlotRepository";
+import { type LogEntry, RecordingLogSink } from "../../../fakes/RecordingLogSink";
+import { RecordingEmailSender } from "../../../fakes/RecordingEmailSender";
+import { buildSlot, slotId } from "../../domain/slots/buildSlot";
+import { lambdaContext, loadEventFixture } from "../handlerFixtures";
+
+// The user-notification message as SQS delivers it to the notifier's event source, sent by the stream handler.
+const FIXTURE: SQSEvent = loadEventFixture("sqs-user-notification") as SQSEvent;
+const FIXTURE_RECORD: SQSRecord = onlyRecord(FIXTURE);
+
+function onlyRecord(event: SQSEvent): SQSRecord {
+  const [record] = event.Records;
+  if (record === undefined || event.Records.length !== 1) {
+    throw new Error("sqs-user-notification.json must hold one record");
+  }
+  return record;
+}
+
+const CONTEXT_NAME: string = "TennisDev-App-Notifier";
+
+// The fixture's user, and a second user for batches that mix outcomes.
+const ALEX: string = "8c1f2e9a-3b4d-4a6e-9f10-2d7c5b8e1a23";
+const SAM: string = "4a7b9c2d-6e1f-4b3a-8c5d-7e9f0a1b2c3d";
+const EMAILS: Readonly<Record<string, string>> = { [ALEX]: "alex@example.com", [SAM]: "sam@example.com" };
+
+// 10:00 London on Sunday 2026-12-27 (GMT), so the notification week starts that day.
+const NOW: Date = new Date("2026-12-27T10:00:00.000Z");
+
+// highbury-tennis, Sunday 2026-12-27 10:00, open: inside the preferences' Sunday 10–12 window.
+const OPEN_SLOT: CourtSlot = buildSlot();
+const OPEN_SLOT_ID: string = "highbury-tennis#2026-12-27#10:00";
+
+/** Sunday 10:00–11:59 starts on highbury-tennis, stored form (NotifyUser reads restored preferences). */
+function preferencesFor(userId: string, active: boolean = true): Preferences {
+  return Preferences.restore({
+    userId: UserId.of(userId),
+    email: EMAILS[userId] ?? "someone@example.com",
+    name: "Alex",
+    courts: [CourtId.of("highbury-tennis")],
+    windows: [DayTimeWindow.of({ day: 0, hourStart: 10, hourEnd: 12 })],
+    active,
+  });
+}
+
+function notification(userId: string, sentAt: Date, ids: readonly SlotId[]): Notification {
+  return Notification.create({
+    userId: UserId.of(userId),
+    sentAt,
+    slotIds: ids,
+    deliveryStatus: "sent",
+    messageId: "earlier-message",
+  });
+}
+
+interface HarnessOptions {
+  readonly preferences?: readonly Preferences[];
+  readonly slots?: readonly CourtSlot[];
+  readonly notifications?: readonly Notification[];
+  readonly sender?: (journal: string[]) => RecordingEmailSender;
+}
+
+interface Harness {
+  /** Shared by every fake, so the order of calls across ports and records is visible. */
+  readonly journal: string[];
+  readonly notifications: InMemoryNotificationRepository;
+  readonly sender: RecordingEmailSender;
+  readonly logger: RecordingLogSink;
+  readonly handler: NotifierHandler;
+}
+
+// The real NotifyUser on the in-memory fakes, so each case checks what reaches the ports, not a stand-in's calls.
+function harness(options: HarnessOptions = {}): Harness {
+  const journal: string[] = [];
+  const notifications: InMemoryNotificationRepository = new InMemoryNotificationRepository({
+    journal,
+    initial: options.notifications ?? [],
+  });
+  const sender: RecordingEmailSender = options.sender?.(journal) ?? new RecordingEmailSender({ journal });
+  const logger: RecordingLogSink = new RecordingLogSink();
+  const notifyUser: NotifyUser = new NotifyUser(
+    new InMemoryPreferencesRepository({ journal, initial: options.preferences ?? [preferencesFor(ALEX)] }),
+    new InMemorySlotRepository({ journal, initial: options.slots ?? [OPEN_SLOT] }),
+    notifications,
+    sender,
+    new EmailComposer(new CourtCatalogue(COURTS)),
+    new FixedClock(NOW),
+  );
+  return { journal, notifications, sender, logger, handler: createNotifierHandler({ notifyUser, logger }) };
+}
+
+/** A record like the fixture's, with its own message ID and body, so a batch can mix messages. */
+function sqsRecord(messageId: string, body: string): SQSRecord {
+  return { ...FIXTURE_RECORD, messageId, body };
+}
+
+function bodyFor(userId: string): string {
+  return JSON.stringify({ userId });
+}
+
+function sqsEvent(...records: SQSRecord[]): SQSEvent {
+  return { Records: records };
+}
+
+function failedIds(response: SQSBatchResponse): string[] {
+  return response.batchItemFailures.map((failure) => failure.itemIdentifier);
+}
+
+/** AP-05 reads, in call order: the first port call of every NotifyUser run, so one per use-case call. */
+function preferenceReads(journal: readonly string[]): string[] {
+  return journal.filter((entry: string) => entry.startsWith("get preferences "));
+}
+
+function recordCalls(journal: readonly string[]): string[] {
+  return journal.filter((entry: string) => entry.startsWith("record "));
+}
+
+function recipients(sender: RecordingEmailSender): string[] {
+  return sender.sent.map((email: OutgoingEmail) => email.to);
+}
+
+function messages(logger: RecordingLogSink): string[] {
+  return logger.entries.map((entry: LogEntry) => entry.message);
+}
+
+function onlyLine(logger: RecordingLogSink, message: string): LogEntry {
+  const lines: LogEntry[] = logger.withMessage(message);
+  expect(lines).toHaveLength(1);
+  const [line] = lines;
+  if (line === undefined) throw new Error(`no "${message}" line`);
+  return line;
+}
+
+describe("R6.1/R6.7 createNotifierHandler emails a user with matching slots", () => {
+  it("the fixture's body is the message the stream handler sends", () => {
+    expect(JSON.parse(FIXTURE_RECORD.body)).toStrictEqual({ userId: ALEX });
+  });
+
+  it("sends one email to the fixture's user, records it, and logs `user notified` with userId, slotCount and sesMessageId", async () => {
+    const h: Harness = harness();
+
+    const response: SQSBatchResponse = await h.handler(FIXTURE, lambdaContext(CONTEXT_NAME));
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(recipients(h.sender)).toEqual([EMAILS[ALEX]]);
+    const latest: Notification | null = await h.notifications.latestFor(UserId.of(ALEX));
+    expect(latest?.slotIds.map((id: SlotId) => id.toString())).toEqual([OPEN_SLOT_ID]);
+    expect(latest?.messageId).toBe("msg-1");
+    // A sent email writes only this line, so the deploy evidence is one greppable message.
+    expect(messages(h.logger)).toEqual(["user notified"]);
+    const line: LogEntry = onlyLine(h.logger, "user notified");
+    expect(line.level).toBe("info");
+    expect(line.attributes).toStrictEqual({ userId: ALEX, slotCount: 1, sesMessageId: "msg-1" });
+  });
+});
+
+describe("R6.2/R6.5/R6.6 each skip logs `notification skipped` with its reason, and sends nothing", () => {
+  it.each([
+    ["no-preferences", { preferences: [] }, 0],
+    ["inactive", { preferences: [preferencesFor(ALEX, false)] }, 0],
+    ["no-matching-slots", { slots: [] }, 0],
+    // The latest email listed exactly the slots that match now (AP-07).
+    [
+      "already-notified",
+      { notifications: [notification(ALEX, new Date("2026-12-27T09:00:00.000Z"), [OPEN_SLOT.id])] },
+      1,
+    ],
+  ] as const)("%s", async (reason: string, options: HarnessOptions, slotCount: number) => {
+    const h: Harness = harness(options);
+
+    const response: SQSBatchResponse = await h.handler(FIXTURE, lambdaContext(CONTEXT_NAME));
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(h.sender.sent).toEqual([]);
+    expect(recordCalls(h.journal)).toEqual([]);
+    expect(messages(h.logger)).toEqual(["notification skipped"]);
+    const line: LogEntry = onlyLine(h.logger, "notification skipped");
+    expect(line.level).toBe("info");
+    expect(line.attributes).toStrictEqual({ userId: ALEX, reason, slotCount });
+  });
+});
+
+describe("R6.8 a rejected send fails its record, records nothing and logs `notification failed`", () => {
+  // What SesEmailSender throws, with extra own properties as SDK errors carry: the Logger would copy every one of
+  // them into the line (D17), so the handler must log only the name and the redacted message.
+  function rejection(): Error {
+    const error: Error = new Error(
+      "MessageRejected: Email address is not verified. The following identities failed the check in region EU-WEST-2: <address>",
+    );
+    error.name = "EmailSendError";
+    return Object.assign(error, { recipient: EMAILS[ALEX], $metadata: { httpStatusCode: 400 } });
+  }
+
+  it("reports only that record, emails the next user, and logs messageId, userId and a plain { name, message }", async () => {
+    const h: Harness = harness({ preferences: [preferencesFor(ALEX), preferencesFor(SAM)] });
+    h.sender.failNext(rejection());
+
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("m-1", bodyFor(ALEX)), sqsRecord("m-2", bodyFor(SAM))),
+      lambdaContext(CONTEXT_NAME),
+    );
+
+    expect(failedIds(response)).toEqual(["m-1"]);
+    expect(await h.notifications.latestFor(UserId.of(ALEX))).toBeNull();
+    expect(recordCalls(h.journal)).toEqual([`record ${SAM} ${NOW.toISOString()}`]);
+    expect(recipients(h.sender)).toEqual([EMAILS[SAM]]);
+    const line: LogEntry = onlyLine(h.logger, "notification failed");
+    expect(line.level).toBe("error");
+    // toStrictEqual also fails on an Error instance in place of the plain object.
+    expect(line.attributes).toStrictEqual({
+      messageId: "m-1",
+      userId: ALEX,
+      error: { name: "EmailSendError", message: rejection().message },
+    });
+    expect(JSON.stringify(h.logger.entries)).not.toContain(EMAILS[ALEX]);
+  });
+
+  it("a batch whose only record fails rejects with FullBatchFailureError", async () => {
+    const h: Harness = harness();
+    h.sender.failNext(rejection());
+
+    await expect(h.handler(FIXTURE, lambdaContext(CONTEXT_NAME))).rejects.toThrow(FullBatchFailureError);
+    expect(recordCalls(h.journal)).toEqual([]);
+  });
+});
+
+describe("R6.9 a notification AP-08 doesn't store logs `notification not recorded`, and the record succeeds", () => {
+  it("logs `user notified` then a warn line with userId and sesMessageId", async () => {
+    // Stored at NOW for other slots: NotifyUser sends (the slots differ), then its record at NOW finds the key taken,
+    // so the repository's record resolves false.
+    const h: Harness = harness({
+      notifications: [notification(ALEX, NOW, [slotId("11:00")])],
+    });
+
+    const response: SQSBatchResponse = await h.handler(FIXTURE, lambdaContext(CONTEXT_NAME));
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(recipients(h.sender)).toEqual([EMAILS[ALEX]]);
+    expect(recordCalls(h.journal)).toEqual([`record ${ALEX} ${NOW.toISOString()}`]);
+    expect(messages(h.logger)).toEqual(["user notified", "notification not recorded"]);
+    const line: LogEntry = onlyLine(h.logger, "notification not recorded");
+    expect(line.level).toBe("warn");
+    expect(line.attributes).toStrictEqual({ userId: ALEX, sesMessageId: "msg-1" });
+  });
+});
+
+describe("R6.1 a body that isn't a user-notification message fails with no use-case call", () => {
+  it.each([
+    ["is not JSON", `userId=${ALEX}`],
+    ["is an empty object", "{}"],
+    ["has an extra key", '{"userId":"x","extra":1}'],
+    ["holds an ID that isn't a lowercase UUID", '{"userId":"NOT-A-UUID"}'],
+  ])("a body that %s", async (_label: string, body: string) => {
+    const h: Harness = harness();
+
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("bad", body), sqsRecord("good", bodyFor(ALEX))),
+      lambdaContext(CONTEXT_NAME),
+    );
+
+    expect(failedIds(response)).toEqual(["bad"]);
+    // The good record's run is the only one: the bad body never reached NotifyUser.
+    expect(preferenceReads(h.journal)).toEqual([`get preferences ${ALEX}`]);
+    const line: LogEntry = onlyLine(h.logger, "notification failed");
+    expect(line.level).toBe("error");
+    expect(line.attributes["messageId"]).toBe("bad");
+    expect(line.attributes["error"]).toStrictEqual({ name: "ValidationError", message: expect.any(String) });
+    // The error names the problem, never the body (Notifier handler factory).
+    const { message } = line.attributes["error"] as { message: string };
+    expect(message).not.toContain(body);
+  });
+});
+
+describe("R6.11 the records of one batch run one after another", () => {
+  /** Holds the first send until the test releases it; later sends go straight through. */
+  class HeldFirstSend extends RecordingEmailSender {
+    readonly firstSendStarted: Promise<void>;
+    private markStarted: () => void = () => undefined;
+    private release: () => void = () => undefined;
+    private held: boolean = false;
+
+    constructor(journal: string[]) {
+      super({ journal });
+      this.firstSendStarted = new Promise<void>((resolve: () => void) => {
+        this.markStarted = resolve;
+      });
+    }
+
+    releaseFirst(): void {
+      this.release();
+    }
+
+    override async send(email: OutgoingEmail): Promise<string> {
+      if (!this.held) {
+        this.held = true;
+        const gate: Promise<void> = new Promise<void>((resolve: () => void) => {
+          this.release = resolve;
+        });
+        this.markStarted();
+        await gate;
+      }
+      return super.send(email);
+    }
+  }
+
+  it("a held first send keeps the second record from starting", async () => {
+    const h: Harness = harness({
+      preferences: [preferencesFor(ALEX), preferencesFor(SAM)],
+      sender: (journal: string[]) => new HeldFirstSend(journal),
+    });
+    if (!(h.sender instanceof HeldFirstSend)) throw new Error("harness did not use the held sender");
+    const held: HeldFirstSend = h.sender;
+
+    const pending: Promise<SQSBatchResponse> = h.handler(
+      sqsEvent(sqsRecord("m-1", bodyFor(ALEX)), sqsRecord("m-2", bodyFor(SAM))),
+      lambdaContext(CONTEXT_NAME),
+    );
+    await held.firstSendStarted;
+    // A macrotask turn: a handler that ran records in parallel would have started the second one by now.
+    await new Promise<void>((resolve: () => void) => setImmediate(resolve));
+    expect(preferenceReads(h.journal)).toEqual([`get preferences ${ALEX}`]);
+
+    held.releaseFirst();
+    const response: SQSBatchResponse = await pending;
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(preferenceReads(h.journal)).toEqual([`get preferences ${ALEX}`, `get preferences ${SAM}`]);
+    expect(recipients(held)).toEqual([EMAILS[ALEX], EMAILS[SAM]]);
+  });
+});
+
+describe("R7.1 two messages for one user in one batch send one email", () => {
+  it("sends once, then skips the second as already-notified", async () => {
+    const h: Harness = harness();
+
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("m-1", bodyFor(ALEX)), sqsRecord("m-2", bodyFor(ALEX))),
+      lambdaContext(CONTEXT_NAME),
+    );
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(recipients(h.sender)).toEqual([EMAILS[ALEX]]);
+    expect(messages(h.logger)).toEqual(["user notified", "notification skipped"]);
+    expect(onlyLine(h.logger, "notification skipped").attributes).toStrictEqual({
+      userId: ALEX,
+      reason: "already-notified",
+      slotCount: 1,
+    });
+  });
+});

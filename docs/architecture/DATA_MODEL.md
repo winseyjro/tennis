@@ -1,19 +1,21 @@
 # Data model and access patterns
 
-> **Status:** tables and adapters built; the polling, API and subscription-sync patterns run, and the matching and
-> notifying patterns (AP-04 to AP-08) are not yet called. S02 (`02-walking-skeleton`) built and deployed the
-> CourtAvailability table (§3.3) with AP-01 and AP-02. S03 (`03-domain-model`) defined the domain types and ports,
-> tested against in-memory fakes. S04 (`04-persistence-adapters`) added the UserPreferences, CourtSubscription and
-> NotificationHistory tables (§3.1, §3.2, §3.4), deployed to dev on 2026-12-27, and a DynamoDB repository for every
-> pattern from AP-01 to AP-13, each passing the same contract tests as its fake on DynamoDB Local
-> (`backend/src/adapters/dynamodb/`). S05 (`05-court-polling`), deployed to dev on 2026-12-27, made the worker call
-> AP-03 as well, with `dynamodb:UpdateItem` added to its grant, and check a court's 7 dates in parallel (§4, Polling).
+> **Status:** tables and adapters built, and every pattern from AP-01 to AP-13 runs in dev. S02
+> (`02-walking-skeleton`) built and deployed the CourtAvailability table (§3.3) with AP-01 and AP-02. S03
+> (`03-domain-model`) defined the domain types and ports, tested against in-memory fakes. S04
+> (`04-persistence-adapters`) added the UserPreferences, CourtSubscription and NotificationHistory tables (§3.1,
+> §3.2, §3.4), deployed to dev on 2026-12-27, and a DynamoDB repository for every pattern from AP-01 to AP-13, each
+> passing the same contract tests as its fake on DynamoDB Local (`backend/src/adapters/dynamodb/`). S05
+> (`05-court-polling`), deployed to dev on 2026-12-27, made the worker call AP-03 as well, with `dynamodb:UpdateItem`
+> added to its grant, and check a court's 7 dates in parallel (§4, Polling).
 > S07 (`07-auth-and-preferences-api`), deployed to dev on 2026-12-28, wired AP-09 to AP-11 to three API functions
 > behind an HTTP API with a Cognito JWT authorizer, and AP-12 and AP-13 to the subscription-sync function on the
-> UserPreferences stream (§4, API and Keeping subscriptions in sync; §5). It set the row cap (§8 Q1). S06 wires
-> AP-04 to AP-08 into the stream handler and the notifier, with their IAM grants. Goes with
+> UserPreferences stream (§4, API and Keeping subscriptions in sync; §5). It set the row cap (§8 Q1).
+> S06 (`06-matching-and-notification`), deployed to dev on 2026-12-28, wired AP-04 to the stream handler and AP-05
+> to AP-08 to the new notifier, with their IAM grants, added a 30 s batching window to the CourtAvailability stream
+> mapping, and kept set equality for "already emailed" (§4, Matching and Notifying; §5; §8 Q7). Goes with
 > [`component-architecture.drawio`](./component-architecture.drawio).
-> **Last updated:** December 2026 (S07)
+> **Last updated:** December 2026 (S06)
 
 This document describes the four DynamoDB tables, every query the system runs against them, and why each one has its
 shape. If code and this document disagree, one of them is wrong: fix it, don't work around it.
@@ -469,20 +471,55 @@ the batch replaces today's full scan of the users table: a 10:00 and a 10:30 ope
 Its cost grows with the number of users who want that hour, not with the total number of users. The handler collects
 unique user IDs across the batch and sends one SQS message per user.
 
+As built in S06 (`createStreamHandler`, `FindSubscribersForOpenedSlots`). The handler decodes every record of the
+batch with `decodeSlotChange` and logs `slot opened` for each opening: a new open slot, or a slot going from closed
+to open (`SlotChange.opensSlot()`). An open slot whose `spaces` or cost changed isn't an opening. When at least one
+record opens a slot, the use case runs once with every decoded change. It builds one key per distinct
+`CourtDayHour.fromSlot`, runs the queries together under `Promise.all`, de-duplicates the user IDs by value, and
+enqueues them through `SqsUserNotificationQueue`: one `{"userId":"…"}` message per user, built through the
+`UserNotificationMessage` schema, in `SendMessageBatch` calls of at most 10. If no user comes back, nothing is sent.
+The handler then logs `subscribers queued` with `slotsOpened`, `keysQueried` and `usersQueued`. A batch that opens
+nothing makes no query and logs no `subscribers queued` line (S06 D14).
+
+- **Failures.** A record that fails to decode is logged as `slot change undecodable` (event ID, sequence number, and
+  the error's name and message) and reported in `batchItemFailures`, and the batch's other records still run. If a
+  query fails, the use case rejects before the enqueue, so no user is queued from a partial result. If a query or
+  the enqueue fails, the handler logs `subscribers lookup failed` and fails every decoded record, so the mapping
+  retries and bisects the batch (§5, S06 D15). When SQS rejects some entries, the adapter still sends the remaining
+  batches, then throws one error naming each rejected user. A retried batch can queue a user twice, and AP-07 drops
+  the repeat.
+- **One batch per run (S06 D4).** The mapping waits up to 30 s to fill a batch, and one run's writes usually land
+  within that, so each subscriber is queued once per run. A court whose check finishes more than 30 s after the first
+  write, a retried batch, or records on different stream shards can still split a run and queue a user twice. When
+  the notifier handles the two messages one after the other, AP-07 drops the second. When two notifier invocations
+  handle them at the same moment, both can read "no email yet" and both send, so expect an occasional second email
+  (S06 design, Risks).
+- **Permissions.** `dynamodb:Query` on the CourtSubscription table ARN only, with no `index/` resource, and
+  `sqs:SendMessage` on the user-notification queue.
+
+The S06 dev deploy confirmed this on 2026-12-28 (S06 task 15.8): a controlled reopening of `tennis-court-outdoor`
+on Saturday 2027-01-02 at 14:00 logged one `slot opened` line and queued the one test user subscribed to
+`tennis-court-outdoor#6#14`.
+
 ```mermaid
 sequenceDiagram
     participant S as CourtAvailability stream
     participant H as stream-handler λ
     participant CS as CourtSubscription
     participant UQ as user-notification queue
-    S->>H: batch of records<br/>pre-filtered at source: INSERT/MODIFY with NewImage.available = true
+    S->>H: batch of records, up to 100 or 30 s<br/>pre-filtered at source: INSERT/MODIFY with NewImage.available = true
     Note over H: keep records where the slot is new, or OldImage.available = false<br/>key = courtId # dayOfWeek(date) # hour(startTime)
-    par each distinct key in the batch
-        H->>CS: Query courtDayHour = highbury-tennis#0#10
-        CS-->>H: userIds subscribed to that hour
+    alt no record opens a slot
+        Note over H: no query, no "subscribers queued" line
+    else at least one opening
+        par each distinct key in the batch
+            H->>CS: Query courtDayHour = highbury-tennis#0#10
+            CS-->>H: userIds subscribed to that hour
+        end
+        Note over H: de-duplicate userIds across the batch
+        H->>UQ: SendMessageBatch { userId }, at most 10 per call
+        Note over H: "subscribers queued" { slotsOpened, keysQueried, usersQueued }
     end
-    Note over H: de-duplicate userIds across the batch
-    H->>UQ: SendMessageBatch { userId } × N
 ```
 
 ### Notifying: notifier λ
@@ -492,6 +529,25 @@ an email only if the set of matching slots differs from the last email, and then
 user's **current preferences** as the truth. If a subscription row is stale (see AP-12), the user gets queued but no
 slots match, so no email goes out.
 
+As built in S06 (`createNotifierHandler`, `NotifyUser`). The notifier reads the user-notification queue in batches
+of up to 10, with at most 2 invocations at once. Within a batch it handles the records one after another (S06 D16),
+so a second message for the same user sees the first one's AP-08 write. It parses each body with
+`UserNotificationMessage` and `UserId.of`, then runs the use case. Each record ends in one log line:
+
+| Outcome | Log line | Reads and writes |
+|---|---|---|
+| Sent | `user notified` (info): `userId`, `slotCount`, `sesMessageId` | AP-05, AP-06, AP-07, SES, AP-08 |
+| No item | `notification skipped`, reason `no-preferences` | AP-05 |
+| Paused | `notification skipped`, reason `inactive` | AP-05 |
+| Nothing matches | `notification skipped`, reason `no-matching-slots` | AP-05, AP-06 |
+| Same set as the last email | `notification skipped`, reason `already-notified`, with `slotCount` | AP-05, AP-06, AP-07 |
+| Any error | `notification failed` (error): SQS `messageId`, `userId` once parsed, the error's name and message | the record fails |
+
+A failed record comes back after the queue's 180 s visibility timeout, and after its 5th receive SQS moves it to the
+user-notification DLQ. No log line holds an email address, a name or a message body. The notifier's role allows
+`dynamodb:GetItem` on UserPreferences, `dynamodb:Query` on CourtAvailability, and `dynamodb:Query` and
+`dynamodb:PutItem` on NotificationHistory, and nothing else on any table, so it can't write preferences or slots.
+
 #### AP-05 Get one user's preferences
 
 ```
@@ -499,6 +555,9 @@ GetItem  UserPreferences
   Key  { userId }
 ```
 Stop if the item is missing or `active = false`. Pausing also removes the user's subscription rows, so this is a second check.
+
+As built: `DynamoPreferencesRepository.get`, eventually consistent, and always the first read, so a missing or paused
+user costs one read and no slot query.
 
 #### AP-06 Get available slots on a court for one date
 
@@ -509,7 +568,16 @@ Query  CourtAvailability                                  (one per court × next
 ```
 Then the code drops slots outside the user's `dayTimeWindows`. A `FilterExpression` is still billed for every item it
 reads. Here that's fine, because a partition is a single court-day of under 10 KB, so a GSI on `available` would cost
-more in writes than it saves in reads (§6). Run the queries with `Promise.all`. Today they run one after another.
+more in writes than it saves in reads (§6).
+
+As built: `DynamoSlotRepository.listOpenForCourtDay`, which follows `LastEvaluatedKey`, though a court-day fits in
+one page. The dates are London today and the next 6, worked out from one clock read
+(`LondonDate.today(now).next(7)`), the same week the worker checks, so at 00:30 London in summer time the week
+starts on the London date, not the UTC one (§7). Every court in the preferences is read, including one since removed
+from the catalogue, because its stored slots are still real (S03 D6). All courts × dates queries run together under
+`Promise.all`: at most 21 with today's 3 catalogue courts. `Preferences.wants` then keeps the slots on a wanted
+court whose day and start hour fall in a window, the same rules AP-04's key uses (Conventions). If nothing matches,
+the notifier stops there, with no AP-07 or AP-08 call.
 
 ```mermaid
 sequenceDiagram
@@ -542,7 +610,14 @@ Query  NotificationHistory
 If the latest `slotIds` holds the same set of IDs as the slots found in AP-06, skip the email
 (`Notification.coversSameSlotsAs`: set equality, ignoring order). This also covers SQS delivering the same message
 twice. It replaces `lastNotifiedSlots` on UserPreferences, so the notifier never writes to that table. Known gap,
-handed to S06: a slot that is emailed, then booked, then freed again isn't emailed a second time (§8 Q7).
+kept by S06: a slot that is emailed, then booked, then freed again isn't emailed a second time (§8 Q7).
+
+As built: `DynamoNotificationRepository.latestFor`, one page of 1 item, eventually consistent. Only the latest
+notification counts, so a set that matches an older email but not the latest one is sent. A skip logs
+`notification skipped` with reason `already-notified` and the matching `slotCount`. The S06 dev deploy showed the
+skip on 2026-12-28 (S06 task 15.9): repeating the controlled reopening from AP-04 two minutes after the email logged
+`notification skipped` with reason `already-notified` and `slotCount` 1 at 22:00:15.806Z, no second email went out,
+and NotificationHistory still held one item.
 
 #### AP-08 Record a sent notification
 
@@ -556,6 +631,27 @@ this write, a retry sends the email again. That's an accepted, rare duplicate, n
 failed condition means the user already has a notification with that `sentAt`: `NotificationRepository.record`
 returns `false` and writes nothing, rather than throwing (SOFTWARE_ARCHITECTURE.md §6.2 rule 4, S03 D12).
 
+As built in S06. `NotifyUser` sends first, then builds the item with `Notification.create`: `sentAt` from the clock,
+the matching slot IDs, `deliveryStatus` `sent` and the SES message ID. The S04 mapper, unchanged, sorts `slotIds`
+and sets `slotCount` and a `ttl` 90 days after `sentAt` in whole seconds (§3.4). The email goes through
+`PacedEmailSender`, which starts each send at least 1,000 ms after the previous one from the same container, to stay
+within the SES sandbox's 1 email a second, and then `SesEmailSender` (SESv2 `SendEmail` with the configuration set).
+
+- **A failed send** makes no AP-08 call and fails the record, so SQS redelivers it and the retry sends again instead
+  of skipping.
+- **A false result** logs `notification not recorded` at warn level with the user ID and the SES message ID, and the
+  record still succeeds, because the email has gone (S06 R6.9).
+- **`deliveryStatus`** is always `sent` today. Bounces and complaints go from the configuration set to the ops topic
+  (INFRASTRUCTURE.md §6.5), not back to this table, so nothing writes `failed` or `bounced` yet.
+
+The S06 dev deploy wrote one item on 2026-12-28 (S06 task 15.8). After the sandbox-recipient grant was deployed, the
+message's first receive failed with `AccessDenied`, because the IAM change hadn't propagated yet, and wrote no item.
+SQS redelivered the message after the 180 s visibility timeout, and the notifier logged `user notified` at
+21:58:15.806Z with `slotCount` 1.
+NotificationHistory then held exactly one item for the test user: `sentAt` `2026-12-28T21:58:15.793Z`, `slotCount` 1,
+`deliveryStatus` `sent`, and the SES message ID from the log line. The user received one email listing the 14:00
+slot.
+
 ```mermaid
 sequenceDiagram
     participant N as notifier λ
@@ -564,11 +660,17 @@ sequenceDiagram
     N->>NH: Query userId, newest first, Limit 1 (AP-07)
     NH-->>N: last notification (or none)
     alt same slotIds as last time
-        Note over N: skip, nothing new
+        Note over N: skip, "notification skipped" already-notified
     else slots changed
+        Note over N: wait until ≥ 1,000 ms after the previous send started
         N->>SES: SendEmail
-        SES-->>N: MessageId
-        N->>NH: PutItem { userId, sentAt, slotIds, sesMessageId, ttl } (AP-08)
+        alt rejected
+            SES-->>N: error → no AP-08, record fails, SQS retries
+        else accepted
+            SES-->>N: MessageId
+            N->>NH: PutItem { userId, sentAt, slotIds, slotCount, deliveryStatus, sesMessageId, ttl }<br/>IF attribute_not_exists(sentAt) (AP-08)
+            Note over N: "user notified"
+        end
     end
 ```
 
@@ -830,6 +932,13 @@ block a shard for 24 hours and then disappear. Both mappings set explicit limits
 S07 built the UserPreferences mapping as listed, with parallelization factor 1 and the `SyncFailures` queue as its
 failure destination. The alarm on `SyncFailures` is handed to S08.
 
+S06 kept the CourtAvailability mapping as S02 built it, with parallelization factor 1 and the
+`StreamHandlerFailures` queue as its failure destination, and added a maximum batching window of 30 s, so one polling
+run's openings usually reach the stream handler in one batch (§4 AP-04, S06 D4). The stream handler then queues
+`{ userId }` messages on the user-notification queue (visibility 180 s, 5 receives, then `UserNotificationDlq`),
+which the notifier reads in batches of 10 with at most 2 invocations at once. The alarm on `UserNotificationDlq` is
+handed to S08.
+
 The source filter for CourtAvailability:
 
 ```json
@@ -919,3 +1028,13 @@ The current code is `legacy/lambda/src/*`, deployed by `legacy/infrastructure/li
    **Handed to S06 (S03 Q9),** which owns the notifier. Options considered: carry the opened slot IDs and their
    opening time in the user-notification message and send when a slot opened after the latest email, or expire the
    dedupe after a set time.
+   **Answered (S06 D2, Q2): set equality, as S03 built it.** AP-07 skips only when the matching set equals the
+   latest email's set, ignoring order (`Notification.coversSameSlotsAs`), and the domain and use cases are unchanged.
+   The gap stays open: after an email of {A, B}, if A is booked and freed again while B stays open, the set is
+   {A, B} again and nothing is sent. Once an opening queues the user, any other difference sends, for example {A}
+   when B was booked in the meantime. A set that only shrinks sends nothing, because only an opening queues the user
+   (AP-04). The options not taken were (b) skip when every matching slot was in the last email, which has the same
+   gap and changes `Notification` and two S03 test expectations, and (c) carry the opened slot IDs and their opening
+   time in the message and send when one opened after the last email, which changes the message schema and re-sends
+   every slot after a Better glitch that empties a date and refills it on the next run (S05 D20). Telling users
+   about cancellations is left for a later spec. The S06 dev deploy showed the skip (AP-07).

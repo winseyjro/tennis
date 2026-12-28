@@ -21,7 +21,7 @@ interface EntryLayout {
   readonly factoryName: string;
   /**
    * The other modules the entry wires in: its composition builder, the stream decoder, or both for subscription-sync
-   * (S07 D20).
+   * (S07 D20) and, from S06, stream-handler.
    */
   readonly builder: readonly string[];
 }
@@ -31,6 +31,7 @@ const ENGINE: string = "entrypoints/engine";
 const MAPPERS: string = `${API}/mappers.ts`;
 const OBSERVABILITY: string = "entrypoints/shared/observability";
 const COURT_CHECK_PORT: string = "application/ports/CourtCheckQueue";
+const USER_NOTIFICATION_PORT: string = "application/ports/UserNotificationQueue";
 const LOGGER_PACKAGE: string = "@aws-lambda-powertools/logger";
 
 const ENTRIES: readonly EntryLayout[] = [
@@ -50,8 +51,9 @@ const ENTRIES: readonly EntryLayout[] = [
     entry: `${ENGINE}/stream-handler.ts`,
     factory: `${ENGINE}/createStreamHandler`,
     factoryName: "createStreamHandler",
-    // One of the two entrypoint → adapter imports the layer rules allow (SOFTWARE_ARCHITECTURE.md §8, R10.6).
-    builder: ["adapters/dynamodb/streams/decodeSlotChange"],
+    // One of the two entrypoint → adapter imports the layer rules allow (SOFTWARE_ARCHITECTURE.md §8, R10.6); S06
+    // adds the AP-04 use case's builder (R13.2).
+    builder: ["composition/findSubscribers", "adapters/dynamodb/streams/decodeSlotChange"],
   },
   {
     entry: `${ENGINE}/subscription-sync.ts`,
@@ -59,6 +61,12 @@ const ENTRIES: readonly EntryLayout[] = [
     factoryName: "createSubscriptionSyncHandler",
     // The other allowed entrypoint → adapter import, as stream-handler.ts imports its decoder (S07 D20, R14.3).
     builder: ["composition/syncSubscriptions", "adapters/dynamodb/streams/decodePreferencesChange"],
+  },
+  {
+    entry: `${ENGINE}/notifier.ts`,
+    factory: `${ENGINE}/createNotifierHandler`,
+    factoryName: "createNotifierHandler",
+    builder: ["composition/notifyUser"],
   },
   {
     entry: `${API}/get-preferences.ts`,
@@ -150,8 +158,10 @@ describe("source scan helpers recognise what they must", () => {
 });
 
 describe("R10.3 each Lambda has a wiring-only entry file and a handler factory (D8)", () => {
-  it("entrypoints/engine holds exactly the four entries and their four factories", () => {
+  it("entrypoints/engine holds exactly the five entries and their five factories", () => {
     const engineFiles: string[] = FILES.filter((f: string) => path.dirname(f) === ENGINE);
+    // Five entries and five factories, so the name stays true if ENTRIES gains or loses an engine row.
+    expect(entryAndFactoryFilesIn(ENGINE)).toHaveLength(10);
     expect(engineFiles).toEqual(entryAndFactoryFilesIn(ENGINE));
   });
 
@@ -232,6 +242,27 @@ describe("R10.4 the court-check message contract is defined once, next to its po
         .filter((i: ModuleImport) => i.target === COURT_CHECK_PORT)
         .flatMap((i: ModuleImport) => [...i.names]);
       expect(names).toContainEqual({ name: "CourtCheckMessage", typeOnly: false });
+    },
+  );
+});
+
+describe("S06 R13.1 the user-notification message contract is defined once, next to its port", () => {
+  it("only application/ports/UserNotificationQueue.ts declares UserNotificationMessage", () => {
+    const declaring: string[] = FILES.filter((f: string) =>
+      declaredNames(f, readSrc(f)).includes("UserNotificationMessage"),
+    );
+    expect(declaring).toEqual([`${USER_NOTIFICATION_PORT}.ts`]);
+  });
+
+  // Both ends of the queue use the same schema: the adapter encodes with it, the notifier decodes with it.
+  it.each(["adapters/sqs/SqsUserNotificationQueue.ts", `${ENGINE}/createNotifierHandler.ts`])(
+    "%s has a value import of UserNotificationMessage from the port",
+    (file: string) => {
+      expect(FILES).toContain(file);
+      const names: ImportedName[] = importsOf(file)
+        .filter((i: ModuleImport) => i.target === USER_NOTIFICATION_PORT)
+        .flatMap((i: ModuleImport) => [...i.names]);
+      expect(names).toContainEqual({ name: "UserNotificationMessage", typeOnly: false });
     },
   );
 });

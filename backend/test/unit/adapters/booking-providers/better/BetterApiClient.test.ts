@@ -292,7 +292,6 @@ describe("R5.5 BetterApiClient throws BetterApiError for a body it can't trust",
       { data: [{ ...validEntry(), starts_at: { format_24_hour: "1pm" } }] },
       "format_24_hour",
     ],
-    ["a missing status", { data: [{ ...validEntry(), action_to_show: {} }] }, "status"],
     ["negative spaces", { data: [{ ...validEntry(), spaces: -1 }] }, "spaces"],
     ["fractional spaces", { data: [{ ...validEntry(), spaces: 1.5 }] }, "spaces"],
     ["a missing price", { data: [{ ...validEntry(), price: undefined }] }, "price"],
@@ -318,6 +317,46 @@ describe("R5.5 BetterApiClient throws BetterApiError for a body it can't trust",
     expect(error.message).toContain("date");
     expect(error.message).toContain("2026-11-13");
   });
+});
+
+describe("S06 R1 BetterApiClient accepts entries that can't be booked yet", () => {
+  it("R1.1 returns an entry whose status is null with its status unchanged", async () => {
+    const fake: FakeFetch = fakeFetch({ json: { data: [{ ...validEntry(), action_to_show: { status: null } }] } });
+
+    const entries: readonly BetterSlot[] = await clientFor(fake).fetchTimes(HIGHBURY_VENUE, RECORDED_DATE);
+
+    expect(entries).toStrictEqual([{ ...validEntry(), action_to_show: { status: null } }]);
+  });
+
+  it("R1.2 returns an entry with no status key with status null", async () => {
+    const fake: FakeFetch = fakeFetch({ json: { data: [{ ...validEntry(), action_to_show: {} }] } });
+
+    const entries: readonly BetterSlot[] = await clientFor(fake).fetchTimes(HIGHBURY_VENUE, RECORDED_DATE);
+
+    expect(entries).toStrictEqual([{ ...validEntry(), action_to_show: { status: null } }]);
+  });
+
+  // "action_to_show" or "status" in the message is the field; both sit in the issue path data.0.action_to_show….
+  it.each<[string, Record<string, unknown>, string]>([
+    ["action_to_show missing", { ...validEntry(), action_to_show: undefined }, "action_to_show"],
+    ["action_to_show null", { ...validEntry(), action_to_show: null }, "action_to_show"],
+    ["action_to_show a string", { ...validEntry(), action_to_show: "BOOK" }, "action_to_show"],
+    ["status 42", { ...validEntry(), action_to_show: { status: 42 } }, "status"],
+    ["status true", { ...validEntry(), action_to_show: { status: true } }, "status"],
+    ["status {}", { ...validEntry(), action_to_show: { status: {} } }, "status"],
+    ["status []", { ...validEntry(), action_to_show: { status: [] } }, "status"],
+  ])(
+    "R1.4 throws BetterApiError naming the date and the field for %s",
+    async (_case: string, item: Record<string, unknown>, field: string) => {
+      const fake: FakeFetch = fakeFetch({ json: { data: [item] } });
+
+      const error: Error = await rejectionOf(clientFor(fake).fetchTimes(HIGHBURY_VENUE, RECORDED_DATE));
+
+      expect(error).toBeInstanceOf(BetterApiError);
+      expect(error.message).toContain("2026-11-12");
+      expect(error.message).toContain(field);
+    },
+  );
 });
 
 /** One entry that passes the schema, for cases that break exactly one field. */

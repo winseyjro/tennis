@@ -48,6 +48,8 @@ const BACKEND_RUNTIME_DEPENDENCIES: readonly string[] = [
   "@aws-sdk/lib-dynamodb",
   "@aws-sdk/util-dynamodb",
   "@aws-sdk/client-sqs",
+  // S06 R15.12: the notifier's email sender.
+  "@aws-sdk/client-sesv2",
   "@aws-lambda-powertools/logger",
   "@aws-lambda-powertools/batch",
   "zod",

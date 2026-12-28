@@ -33,8 +33,13 @@ The repository is being rebuilt to a new design, one Kiro spec at a time
   run makes 21 Better requests (3 courts × 7 dates). Since S07 `TennisDev-Stateful` also holds a Cognito user pool
   with self sign-up, and `TennisDev-App` an HTTP API where a signed-in user reads and saves their preferences and
   lists their notifications, plus a subscription sync that keeps the CourtSubscription table in step with saved
-  preferences (see [Preferences API](#preferences-api-dev-user-run)). It sends no notifications yet; the other
-  features move across in later specs. See [Workspaces](#workspaces).
+  preferences (see [Preferences API](#preferences-api-dev-user-run)). Since S06 dev sends notifications: the stream
+  handler queues the users subscribed to each slot that opens, and a notifier Lambda emails each of them their
+  matching open slots through SES and records the email in the NotificationHistory table. `TennisDev-Stateful` also
+  holds the SES identity `mail.dev.courtping.net`, and `TennisDev-App` the user-notification queue and its DLQ, the
+  notifier, an ops topic for bounces and complaints, and the SES configuration set (see
+  [Notifications](#notifications-dev-user-run)). The other features move across in later specs. See
+  [Workspaces](#workspaces).
 
 The target design is the [component diagram](./docs/architecture/component-architecture.drawio) together with
 [docs/architecture/](./docs/architecture/). The root `SPEC.md` and `ARCHITECTURE.md` are out of date and describe the
@@ -74,13 +79,16 @@ tennis_app/
 │   └── trigger-dev.ts       # npm run trigger:dev (user-run, dev only)
 ├── backend/                 # hexagonal layout
 │   ├── src/{domain,application,adapters,entrypoints,composition,config}/
-│   │                        # adapters: DynamoDB, streams, Better, SQS, clock
-│   │                        # entrypoints/engine: orchestrator, worker, stream-handler, subscription-sync
+│   │                        # adapters: DynamoDB, streams, Better, SQS (court-check and user-notification
+│   │                        #   queues), SES (SesEmailSender, PacedEmailSender), clock
+│   │                        # entrypoints/engine: orchestrator, worker, stream-handler, subscription-sync,
+│   │                        #   notifier
 │   │                        # entrypoints/api: get-preferences, put-preferences, list-notifications,
 │   │                        #   their three create*Handler factories, mappers.ts
 │   │                        # entrypoints/shared: auth, httpErrors, observability
 │   │                        # composition: builders for checkCourtAvailability, queueCourtChecks,
-│   │                        #   getPreferences, savePreferences, listNotifications, syncSubscriptions
+│   │                        #   getPreferences, savePreferences, listNotifications, syncSubscriptions,
+│   │                        #   findSubscribers, notifyUser
 │   └── test/{unit,integration,contract,fakes,fixtures}/
 ├── packages/
 │   └── api-contracts/       # Zod schemas and types shared by the API and the SPA: routes, preferences,
@@ -89,14 +97,19 @@ tennis_app/
 │   ├── bin/app.ts           # reads lib/config.ts, calls buildApp
 │   └── lib/
 │       ├── app.ts           # buildApp: stacks, tags, aspects, cdk-nag
-│       ├── config.ts        # stages: prod and dev, account 711801599713, eu-west-2
+│       ├── config.ts        # stages: prod and dev, account 711801599713, eu-west-2; sender address, SES
+│       │                    #   identity, ops address, sandbox recipients
 │       ├── stacks/          # StatefulStack, AppStack, AccountStack
 │       ├── constructs/
 │       │   ├── TennisFunction.ts      # shared Lambda defaults
 │       │   ├── DataTables.ts          # CourtAvailability, UserPreferences, CourtSubscription, NotificationHistory (StatefulStack)
 │       │   ├── UserAuth.ts            # Cognito user pool and SPA client (StatefulStack)
+│       │   ├── SendingDomain.ts       # SES domain identity with DKIM, MAIL FROM and DMARC records in Route 53 (StatefulStack)
 │       │   ├── PreferencesApi.ts      # HTTP API, JWT authorizer, the three API functions (AppStack)
-│       │   └── NotificationEngine.ts  # schedule, orchestrator, queues, worker, stream handler, subscription sync (AppStack)
+│       │   ├── Monitoring.ts          # ops topic and its email subscription (AppStack)
+│       │   ├── EmailSending.ts        # SES configuration set, bounces and complaints to the ops topic, the send grant (AppStack)
+│       │   └── NotificationEngine.ts  # schedule, orchestrator, queues, worker, stream handler, subscription sync,
+│       │                              #   user-notification queue, notifier (AppStack)
 │       └── aspects/RequireRetention.ts   # fails synth on unretained logs or prod tables
 ├── legacy/
 │   ├── infrastructure/      # live CDK app (TennisNotifierStack)
@@ -181,15 +194,19 @@ With the dev stacks deployed, run this from the repository root (not from `infra
 
 ```bash
 aws-vault exec tennis -- npm run trigger:dev                 # waits 30 s for the workers
-aws-vault exec tennis -- npm run trigger:dev -- --wait 60    # --wait takes an integer from 0 to 600
+aws-vault exec tennis -- npm run trigger:dev -- --wait 90    # --wait takes an integer from 0 to 600
 ```
+
+Use `--wait 90` whenever the run may send an email. The stream handler collects records for up to 30 s before it
+runs, and the notifier runs after it, so with the default 30 s the notifier's lines usually aren't written yet.
 
 The script (`scripts/trigger-dev.ts`) only reaches `TennisDev-App` in eu-west-2 in account 711801599713. It checks
 the account with `sts get-caller-identity`, invokes the orchestrator once with a Scheduler-shaped
 `{"scheduledTime": …}` payload, waits, then prints the orchestrator's `court checks queued` line, each worker line,
-the number of `slot opened` lines and the depth of the three failure queues. `--wait` is the only option; any other
-argument is a usage error and no AWS command runs. It uses the credentials of its environment and never calls
-`aws-vault` itself.
+the stream handler's and the notifier's counts, and the depth of four failure queues: `CourtCheckDlq`,
+`ScheduleDlq`, `StreamHandlerFailures` and `UserNotificationDlq` (it doesn't read the subscription sync's
+`SyncFailures`). `--wait` is the only option; any other argument is a usage error and no AWS command runs. It uses
+the credentials of its environment and never calls `aws-vault` itself.
 
 The worker lines are:
 
@@ -199,10 +216,17 @@ The worker lines are:
   more than 15 minutes old instead of checking the court. A skip doesn't fail the run.
 - `court check failed` with the SQS message ID and the error.
 
+Then come five counts of log lines, for example `Stream        slot opened          1 line`. They are, in order:
+`slot opened` (one line per slot that opened) and `subscribers queued` (one line per stream batch that opened a slot)
+from the stream handler, then `user notified` (one per email sent), `notification skipped` (the notifier decided not
+to send, for example because the user's last email listed the same slots) and `notification failed` from the
+notifier. A skip doesn't fail the run. The summary ends with `Result: OK (exit 0)` or
+`Result: FAILED (exit 1)`.
+
 | Exit code | Meaning |
 |---|---|
 | 0 | The run worked |
-| 1 | The run failed: the invoke failed, a worker logged `court check failed`, or a failure queue isn't empty |
+| 1 | The run failed: the invoke failed, a worker logged `court check failed`, the notifier logged `notification failed`, or one of the four failure queues isn't empty |
 | 2 | The script couldn't run or check: bad arguments, wrong account or no credentials, no `aws` CLI, a missing stack resource, or a failed log or queue read |
 
 A warning means the number of worker lines (skipped lines included) differs from `courtsQueued`, which is 3: fewer
@@ -254,6 +278,16 @@ aws-vault exec tennis -- aws cognito-idp sign-up --client-id "$CLIENT" --usernam
   --user-attributes Name=email,Value="$EMAIL" Name=name,Value='Dev Test' --region eu-west-2
 aws-vault exec tennis -- aws cognito-idp confirm-sign-up --client-id "$CLIENT" --username "$EMAIL" \
   --confirmation-code '<code from the email>' --region eu-west-2
+```
+
+To confirm without the emailed code, run these two instead of `confirm-sign-up`. The second is needed because
+`PUT /me/preferences` answers 403 until `email_verified` is true, and an admin confirmation doesn't set it:
+
+```bash
+aws-vault exec tennis -- aws cognito-idp admin-confirm-sign-up --user-pool-id "$POOL" --username "$EMAIL" \
+  --region eu-west-2
+aws-vault exec tennis -- aws cognito-idp admin-update-user-attributes --user-pool-id "$POOL" --username "$EMAIL" \
+  --user-attributes Name=email_verified,Value=true --region eu-west-2
 ```
 
 `PW` is the name of the shell variable that holds the password, so type `read -rs PW` exactly as written; don't put
@@ -321,6 +355,111 @@ unset PW ID_TOKEN ACCESS_TOKEN
 
 Deleting the user doesn't delete its UserPreferences row, which holds the email address. Delete that row with
 `dynamodb delete-item`, keyed on the user's `sub`.
+
+### Notifications (dev, user-run)
+
+The notification path in dev:
+
+1. The worker saves a slot that is new or was stored closed and is open at Better. The table's stream carries the
+   change; closings are filtered out, so they never reach the stream handler.
+2. The stream handler collects records for up to 30 s, logs `slot opened` for each opened slot, looks up the
+   CourtSubscription rows for each slot's court, day and start hour, and sends one message per subscribed user to
+   `UserNotificationQueue`. It logs `subscribers queued` with `slotsOpened`, `keysQueried` and `usersQueued`.
+3. The notifier reads the user's preferences and every open slot that matches them in the next 7 days. It skips the
+   user (`notification skipped`) if they have no preferences, are paused, have no matching slot, or their last email
+   listed exactly the same slots (`already-notified`). Otherwise it sends one email through SES (each notifier instance
+   starts its sends at least a second apart) and records it in NotificationHistory (`user notified` with the `sesMessageId`).
+4. A message that fails is received again after 180 s and moves to `UserNotificationDlq` after 5 receives
+   (`notification failed` each time). Bounces and complaints go to the ops topic, which emails dev's `opsEmail`.
+
+Dev's emails come from `alerts@mail.dev.courtping.net` and may land in the spam folder. The SES account is in the
+sandbox, so it delivers only to verified addresses, and the notifier's IAM grant names each address in dev's
+`sandboxRecipients` (`infrastructure/lib/config.ts`). A test user must use one of those addresses. To add one,
+verify it in SES, add it to `sandboxRecipients`, run `npm run verify` and redeploy `TennisDev-App` (S06 D41); until
+then every send to it fails with `AccessDeniedException` and ends in `UserNotificationDlq`. Right after that deploy
+the first send can still be refused while IAM catches up; SQS retries it 180 s later.
+
+#### See a dev email and its history item
+
+This uses a controlled reopening: you mark one stored open slot closed, and the next run writes it back open, which
+sends a real email without waiting for Better to free a slot. Run it in the same shell as
+[Get a dev ID token](#get-a-dev-id-token), with `EMAIL` set to an address in `sandboxRecipients` and a confirmed user
+whose `email_verified` is true. Avoid the minutes around a scheduled run, as for the trigger.
+
+Look up the two tables and the user's `sub`:
+
+```bash
+SLOTS=$(aws-vault exec tennis -- aws cloudformation describe-stack-resources --stack-name TennisDev-Stateful \
+  --region eu-west-2 --logical-resource-id DataTablesCourtAvailabilityDAB38167 \
+  --query 'StackResources[0].PhysicalResourceId' --output text)
+HISTORY=$(aws-vault exec tennis -- aws cloudformation describe-stack-resources --stack-name TennisDev-Stateful \
+  --region eu-west-2 --logical-resource-id DataTablesNotificationHistory5A18C1D8 \
+  --query 'StackResources[0].PhysicalResourceId' --output text)
+SUB=$(aws-vault exec tennis -- aws cognito-idp admin-get-user --user-pool-id "$POOL" --username "$EMAIL" \
+  --region eu-west-2 --query "UserAttributes[?Name=='sub'].Value" --output text)
+```
+
+Find an open slot in the next 7 days. The commands below use `tennis-court-outdoor` on 2027-01-02 (a Saturday) at
+14:00 as the example; replace the court, date and time with real values from the query, typed as plain text:
+
+```bash
+aws-vault exec tennis -- aws dynamodb query --table-name "$SLOTS" --key-condition-expression 'courtDate = :k' \
+  --filter-expression 'available = :t' \
+  --expression-attribute-values '{":k":{"S":"tennis-court-outdoor#2027-01-02"},":t":{"BOOL":true}}' \
+  --query 'Items[].startTime.S' --output text --region eu-west-2
+```
+
+Save preferences that cover the slot: the court, the date's weekday (0 = Sunday) and a window holding its start hour.
+Then wait about a minute for the subscription sync to write the rows:
+
+```bash
+curl -sS -w '\n%{http_code}\n' -X PUT -H "Authorization: $ID_TOKEN" -H 'content-type: application/json' \
+  --data '{"courts":["tennis-court-outdoor"],"dayTimeWindows":[{"day":6,"hourStart":14,"hourEnd":15}],"active":true}' \
+  "$API/me/preferences"
+```
+
+Mark the slot closed, run the pipeline, then read the notifier's lines from the last 10 minutes:
+
+```bash
+aws-vault exec tennis -- aws dynamodb update-item --table-name "$SLOTS" \
+  --key '{"courtDate":{"S":"tennis-court-outdoor#2027-01-02"},"startTime":{"S":"14:00"}}' \
+  --update-expression 'SET available = :f' --condition-expression 'attribute_exists(startTime)' \
+  --expression-attribute-values '{":f":{"BOOL":false}}' --region eu-west-2
+aws-vault exec tennis -- npm run trigger:dev -- --wait 90
+
+NOTIFIER_LOGS=$(aws-vault exec tennis -- aws cloudformation describe-stack-resources --stack-name TennisDev-App \
+  --region eu-west-2 --logical-resource-id NotificationEngineNotifierLogsFEC42BA7 \
+  --query 'StackResources[0].PhysicalResourceId' --output text)
+aws-vault exec tennis -- aws logs filter-log-events --log-group-name "$NOTIFIER_LOGS" --region eu-west-2 \
+  --start-time $(( ($(date +%s) - 600) * 1000 )) \
+  --filter-pattern '{ $.message = "user notified" || $.message = "notification skipped" || $.message = "notification failed" }' \
+  --query 'events[].message' --output text
+```
+
+Closing a slot by hand sends nothing, because closings never reach the stream handler. The trigger should show the
+worker's `slotsWritten` at 1 or more for the court, at least 1 `slot opened` and `subscribers queued` line, and 1
+`user notified` line. The email lists every open slot that matches your preferences. If the slot was booked at
+Better in the meantime, the worker leaves it closed and nothing is sent; pick another slot and repeat.
+
+Keep the key values free of placeholder brackets. `update-item` creates a missing item, so a `startTime` such as
+`<14:00>` would add a row the worker can't read, and that court's checks would fail until the row is deleted. The
+`--condition-expression` above makes such a typo fail with `ConditionalCheckFailedException` instead.
+
+The email's NotificationHistory item:
+
+```bash
+aws-vault exec tennis -- aws dynamodb query --table-name "$HISTORY" --key-condition-expression 'userId = :u' \
+  --expression-attribute-values "{\":u\":{\"S\":\"$SUB\"}}" --region eu-west-2
+```
+
+Expect one item with `deliveryStatus` `sent`, the `sesMessageId` from the `user notified` line, `slotIds`,
+`slotCount`, `sentAt` and a `ttl` 90 days later. `GET /me/notifications` (see
+[Call the API with curl](#call-the-api-with-curl)) returns the same email.
+
+Repeat the `update-item` and the trigger on the same slot to see the repeat skipped: the notifier logs
+`notification skipped` with `reason` `already-notified`, no second email arrives and NotificationHistory still holds
+one item. To clean up, follow the Preferences API clean-up above. NotificationHistory items expire after 90 days;
+delete them earlier with `dynamodb delete-item`, keyed on `userId` and `sentAt`.
 
 ## Legacy app
 
@@ -487,7 +626,22 @@ users. It breaks the £5 budget under abuse, though: sign-up is open, so anyone 
 the stage throttle (2 requests a second, burst 10) costs about $21 a month in API and X-Ray charges. A script that
 alternates its saves between two preference sets also makes the sync rewrite up to about 100 subscription rows a save
 (`MAX_SUBSCRIPTION_ROWS` caps a body at 50), bounded only by the PUT throttle. The user accepted this risk for now,
-with S08's budget alert as the backstop. See
+with S08's budget alert as the backstop.
+
+S06's notification path adds about $0.10–$0.75 a month at 10 dev users. SES costs $0.10 per 1,000 emails (about
+900 a month; the sandbox caps dev at 200 a day). The notifier's event source mapping long-polls
+`UserNotificationQueue` even when idle, about 260,000 to 650,000 requests a month, which with the other queues may
+use up the account's 1 million free SQS requests. Lambda, DynamoDB, SNS, CloudWatch Logs and X-Ray stay inside the
+free tiers. The `courtping.net` hosted zone ($0.50 a month) and the domain's yearly registration started when the
+domain was registered, not with S06.
+
+**£5 flag (S06): open sign-up exceeds £5.** A scripted user can subscribe to 50 court-hours and be queued on almost
+every opening. In the sandbox, sends to unverified addresses fail and are retried 5 times into the DLQ; at the
+notifier's limit (`maxConcurrency` 2, sends a second apart) that is about $45–$65 a month in DynamoDB, Lambda, X-Ray
+and SQS charges. After SES production access (S11), sends succeed and the SES quota is the bound: about $150 a month
+in SES alone. Both apply only under attack or abuse. The user accepted this for S06 as is, with S08's budget alert
+as the backstop and two controls for S11 to add before production access: a per-user daily email cap, and recording
+a permanent SES rejection as a failed notification instead of retrying it. See
 [INFRASTRUCTURE.md §11](./docs/architecture/INFRASTRUCTURE.md#11-cost-summary).
 
 ## Known Issues & Solutions

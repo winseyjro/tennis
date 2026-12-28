@@ -253,6 +253,49 @@ describe("R5.6 parsePence", () => {
   });
 });
 
+describe("S06 R1.3 BetterProvider treats entries that can't be booked yet as not open", () => {
+  /** An entry Better lists before it can be booked. The 12:00 entry below has no status key instead (R1.2). */
+  function notBookableYet(startTime: string, spaces: number, price: string = "£12.85"): Record<string, unknown> {
+    return { ...entry(startTime, "BOOK", spaces, price), action_to_show: { status: null } };
+  }
+
+  it("gives only the BOOK slots with spaces from a body mixing BOOK, FULL, BOOK with 0 spaces and null", async () => {
+    const { provider } = providerServing({
+      json: {
+        data: [
+          notBookableYet("07:00", 4),
+          entry("08:00", "BOOK", 2),
+          entry("09:00", "FULL", 0),
+          notBookableYet("10:00", 0, "Members only"),
+          entry("11:00", "BOOK", 0),
+          { ...entry("12:00", "BOOK", 3), action_to_show: {} },
+          entry("13:00", "BOOK", 1, "£9.00"),
+          notBookableYet("14:00", 2),
+        ],
+      },
+    });
+
+    const slots: readonly CourtSlot[] = await provider.fetchAvailability(HIGHBURY, RECORDED_DATE);
+
+    expect(slots.map(view)).toEqual([
+      {
+        id: "highbury-tennis#2026-11-12#08:00",
+        isOpen: true,
+        spaces: 2,
+        costPence: 1285,
+        bookingUrl: RECORDED_BOOKING_URL,
+      },
+      {
+        id: "highbury-tennis#2026-11-12#13:00",
+        isOpen: true,
+        spaces: 1,
+        costPence: 900,
+        bookingUrl: RECORDED_BOOKING_URL,
+      },
+    ]);
+  });
+});
+
 describe("R5.2 bookingUrl", () => {
   it("is the Better by-time page for the venue and date", () => {
     expect(bookingUrl(HIGHBURY_VENUE, RECORDED_DATE)).toBe(RECORDED_BOOKING_URL);

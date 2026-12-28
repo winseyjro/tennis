@@ -56,23 +56,33 @@ function times(n: number, type: string): string[] {
 // role, default policy), the SyncFailures queue with its TLS-only policy, and the UserPreferences stream mapping.
 // The S07 counts were first written from the design; the first syntheses in tasks 12.2 and 13.2 gave the same
 // counts, so these are the captured values.
+// S06 task 7 adds UserNotificationQueue and UserNotificationDlq to the NotificationEngine, each with its TLS-only
+// policy (S06 R11.2, R11.3); the stream handler is updated in place.
+// S06 task 11 adds SendingDomain to Stateful: the stage's SES identity and its six records (3 DKIM CNAMEs, the MAIL
+// FROM MX and SPF TXT, the DMARC TXT; S06 R10.1, R10.12, D36). To App it adds Monitoring's ops topic and its policy,
+// and EmailSending's configuration set and event destination (S06 R10.2, R10.3, R10.6); the topic's email
+// subscription exists only when the stage has an opsEmail, so expectedStacks adds it per stage (APP_OPS_SUBSCRIPTION).
+// S06 task 12 adds the Notifier to the NotificationEngine (S06 R11.1, R11.4): 1 more TennisFunction (function, log
+// group, role, default policy) and the UserNotificationQueue mapping.
 const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
   stateful: [
     "AWS::CDK::Metadata",
     ...times(4, "AWS::DynamoDB::GlobalTable"),
     "AWS::Cognito::UserPool",
     "AWS::Cognito::UserPoolClient",
+    "AWS::SES::EmailIdentity",
+    ...times(6, "AWS::Route53::RecordSet"),
   ],
   app: [
     "AWS::CDK::Metadata",
-    ...times(3 + 3 + 1, "AWS::Lambda::Function"),
-    ...times(3 + 4 + 1, "AWS::Logs::LogGroup"),
-    ...times(4 + 3 + 1, "AWS::IAM::Role"),
-    ...times(4 + 3 + 1, "AWS::IAM::Policy"),
-    ...times(4 + 1, "AWS::SQS::Queue"),
-    ...times(4 + 1, "AWS::SQS::QueuePolicy"),
+    ...times(3 + 3 + 1 + 1, "AWS::Lambda::Function"),
+    ...times(3 + 4 + 1 + 1, "AWS::Logs::LogGroup"),
+    ...times(4 + 3 + 1 + 1, "AWS::IAM::Role"),
+    ...times(4 + 3 + 1 + 1, "AWS::IAM::Policy"),
+    ...times(4 + 1 + 2, "AWS::SQS::Queue"),
+    ...times(4 + 1 + 2, "AWS::SQS::QueuePolicy"),
     "AWS::Lambda::EventInvokeConfig",
-    ...times(2 + 1, "AWS::Lambda::EventSourceMapping"),
+    ...times(2 + 1 + 1, "AWS::Lambda::EventSourceMapping"),
     ...times(2, "AWS::Scheduler::Schedule"),
     "AWS::ApiGatewayV2::Api",
     "AWS::ApiGatewayV2::Stage",
@@ -80,9 +90,16 @@ const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
     ...times(3, "AWS::ApiGatewayV2::Route"),
     ...times(3, "AWS::ApiGatewayV2::Integration"),
     ...times(3, "AWS::Lambda::Permission"),
+    "AWS::SNS::Topic",
+    "AWS::SNS::TopicPolicy",
+    "AWS::SES::ConfigurationSet",
+    "AWS::SES::ConfigurationSetEventDestination",
   ],
   account: ["AWS::CDK::Metadata"],
 };
+
+/** Added to a stage's App list exactly when that stage has an opsEmail (S06 R10.6). */
+const APP_OPS_SUBSCRIPTION = "AWS::SNS::Subscription";
 
 /**
  * Every Stateful table's logical ID, locked (INFRASTRUCTURE.md §2 "Logical ID stability"). CourtAvailability's was
@@ -110,6 +127,10 @@ const PREFIX: Readonly<Record<StageName, string>> = { prod: "TennisProd", dev: "
 
 // Same stage names (buildApp needs prod for TennisAccount), different accounts per stage, and flags swapped relative
 // to config.ts, so a value copied from the wrong stage or hard-coded in lib/ gives a different result.
+// S06 (D40): each variant stage has its own hosted zone, with its identity a subdomain of it, so every record name is
+// well defined and a zone or identity hard-coded in lib/ fails. Prod has the opsEmail and a sandbox recipient here
+// and dev hasn't, the opposite of config.ts; the addresses are on `.test`, so no synthesised test template can
+// subscribe or grant a real mailbox.
 const VARIANT_STAGES: readonly StageConfig[] = [
   {
     stage: "prod",
@@ -118,6 +139,11 @@ const VARIANT_STAGES: readonly StageConfig[] = [
     retainData: false,
     siteOrigins: ["http://localhost:5173"],
     adminPasswordAuth: true,
+    hostedZone: { hostedZoneId: "Z0PRODVARIANT", zoneName: "prod-variant.test" },
+    sesIdentity: "mail.prod-variant.test",
+    senderAddress: "notify@mail.prod-variant.test",
+    opsEmail: "ops@prod-variant.test",
+    sandboxRecipients: ["sandbox@prod-variant.test"],
   },
   {
     stage: "dev",
@@ -126,6 +152,11 @@ const VARIANT_STAGES: readonly StageConfig[] = [
     retainData: true,
     siteOrigins: [],
     adminPasswordAuth: false,
+    hostedZone: { hostedZoneId: "Z0DEVVARIANT", zoneName: "dev-variant.test" },
+    sesIdentity: "mail.dev-variant.test",
+    senderAddress: "notify@mail.dev-variant.test",
+    opsEmail: null,
+    sandboxRecipients: [],
   },
 ];
 
@@ -161,7 +192,7 @@ function expectedStacks(stageList: readonly StageConfig[]): ExpectedStack[] {
       terminationProtection: false,
       tags: stageTags(s.stage),
       requireRetainedTables: s.retainData,
-      resourceTypes: RESOURCE_TYPES.app,
+      resourceTypes: [...RESOURCE_TYPES.app, ...(s.opsEmail !== null ? [APP_OPS_SUBSCRIPTION] : [])],
       dependsOn: [`${PREFIX[s.stage]}-Stateful`],
     });
   }
@@ -316,6 +347,33 @@ describe.each(STAGE_SETS)("buildApp(%s)", (_label: string, stageList: readonly S
       expect(stateful.resolve(stateful.auth.spaClient.userPoolClientId)).toEqual({
         Ref: idOf("AWS::Cognito::UserPoolClient"),
       });
+    });
+
+    // S06: the identity and its records belong to their own stage. The variant stages' identities and zones differ
+    // from config.ts and from each other, so an identity or zone taken from the other stage or hard-coded fails.
+    function stageConfigOf(e: ExpectedStack): StageConfig {
+      const config = stageList.find((s: StageConfig) => s.stage === e.stage);
+      if (config === undefined) throw new Error(`no stage ${e.stage}`);
+      return config;
+    }
+
+    /** The given property of every resource of `type` in the stack's template. */
+    function propertyOf(e: ExpectedStack, type: string, property: string): unknown[] {
+      type Resources = Record<string, { Type: string; Properties?: Record<string, unknown> }>;
+      const resources = (artifact(e.id).template as { Resources?: Resources }).Resources ?? {};
+      return Object.values(resources)
+        .filter((r) => r.Type === type)
+        .map((r) => (r.Properties ?? {})[property]);
+    }
+
+    it.each(statefulCases)("S06 R10.1 %s's SES identity is its own stage's sesIdentity", (_id, e) => {
+      expect(propertyOf(e, "AWS::SES::EmailIdentity", "EmailIdentity")).toEqual([stageConfigOf(e).sesIdentity]);
+    });
+
+    it.each(statefulCases)("S06 R10.11 %s writes every record into its own stage's hosted zone", (_id, e) => {
+      expect(propertyOf(e, "AWS::Route53::RecordSet", "HostedZoneId")).toEqual(
+        times(6, stageConfigOf(e).hostedZone.hostedZoneId),
+      );
     });
 
     it.each(cases)("%s has no error annotations", (_id, e) => {
