@@ -49,19 +49,37 @@ function times(n: number, type: string): string[] {
 // their TLS-only policies, the orchestrator's EventInvokeConfig, 2 event source mappings and 1 schedule. S04 task 10
 // adds UserPreferences, CourtSubscription and NotificationHistory to Stateful (S04 R17.1), so it holds four tables.
 // S05 adds the ReleaseWindow schedule to App and nothing else (S05 R10.5), so App holds 2 schedules.
+// S07 task 11 adds the UserAuth user pool and SPA client to Stateful (S07 R1.1, R2.1, R1.16). S07 task 12 adds the
+// PreferencesApi to App (S07 R4, R14.1): 3 more TennisFunctions, the access-log group, the HTTP API, its $default
+// stage, the JWT authorizer, 3 routes with 3 Lambda integrations and 3 invoke permissions, and nothing else (R4.9).
+// S07 task 13 adds SubscriptionSync to the NotificationEngine (S07 R12): 1 more TennisFunction (function, log group,
+// role, default policy), the SyncFailures queue with its TLS-only policy, and the UserPreferences stream mapping.
+// The S07 counts were first written from the design; the first syntheses in tasks 12.2 and 13.2 gave the same
+// counts, so these are the captured values.
 const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
-  stateful: ["AWS::CDK::Metadata", ...times(4, "AWS::DynamoDB::GlobalTable")],
+  stateful: [
+    "AWS::CDK::Metadata",
+    ...times(4, "AWS::DynamoDB::GlobalTable"),
+    "AWS::Cognito::UserPool",
+    "AWS::Cognito::UserPoolClient",
+  ],
   app: [
     "AWS::CDK::Metadata",
-    ...times(3, "AWS::Lambda::Function"),
-    ...times(3, "AWS::Logs::LogGroup"),
-    ...times(4, "AWS::IAM::Role"),
-    ...times(4, "AWS::IAM::Policy"),
-    ...times(4, "AWS::SQS::Queue"),
-    ...times(4, "AWS::SQS::QueuePolicy"),
+    ...times(3 + 3 + 1, "AWS::Lambda::Function"),
+    ...times(3 + 4 + 1, "AWS::Logs::LogGroup"),
+    ...times(4 + 3 + 1, "AWS::IAM::Role"),
+    ...times(4 + 3 + 1, "AWS::IAM::Policy"),
+    ...times(4 + 1, "AWS::SQS::Queue"),
+    ...times(4 + 1, "AWS::SQS::QueuePolicy"),
     "AWS::Lambda::EventInvokeConfig",
-    ...times(2, "AWS::Lambda::EventSourceMapping"),
+    ...times(2 + 1, "AWS::Lambda::EventSourceMapping"),
     ...times(2, "AWS::Scheduler::Schedule"),
+    "AWS::ApiGatewayV2::Api",
+    "AWS::ApiGatewayV2::Stage",
+    "AWS::ApiGatewayV2::Authorizer",
+    ...times(3, "AWS::ApiGatewayV2::Route"),
+    ...times(3, "AWS::ApiGatewayV2::Integration"),
+    ...times(3, "AWS::Lambda::Permission"),
   ],
   account: ["AWS::CDK::Metadata"],
 };
@@ -79,13 +97,36 @@ const STATEFUL_TABLE_LOGICAL_IDS: readonly string[] = [
   "DataTablesNotificationHistory5A18C1D8",
 ];
 
+/**
+ * The S07 user pool's and SPA client's logical IDs (S07 R1.17), captured at the first synthesis in S07 task 11.2
+ * (aws-cdk-lib 2.279.0) from the construct paths `UserAuth/UserPool` and `UserAuth/SpaClient`. A changed pool ID means
+ * CloudFormation replaces the pool and every account is lost; never update these to make the test pass.
+ * UserAuth.test.ts pins the same values.
+ */
+const USER_POOL_LOGICAL_ID: string = "UserAuthUserPool8E40F092";
+const SPA_CLIENT_LOGICAL_ID: string = "UserAuthSpaClient6594F4F7";
+
 const PREFIX: Readonly<Record<StageName, string>> = { prod: "TennisProd", dev: "TennisDev" };
 
 // Same stage names (buildApp needs prod for TennisAccount), different accounts per stage, and flags swapped relative
 // to config.ts, so a value copied from the wrong stage or hard-coded in lib/ gives a different result.
 const VARIANT_STAGES: readonly StageConfig[] = [
-  { stage: "prod", env: { account: "111111111111", region: "eu-west-2" }, alarms: false, retainData: false },
-  { stage: "dev", env: { account: "222222222222", region: "eu-west-2" }, alarms: true, retainData: true },
+  {
+    stage: "prod",
+    env: { account: "111111111111", region: "eu-west-2" },
+    alarms: false,
+    retainData: false,
+    siteOrigins: ["http://localhost:5173"],
+    adminPasswordAuth: true,
+  },
+  {
+    stage: "dev",
+    env: { account: "222222222222", region: "eu-west-2" },
+    alarms: true,
+    retainData: true,
+    siteOrigins: [],
+    adminPasswordAuth: false,
+  },
 ];
 
 const STAGE_SETS: ReadonlyArray<readonly [string, readonly StageConfig[]]> = [
@@ -255,6 +296,28 @@ describe.each(STAGE_SETS)("buildApp(%s)", (_label: string, stageList: readonly S
       expect(tableIds.sort()).toEqual([...STATEFUL_TABLE_LOGICAL_IDS].sort());
     });
 
+    it.each(statefulCases)("S07 R1.17 %s holds the user pool and SPA client under their locked IDs", (_id, e) => {
+      const resources = (artifact(e.id).template as { Resources?: Record<string, { Type: string }> }).Resources ?? {};
+      const idsOf = (type: string): string[] =>
+        Object.entries(resources)
+          .filter(([, r]) => r.Type === type)
+          .map(([id]) => id);
+      expect(idsOf("AWS::Cognito::UserPool")).toEqual([USER_POOL_LOGICAL_ID]);
+      expect(idsOf("AWS::Cognito::UserPoolClient")).toEqual([SPA_CLIENT_LOGICAL_ID]);
+    });
+
+    it.each(statefulCases)("S07 R3.1 %s exposes exactly userPool and spaClient as `auth`", (_id, e) => {
+      const stateful = built.stages[e.stage].stateful;
+      expect(Object.keys(stateful.auth).sort()).toEqual(["spaClient", "userPool"]);
+      const resources = (artifact(e.id).template as { Resources?: Record<string, { Type: string }> }).Resources ?? {};
+      const idOf = (type: string): string | undefined =>
+        Object.entries(resources).find(([, r]) => r.Type === type)?.[0];
+      expect(stateful.resolve(stateful.auth.userPool.userPoolId)).toEqual({ Ref: idOf("AWS::Cognito::UserPool") });
+      expect(stateful.resolve(stateful.auth.spaClient.userPoolClientId)).toEqual({
+        Ref: idOf("AWS::Cognito::UserPoolClient"),
+      });
+    });
+
     it.each(cases)("%s has no error annotations", (_id, e) => {
       const errors = artifact(e.id).messages.filter((m) => m.level === SynthesisMessageLevel.ERROR);
       expect(errors).toEqual([]);
@@ -272,6 +335,82 @@ describe.each(STAGE_SETS)("buildApp(%s)", (_label: string, stageList: readonly S
     // be a cycle (INFRASTRUCTURE.md §2).
     it.each(cases)("%s has exactly the expected stack dependencies", (_id, e) => {
       expect(pickStack(built, e).dependencies.map((s: Stack) => s.stackName).sort()).toEqual([...e.dependsOn].sort());
+    });
+  });
+
+  describe("S07 R3.2 PreferencesApi reads its own stage's Stateful outputs", () => {
+    // Each value is resolved through the Stateful template's outputs, and every weak reference must name the App
+    // stack's own Stateful stack, so a pool, client or table taken from the other stage fails.
+    type TemplateJson = { Resources?: Record<string, { Type: string; Properties: Record<string, unknown> }> };
+    const appCases = cases.filter(([, e]) => e.kind === "app");
+
+    function resolveOwn(value: unknown, e: ExpectedStack): unknown {
+      const statefulId = `${PREFIX[e.stage]}-Stateful`;
+      const outputs =
+        (artifact(statefulId).template as { Outputs?: Record<string, { Value: unknown }> }).Outputs ?? {};
+      const resolve = (v: unknown): unknown => {
+        if (Array.isArray(v)) return v.map(resolve);
+        if (v === null || typeof v !== "object") return v;
+        const ref = (v as Record<string, unknown>)["Fn::GetStackOutput"] as
+          | { StackName?: unknown; OutputName?: unknown }
+          | undefined;
+        if (ref !== undefined) {
+          expect(ref.StackName).toBe(statefulId);
+          const output = outputs[String(ref.OutputName)];
+          if (output === undefined) throw new Error(`${statefulId} has no output ${String(ref.OutputName)}`);
+          return output.Value;
+        }
+        return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, resolve(x)]));
+      };
+      return resolve(value);
+    }
+
+    /** Fn::Join joined, `{ Ref: X }` as `<Ref X>`, so the issuer compares however CDK splits it. */
+    function flatten(value: unknown): string {
+      if (typeof value === "string") return value;
+      const v = (value ?? {}) as Record<string, unknown>;
+      const join = v["Fn::Join"] as [string, unknown[]] | undefined;
+      if (join !== undefined) return join[1].map(flatten).join(join[0]);
+      if (typeof v["Ref"] === "string") return `<Ref ${v["Ref"]}>`;
+      throw new Error(`can't flatten ${JSON.stringify(value)}`);
+    }
+
+    function resourcesOf(e: ExpectedStack, type: string): Array<Record<string, unknown>> {
+      const resources = (artifact(e.id).template as TemplateJson).Resources ?? {};
+      return Object.values(resources)
+        .filter((r) => r.Type === type)
+        .map((r) => r.Properties);
+    }
+
+    it.each(appCases)("%s's authorizer has its own stage's user pool as issuer and SPA client as audience", (_id, e) => {
+      const authorizers = resourcesOf(e, "AWS::ApiGatewayV2::Authorizer");
+      expect(authorizers).toHaveLength(1);
+      const jwt = resolveOwn((authorizers[0] as Record<string, unknown>)["JwtConfiguration"], e) as {
+        Issuer?: unknown;
+        Audience?: unknown;
+      };
+      expect(flatten(jwt.Issuer)).toBe(`https://cognito-idp.${e.env.region}.amazonaws.com/<Ref ${USER_POOL_LOGICAL_ID}>`);
+      expect(jwt.Audience).toEqual([{ Ref: SPA_CLIENT_LOGICAL_ID }]);
+    });
+
+    it.each(appCases)("%s's API functions name their own stage's UserPreferences and NotificationHistory tables", (_id, e) => {
+      const expected: ReadonlyArray<readonly [string, string, string]> = [
+        ["GetPreferences", "USER_PREFERENCES_TABLE", "DataTablesUserPreferencesE5A02176"],
+        ["PutPreferences", "USER_PREFERENCES_TABLE", "DataTablesUserPreferencesE5A02176"],
+        ["ListNotifications", "NOTIFICATION_HISTORY_TABLE", "DataTablesNotificationHistory5A18C1D8"],
+      ];
+      const functions = resourcesOf(e, "AWS::Lambda::Function");
+      for (const [service, variable, tableId] of expected) {
+        const found = functions.filter(
+          (p) =>
+            ((p["Environment"] as { Variables?: Record<string, unknown> } | undefined)?.Variables ?? {})[
+            "POWERTOOLS_SERVICE_NAME"
+            ] === service,
+        );
+        expect(found).toHaveLength(1);
+        const variables = (found[0] as { Environment: { Variables: Record<string, unknown> } }).Environment.Variables;
+        expect(resolveOwn(variables[variable], e)).toEqual({ Ref: tableId });
+      }
     });
   });
 });

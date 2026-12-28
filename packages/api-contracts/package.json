@@ -4,5 +4,8 @@
   "private": true,
   "description": "Request and response schemas shared by the backend and the frontend",
   "main": "src/index.ts",
-  "types": "src/index.ts"
+  "types": "src/index.ts",
+  "dependencies": {
+    "zod": "4.6.7"
+  }
 }

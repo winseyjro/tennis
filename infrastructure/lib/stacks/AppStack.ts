@@ -2,12 +2,15 @@ import { Stack, type StackProps } from "aws-cdk-lib";
 import type { Construct } from "constructs";
 import type { StageConfig } from "../config";
 import { NotificationEngine } from "../constructs/NotificationEngine";
-import type { StatefulTables } from "./StatefulStack";
+import { PreferencesApi } from "../constructs/PreferencesApi";
+import type { StatefulAuth, StatefulTables } from "./StatefulStack";
 
 export interface AppStackProps extends StackProps {
   readonly config: StageConfig;
   /** The same stage's StatefulStack tables, passed as typed props so references stay weak (design D21). */
   readonly tables: StatefulTables;
+  /** The same stage's user pool and SPA client, passed the same way (S07 R3.1, R3.2). */
+  readonly auth: StatefulAuth;
 }
 
 /**
@@ -21,6 +24,17 @@ export class AppStack extends Stack {
     new NotificationEngine(this, "NotificationEngine", {
       config: props.config,
       courtAvailability: props.tables.courtAvailability,
+      userPreferences: props.tables.userPreferences,
+      courtSubscription: props.tables.courtSubscription,
+    });
+
+    // Construct ID fixed for the same reason (S07 design "PreferencesApi").
+    new PreferencesApi(this, "PreferencesApi", {
+      config: props.config,
+      userPool: props.auth.userPool,
+      spaClient: props.auth.spaClient,
+      userPreferences: props.tables.userPreferences,
+      notificationHistory: props.tables.notificationHistory,
     });
   }
 }

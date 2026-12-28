@@ -6,7 +6,7 @@ import {
 import type { Clock } from "../ports/Clock";
 import type { PreferencesRepository } from "../ports/PreferencesRepository";
 
-/** The preferences API's write (AP-10). S07 wires it to PUT /preferences and supplies the policy from config (D10). */
+/** The preferences API's write (AP-10). S07 wires it to PUT /me/preferences and supplies the policy from config (D10). */
 export class SavePreferences {
   constructor(
     private readonly preferences: PreferencesRepository,

@@ -11,6 +11,16 @@ export type OrchestratorEnv = z.infer<typeof OrchestratorEnv>;
 export const WorkerEnv = z.object({ COURT_AVAILABILITY_TABLE: z.string().min(1) });
 export type WorkerEnv = z.infer<typeof WorkerEnv>;
 
+// The get and put preferences functions share one schema, because both read and write the same table.
+export const PreferencesApiEnv = z.object({ USER_PREFERENCES_TABLE: z.string().min(1) });
+export type PreferencesApiEnv = z.infer<typeof PreferencesApiEnv>;
+
+export const NotificationsApiEnv = z.object({ NOTIFICATION_HISTORY_TABLE: z.string().min(1) });
+export type NotificationsApiEnv = z.infer<typeof NotificationsApiEnv>;
+
+export const SubscriptionSyncEnv = z.object({ COURT_SUBSCRIPTION_TABLE: z.string().min(1) });
+export type SubscriptionSyncEnv = z.infer<typeof SubscriptionSyncEnv>;
+
 /**
  * Parses `env` (process.env by default) with `schema`, once at cold start. Throws a ValidationError naming each bad
  * variable. The message holds only variable names and Zod's issue text, never a value, because it reaches the

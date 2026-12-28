@@ -3,7 +3,7 @@ import { NotFoundError } from "../../domain/shared/errors";
 import type { UserId } from "../../domain/shared/UserId";
 import type { PreferencesRepository } from "../ports/PreferencesRepository";
 
-/** The preferences API's read (AP-09). S07 wires it to GET /preferences. */
+/** The preferences API's read (AP-09). S07 wires it to GET /me/preferences. */
 export class GetPreferences {
   constructor(private readonly preferences: PreferencesRepository) {}
 

@@ -19,11 +19,16 @@ interface EntryLayout {
   readonly entry: string;
   readonly factory: string;
   readonly factoryName: string;
-  /** The one other module the entry wires in: its composition builder, or for the stream handler the decoder. */
-  readonly builder: string;
+  /**
+   * The other modules the entry wires in: its composition builder, the stream decoder, or both for subscription-sync
+   * (S07 D20).
+   */
+  readonly builder: readonly string[];
 }
 
+const API: string = "entrypoints/api";
 const ENGINE: string = "entrypoints/engine";
+const MAPPERS: string = `${API}/mappers.ts`;
 const OBSERVABILITY: string = "entrypoints/shared/observability";
 const COURT_CHECK_PORT: string = "application/ports/CourtCheckQueue";
 const LOGGER_PACKAGE: string = "@aws-lambda-powertools/logger";
@@ -33,22 +38,54 @@ const ENTRIES: readonly EntryLayout[] = [
     entry: `${ENGINE}/orchestrator.ts`,
     factory: `${ENGINE}/createOrchestratorHandler`,
     factoryName: "createOrchestratorHandler",
-    builder: "composition/queueCourtChecks",
+    builder: ["composition/queueCourtChecks"],
   },
   {
     entry: `${ENGINE}/worker.ts`,
     factory: `${ENGINE}/createWorkerHandler`,
     factoryName: "createWorkerHandler",
-    builder: "composition/checkCourtAvailability",
+    builder: ["composition/checkCourtAvailability"],
   },
   {
     entry: `${ENGINE}/stream-handler.ts`,
     factory: `${ENGINE}/createStreamHandler`,
     factoryName: "createStreamHandler",
-    // The one entrypoint → adapter import the layer rules allow (SOFTWARE_ARCHITECTURE.md §8, R10.6).
-    builder: "adapters/dynamodb/streams/decodeSlotChange",
+    // One of the two entrypoint → adapter imports the layer rules allow (SOFTWARE_ARCHITECTURE.md §8, R10.6).
+    builder: ["adapters/dynamodb/streams/decodeSlotChange"],
+  },
+  {
+    entry: `${ENGINE}/subscription-sync.ts`,
+    factory: `${ENGINE}/createSubscriptionSyncHandler`,
+    factoryName: "createSubscriptionSyncHandler",
+    // The other allowed entrypoint → adapter import, as stream-handler.ts imports its decoder (S07 D20, R14.3).
+    builder: ["composition/syncSubscriptions", "adapters/dynamodb/streams/decodePreferencesChange"],
+  },
+  {
+    entry: `${API}/get-preferences.ts`,
+    factory: `${API}/createGetPreferencesHandler`,
+    factoryName: "createGetPreferencesHandler",
+    builder: ["composition/getPreferences"],
+  },
+  {
+    entry: `${API}/put-preferences.ts`,
+    factory: `${API}/createPutPreferencesHandler`,
+    factoryName: "createPutPreferencesHandler",
+    builder: ["composition/savePreferences"],
+  },
+  {
+    entry: `${API}/list-notifications.ts`,
+    factory: `${API}/createListNotificationsHandler`,
+    factoryName: "createListNotificationsHandler",
+    builder: ["composition/listNotifications"],
   },
 ];
+
+/** The entry files and factory files ENTRIES places directly in `folder`, sorted. */
+function entryAndFactoryFilesIn(folder: string): string[] {
+  return ENTRIES.filter((e: EntryLayout) => path.dirname(e.entry) === folder)
+    .flatMap((e: EntryLayout) => [e.entry, `${e.factory}.ts`])
+    .sort();
+}
 
 const FILES: string[] = srcFiles();
 
@@ -113,17 +150,22 @@ describe("source scan helpers recognise what they must", () => {
 });
 
 describe("R10.3 each Lambda has a wiring-only entry file and a handler factory (D8)", () => {
-  it("entrypoints/engine holds exactly the three entries and their three factories", () => {
+  it("entrypoints/engine holds exactly the four entries and their four factories", () => {
     const engineFiles: string[] = FILES.filter((f: string) => path.dirname(f) === ENGINE);
-    const expected: string[] = ENTRIES.flatMap((e: EntryLayout) => [e.entry, `${e.factory}.ts`]).sort();
-    expect(engineFiles).toEqual(expected);
+    expect(engineFiles).toEqual(entryAndFactoryFilesIn(ENGINE));
+  });
+
+  // Code shared by the api factories lives in mappers.ts or entrypoints/shared/, so the folder stays this list.
+  it("S07 R14.2 entrypoints/api holds exactly the three entries, their three factories and mappers.ts", () => {
+    const apiFiles: string[] = FILES.filter((f: string) => path.dirname(f) === API);
+    expect(apiFiles).toEqual([...entryAndFactoryFilesIn(API), MAPPERS].sort());
   });
 
   describe.each(ENTRIES)("$entry", (layout: EntryLayout) => {
     it("imports only its factory, its builder and the shared logger", () => {
       expect(FILES).toContain(layout.entry);
       const targets: string[] = importsOf(layout.entry).map((i: ModuleImport) => i.target);
-      expect([...new Set(targets)].sort()).toEqual([layout.builder, layout.factory, OBSERVABILITY].sort());
+      expect([...new Set(targets)].sort()).toEqual([...layout.builder, layout.factory, OBSERVABILITY].sort());
     });
 
     it("imports the factory function by name and `logger` from observability", () => {
@@ -204,13 +246,16 @@ describe("R10.5 only entrypoints/shared/observability.ts imports the Powertools 
 });
 
 describe("R10.6 entrypoints reach adapters only through the stream decoder", () => {
-  it("the only entrypoints → adapters import is stream-handler.ts → adapters/dynamodb/streams/decodeSlotChange", () => {
+  it("the only entrypoints → adapters imports are stream-handler.ts → adapters/dynamodb/streams/decodeSlotChange and subscription-sync.ts → adapters/dynamodb/streams/decodePreferencesChange", () => {
     const edges: string[] = FILES.filter((f: string) => isUnder(f, "entrypoints")).flatMap((f: string) =>
       importsOf(f)
         .filter((i: ModuleImport) => isUnder(i.target, "adapters"))
         .map((i: ModuleImport) => `${f} → ${i.target}`),
     );
-    expect(edges).toEqual([`${ENGINE}/stream-handler.ts → adapters/dynamodb/streams/decodeSlotChange`]);
+    expect(edges.sort()).toEqual([
+      `${ENGINE}/stream-handler.ts → adapters/dynamodb/streams/decodeSlotChange`,
+      `${ENGINE}/subscription-sync.ts → adapters/dynamodb/streams/decodePreferencesChange`,
+    ]);
   });
 });
 

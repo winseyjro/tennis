@@ -6,7 +6,7 @@ import type { Page } from "../ports/Page";
 /** Fixed page size for the notification history (DATA_MODEL.md AP-11 "Limit 20", D19). */
 export const NOTIFICATIONS_PAGE_SIZE: number = 20;
 
-/** The notification-history API's read (AP-11). S07 wires it to GET /notifications. */
+/** The notification-history API's read (AP-11). S07 wires it to GET /me/notifications. */
 export class ListNotifications {
   constructor(private readonly notifications: NotificationRepository) {}
 

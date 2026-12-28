@@ -8,8 +8,10 @@
 > side of every repository port and the `decodePreferencesChange` stream decoder (§6), all tested on DynamoDB Local.
 > S05 (`05-court-polling`) finished the worker: `CheckCourtAvailability` checks the 7 dates in parallel, closes
 > vanished slots (AP-03) and keeps going when one date fails (§5.1, §6.4), and the worker handler skips stale
-> court-check messages (§7). Deployed code now calls `DynamoSlotRepository`'s AP-01, AP-02 and AP-03. The new Lambdas
-> (S06, S07) are still the proposed plan.
+> court-check messages (§7). Deployed code now calls `DynamoSlotRepository`'s AP-01, AP-02 and AP-03. S07
+> (`07-auth-and-preferences-api`) wired the preferences API's three Lambdas and the subscription sync (§5.1, §6.1,
+> §6.3, §7), so deployed code also calls AP-09 to AP-13. The notifier and the stream handler's subscriber lookup (S06)
+> are still the proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where) and
 > [`DATA_MODEL.md`](./DATA_MODEL.md) (tables and access patterns `AP-01`…`AP-13`).
@@ -87,7 +89,7 @@ is modular, so each function installs only the parts it uses.
 | Tracer | X-Ray traces through SQS, streams, DynamoDB and SES. Free tier: 100,000 traces a month, against an expected few thousand. |
 | Batch Processing | Partial-batch failure reporting for both SQS consumers and both stream consumers |
 | Parser (Zod) | Validate SQS bodies and stream records into typed objects at the edge |
-| Event Handler (HTTP) | Routing, Zod request validation, and error-to-status mapping for the HTTP API Lambdas |
+| Event Handler (HTTP) | Routing only, for the HTTP API Lambdas. Handlers validate requests themselves with `PreferencesBody.safeParse` and `NotificationsQuery.safeParse` (S07 D9), and `entrypoints/shared/httpErrors.ts` maps errors to statuses (S07 D10, D12) |
 | Metrics | **Use sparingly.** Each custom CloudWatch metric costs about $0.30 a month. Prefer log-based queries until a metric earns an alarm. |
 | Idempotency | Not used. `DATA_MODEL.md` §6 explains why no route needs it. |
 
@@ -196,8 +198,9 @@ straight from its constructor. Domain values the use case needs (`CourtCatalogue
 services (`SlotChangeDetector`, `SubscriptionPlan`, which have defaults) are constructor arguments too, but they aren't
 ports. Each `execute` returns a result object for its handler to log; no use case logs.
 
-All eight are built. S02 wired the first two; the other six were built in S03 against the in-memory fakes, and the spec
-that adds each Lambda wires it (S06: `FindSubscribersForOpenedSlots`, `NotifyUser`; S07: the other four).
+All eight are built. S02 wired the first two. S07 wired `GetPreferences`, `SavePreferences`, `ListNotifications` and
+`SyncSubscriptions`, each into its own Lambda through one composition builder (§6.1). `FindSubscribersForOpenedSlots`
+and `NotifyUser` were built in S03 against the in-memory fakes and are used only by tests until S06 wires them.
 
 | Use case | Triggered by (entrypoint) | Ports used | Access patterns | Returns |
 |---|---|---|---|---|
@@ -206,9 +209,9 @@ that adds each Lambda wires it (S06: `FindSubscribersForOpenedSlots`, `NotifyUse
 | `FindSubscribersForOpenedSlots` | `engine/stream-handler` | `SubscriptionRepository`, `UserNotificationQueue` | AP-04 | `{ slotsOpened, keysQueried, usersQueued }` |
 | `NotifyUser` | `engine/notifier` | `PreferencesRepository`, `SlotRepository` (AP-06 only), `NotificationRepository`, `EmailSender`, `Clock`; uses `EmailComposer` | AP-05, AP-06, AP-07, AP-08 | `{ userId, outcome: "sent", slotCount, messageId, recorded }` or `{ userId, outcome: "skipped", reason, slotCount }` |
 | `SyncSubscriptions` | `engine/subscription-sync` | `SubscriptionRepository` | AP-12, AP-13 | `{ userId, added, removed }` |
-| `GetPreferences` | `api/get-preferences` | `PreferencesRepository` | AP-09 | `Preferences`; `NotFoundError` if never saved |
-| `SavePreferences` | `api/put-preferences` | `PreferencesRepository`, `Clock` (plus a `PreferencePolicy`) | AP-10 | the saved `Preferences` |
-| `ListNotifications` | `api/list-notifications` | `NotificationRepository` | AP-11 | `Page<Notification>`, `NOTIFICATIONS_PAGE_SIZE` 20 |
+| `GetPreferences` | `api/get-preferences` (`GET /me/preferences`) | `PreferencesRepository` | AP-09 | `Preferences`; `NotFoundError` if never saved |
+| `SavePreferences` | `api/put-preferences` (`PUT /me/preferences`) | `PreferencesRepository`, `Clock` (plus a `PreferencePolicy`) | AP-10 | the saved `Preferences` |
+| `ListNotifications` | `api/list-notifications` (`GET /me/notifications`) | `NotificationRepository` | AP-11 | `Page<Notification>`, `NOTIFICATIONS_PAGE_SIZE` 20 |
 
 How `CheckCourtAvailability.execute(courtId)` behaves (S05; sketch in §6.4):
 - **Order.** It looks the court up first, so an unknown court is a `ValidationError` before any call to Better or
@@ -252,6 +255,28 @@ How the S03 use cases behave:
   for another user is a `ValidationError`.
 - **`SavePreferences.execute(input)`** runs `Preferences.create(input, policy)` before any write, then
   `save(preferences, clock.now())`.
+
+How S07 wired its four use cases (builders in §6.1, handlers in §7):
+- **`GetPreferences`** returns paused preferences too, because the SPA shows them for editing. Never saved is a
+  `NotFoundError` rather than `null`, so `httpErrors.ts` turns it into the 404 and the handler needs no branch of its
+  own.
+- **`SavePreferences`** gets its `PreferencePolicy` from `composition/savePreferences.ts`: `new CourtCatalogue(COURTS)`
+  with `MAX_COURTS` (10) and `MAX_SUBSCRIPTION_ROWS` (50) from `config/preferencePolicy.ts`. The policy object is built
+  in composition so that `config/` holds only values and imports nothing from the domain, as `courtLimit.ts` does. The
+  catalogue is the same `COURTS` list the orchestrator queues, so every court a user can save is one that gets polled.
+  With 3 catalogue courts the court cap can't bite yet; the row cap can (3 courts × 17 hours is 51 rows). The row cap
+  is lower than `DATA_MODEL.md` §8 Q1's suggested 500 because sign-up is open: a script alternating its PUT between
+  two maximal sets makes the sync remove and add every row on each save, about 100 rows at 50 against about 1,000 at
+  500 (S07 D14). The handler builds the input from the token's identity and the body's choices, so `create` only ever
+  sees the email and name from the verified ID token (§7).
+- **`ListNotifications`** reads pages of `NOTIFICATIONS_PAGE_SIZE` (20) and passes the cursor through unchanged. The
+  repository checks the cursor belongs to the caller (§6.2 rule 6), so the use case has no cursor rule to keep in step
+  with the key format; a foreign or broken cursor arrives at the handler as a `ValidationError`, which is a 400.
+- **`SyncSubscriptions`** runs once per UserPreferences stream record, on the arguments `decodePreferencesChange`
+  returns (§6.3). It reconciles against the stored rows instead of replaying the change, so a retried record whose
+  rows already match makes no `apply` call. Running a whole batch again leaves every user's rows unchanged, but may
+  still make `apply` calls: the records replay in stream order against the rows stored at that moment, so a REMOVE
+  then an INSERT for one user removes the rows and adds them back (S07 R11.9, as amended).
 
 `EmailComposer` (`application/services/`) is a pure application service. `compose(recipient, slots)` turns a
 `Preferences` and its slots into an `OutgoingEmail` with subject, text and HTML, and `NotifyUser` uses it. Rendering
@@ -464,8 +489,25 @@ What each table's folder adds:
 | `court-subscription/` | `DynamoSubscriptionRepository` | AP-04, AP-12, AP-13 | AP-04 reads whole items with no projection, so the schema checks every read. AP-12 queries the index named by `SUBSCRIPTIONS_BY_USER` in `courtSubscriptionKeys.ts`. `apply` rejects a key in both lists before any request, drops repeats within each list (`BatchWriteItem` rejects two requests for one key), then calls `batchWrite` |
 | `notification-history/` | `DynamoNotificationRepository` | AP-07, AP-08, AP-11 | Both reads use `queryPage`, newest first: AP-07 with limit 1, AP-11 with the caller's limit. `record` is a `put` guarded by `attribute_not_exists(sentAt)`. `listFor` checks the limit (1–100), then the cursor, before any request. `notificationHistoryKeys.ts` holds `cursorFor`, `startKeyFor(cursor, caller)` and `pageEndKey`, which checks a `LastEvaluatedKey` before it becomes a cursor |
 
-Only `DynamoSlotRepository` is constructed by a composition builder (the worker's). The other three repositories and
-`decodePreferencesChange` are used only by tests until S06 and S07 wire them.
+**Which builder constructs which repository (S05, S07).** Each Lambda's composition builder constructs only the
+repository its use case needs, on the shared `documentClient()` (rule 9), with the one table name its env schema reads.
+A function then holds no table name its IAM role can't use (`INFRASTRUCTURE.md` §7). Each builder takes the parsed env
+as an optional argument and calls `loadEnv(<schema>)` only when none is given, so tests build the use case with an
+explicit env and no AWS call.
+
+| Builder (`composition/`) | Lambda | Repository | Env schema (`config/env.ts`) | Variable | Patterns called |
+|---|---|---|---|---|---|
+| `buildCheckCourtAvailability` | worker | `DynamoSlotRepository` | `WorkerEnv` | `COURT_AVAILABILITY_TABLE` | AP-01, AP-02, AP-03 |
+| `buildGetPreferences` | get-preferences | `DynamoPreferencesRepository` | `PreferencesApiEnv` | `USER_PREFERENCES_TABLE` | AP-09 |
+| `buildSavePreferences` | put-preferences | `DynamoPreferencesRepository` | `PreferencesApiEnv` | `USER_PREFERENCES_TABLE` | AP-10 |
+| `buildListNotifications` | list-notifications | `DynamoNotificationRepository` | `NotificationsApiEnv` | `NOTIFICATION_HISTORY_TABLE` | AP-11 |
+| `buildSyncSubscriptions` | subscription-sync | `DynamoSubscriptionRepository` | `SubscriptionSyncEnv` | `COURT_SUBSCRIPTION_TABLE` | AP-12, AP-13 |
+
+The get and put functions share `PreferencesApiEnv`, but each is its own Lambda with its own builder, because each
+role grants one action (`GetItem` or `UpdateItem`). The sync's env names only CourtSubscription: it never receives the
+UserPreferences table name, and its role can only read that table's stream, so it can't write to the table it listens
+to and start a loop. AP-04 to AP-08 have
+no builder yet; S06's stream handler and notifier wire them.
 
 ### 6.2 Rules for repositories
 
@@ -498,7 +540,7 @@ Entrypoints call `decodeSlotChange(record)` or `decodePreferencesChange(record)`
 | Decoder | Stream | INSERT | MODIFY | REMOVE | Called by |
 |---|---|---|---|---|---|
 | `decodeSlotChange` | CourtAvailability | `SlotChange(undefined, NewImage)` | `SlotChange(OldImage, NewImage)` | `null`, without reading any image, so TTL deletions never fail a batch | the stream handler (S02) |
-| `decodePreferencesChange` | UserPreferences | `{ userId, current }` from NewImage | as INSERT | `{ userId, current: null }`, without reading any image | nothing yet; subscription-sync in S07 |
+| `decodePreferencesChange` | UserPreferences | `{ userId, current }` from NewImage | as INSERT | `{ userId, current: null }`, without reading any image | subscription-sync (S07) |
 
 `decodePreferencesChange` returns exactly `SyncSubscriptions.execute(userId, current)`'s arguments. It takes `userId`
 from `dynamodb.Keys`, which every event type carries, because a REMOVE (account deletion) must still clear the user's
@@ -506,6 +548,17 @@ rows. It throws `ValidationError` for missing, unreadable or invalid `Keys`, and
 from the key's. Apart from a slot REMOVE, which returns before anything else is read, both decoders also throw
 `ValidationError` naming the record's key (or its `eventID` when there is no key to name) for a missing `dynamodb`
 section, a missing or invalid image, or an unsupported `eventName`.
+
+**How subscription-sync uses `decodePreferencesChange` (S07).** The entry file `engine/subscription-sync.ts` imports
+the decoder directly and passes it to `createSubscriptionSyncHandler` as its `decode` dependency, next to
+`buildSyncSubscriptions()`. It is imported directly, as `stream-handler.ts` imports `decodeSlotChange`, because §8
+already allows entrypoints this one adapter import and routing it through a builder would only hide an adapter in
+composition (S07 D20). The factory types `decode` structurally, as `(record) => { userId, current }`, so the factory
+itself imports no adapter. The handler calls `SyncSubscriptions.execute(userId, current)` with the result unchanged:
+INSERT and MODIFY sync to the NewImage's keys, which are none when `active` is false, and REMOVE clears every row. A
+record that fails to decode fails only itself: the handler logs `subscription sync failed` and Powertools reports it
+in `batchItemFailures` (§7). If it is never processed, the user's next save repairs the rows, because the sync
+reconciles against what is stored.
 
 `streams/streamImage.ts` holds what both decoders share, with no table's attribute names: `toPlainObject` (unmarshall,
 with its errors turned into `ValidationError`s), `readKeys` and `describeKey` (the key as `name=<JSON>`), and
@@ -733,25 +786,33 @@ export function createWorkerHandler(deps: WorkerHandlerDeps): WorkerHandler { //
 | worker | `entrypoints/engine/worker.ts` | SQS, batch size 1 | Powertools `BatchProcessor(SQS)` |
 | stream-handler | `entrypoints/engine/stream-handler.ts` | CourtAvailability stream | `BatchProcessor(DynamoDBStreams)`. Filtering is done in CDK `FilterCriteria`, not in code. |
 | notifier | `entrypoints/engine/notifier.ts` | SQS, batch size 10 | `BatchProcessor(SQS)` |
-| subscription-sync | `entrypoints/engine/subscription-sync.ts` | UserPreferences stream | `BatchProcessor(DynamoDBStreams)` |
-| get-preferences | `entrypoints/api/get-preferences.ts` | HTTP API | Powertools HTTP `Router` |
-| put-preferences | `entrypoints/api/put-preferences.ts` | HTTP API | Router with Zod body validation |
-| list-notifications | `entrypoints/api/list-notifications.ts` | HTTP API | Router, cursor in the query string |
+| subscription-sync | `entrypoints/engine/subscription-sync.ts` | UserPreferences stream | `BatchProcessor(DynamoDBStreams)`, records one after another (S07) |
+| get-preferences | `entrypoints/api/get-preferences.ts` | HTTP API, `GET /me/preferences` | Powertools HTTP `Router` with one route (S07) |
+| put-preferences | `entrypoints/api/put-preferences.ts` | HTTP API, `PUT /me/preferences` | One-route Router; the body is checked with `PreferencesBody.safeParse`, not the Router's `validation` option (S07) |
+| list-notifications | `entrypoints/api/list-notifications.ts` | HTTP API, `GET /me/notifications` | One-route Router; the cursor is read from `event.queryStringParameters` (S07) |
 
 Each Lambda has two files in its folder:
 - **The entry file** (`<name>.ts`, the path in the table and the `TennisFunction` entry) is wiring only: it imports its
-  factory, its composition builder (the stream handler imports its stream decoder instead) and `logger` from
+  factory, its composition builder (the stream handler imports its stream decoder instead, and subscription-sync
+  imports both its builder and `decodePreferencesChange`, §6.3) and `logger` from
   `entrypoints/shared/observability.ts`, and its only other statement is
   `export const handler = create<Name>Handler({ <use case>: build<UseCase>(), logger })`. The worker also passes
   `clock: workerClock`, imported from the same composition module (§6.4), because its factory can't import the
   `systemClock` adapter. Composition runs at import, once per cold start, so a missing environment variable fails the
-  first invocation with its name.
+  first invocation with its name. The three API entries annotate their handler as `ApiHandler`. That type is declared
+  in `createGetPreferencesHandler.ts` and re-exported by the put and list factories, so each entry imports it from its
+  own factory and the "only its factory, its builder and the logger" rule holds for all three.
 - **The factory** (`create<Name>Handler.ts`) takes its dependencies (the use case as `Pick<UseCase, "execute">`, or
   the stream decoder; for the worker also a `Clock`) and a `LogSink`, and returns the handler. It holds the event
   parsing, logging and batch handling. Tests import the factory with fakes, so they never run composition, parse the environment or build SDK
-  clients. Factories don't import `composition/`, `config/`, adapters, the AWS SDK or the Powertools Logger.
+  clients. Factories don't import `composition/`, `config/`, adapters, the AWS SDK or the Powertools Logger. The API
+  factories also import the Powertools `Router`, `@tennis/api-contracts`, `mappers.ts` and the shared `auth.ts` and
+  `httpErrors.ts`.
 
-A source-scan test in `backend/test/unit/architecture/entrypoint-layout.test.ts` enforces this layout.
+A source-scan test in `backend/test/unit/architecture/entrypoint-layout.test.ts` enforces this layout. It also fixes
+each folder's file list: `entrypoints/engine/` holds exactly its four entries and their four factories (the notifier's
+pair joins in S06), and `entrypoints/api/` exactly the three entries, their three factories and `mappers.ts`. Code the
+API factories share therefore goes into `mappers.ts` or `entrypoints/shared/`, never a new file next to them.
 
 **Queue message contracts live next to their ports.** A queue message's Zod schema and inferred type are exported
 from the port file, for example `CourtCheckMessage` in `application/ports/CourtCheckQueue.ts`. The SQS adapter encodes
@@ -799,11 +860,114 @@ Shared entrypoint code lives in `entrypoints/shared/`:
 - `observability.ts`: the one Powertools `Logger`, and the `LogSink` type (`Pick<Logger, "info" | "warn" | "error" |
   "addContext">`) that factories take. It is the only file that imports `@aws-lambda-powertools/logger`. The
   Powertools `Tracer` joins it in S08.
-- `auth.ts`: reads `sub`, `email` and `name` from the JWT authorizer claims. This is the only place identity is read.
-- `httpErrors.ts`: maps `ValidationError` → 400 and `NotFoundError` → 404. Anything else is a 500 with no internal details.
+- `auth.ts` (S07): `identityFrom(event)` returns `{ ok: true, identity }` or `{ ok: false, reason }`. This is the only
+  place identity is read; no header, path, query or body value is ever consulted, so a request can't name another
+  user. The checks run in order: `requestContext.authorizer.jwt.claims` is an object; `token_use` is `"id"`, because
+  the JWT authorizer also accepts access tokens and only the ID token carries the email PUT saves; `sub` passes
+  `UserId.of`; `email` is a non-empty string. Each failure has one fixed reason (for example
+  `an ID token is required`) that goes into the 401 body and the warn line, so neither ever echoes a claim value.
+  `name` is taken when it is a string and is otherwise absent, because the pool doesn't require one. `emailVerified`
+  is true for `true` or `"true"`: HTTP API passes JWT claims to Lambda as strings, and the boolean form keeps
+  hand-written fixtures working (S07 D11).
+- `httpErrors.ts` (S07): `jsonResponse` and `errorResponse` build Web `Response`s with
+  `content-type: application/json` and an `ErrorResponse` body. `toErrorResponse` maps `ValidationError` → 400 with
+  its message and details (the `details` key is left out when there are none), `NotFoundError` → 404 with its message,
+  and anything else → 500 with exactly `{ "message": "Internal server error" }`, because an unexpected error's message
+  can name hosts, tables or keys. A corrupt stored item is a `ValidationError` from the mapper and so also a 400; it
+  can only come from a hand edit, and the warn line names the item key (S07 D12).
 
-API request and response schemas live in the `packages/api-contracts` workspace, as Zod schemas plus inferred types.
-The backend validates against them and the frontend imports the same types, so the two can't drift apart.
+**HTTP API handlers (S07).** Each API factory builds one Powertools `Router` with one route
+(`app.get(ROUTES.preferences, …)`, `app.put(ROUTES.preferences, …)` or `app.get(ROUTES.notifications, …)`) and a
+`notFound` handler, and returns `async (event, context) => { logger.addContext(context); return app.resolve(event,
+context); }`. One function per route keeps each role to one table action (`INFRASTRUCTURE.md` §7), and the Router
+still gives event parsing and Web `Response` handling (S07 D8). The design choices that shape every factory:
+- **No `validation` option.** The Router's built-in validation answers 422, while every other invalid request is a
+  400; one status for invalid input is simpler for the SPA (S07 D9). The put handler calls
+  `PreferencesBody.safeParse` and the list handler `NotificationsQuery.safeParse` themselves.
+- **The route handler catches every error.** It returns a Web `Response` for every outcome, so the Router never builds
+  an error body or writes a log line of its own, and every response and log line has our shape (S07 D10). The Router
+  gets no `logger` option either. The `notFound` handler answers a fixed 404 `Not found`, so the body never echoes the
+  path; API Gateway sends each function only its own route, so it only answers events that reach the function some
+  other way.
+- **Identity comes from `reqCtx.event`,** the Lambda event, through `identityFrom` (S07 D10).
+- **Errors are logged as plain objects.** The error is logged as `{ name, message }`, plus `stack` for a 500, never as
+  the `Error` instance. The Powertools Logger copies every own property of an `Error`, so logging a `ValidationError`
+  would write its `details`, which can echo body values such as a court ID the user typed. The details go to the
+  client in the 400 body and never to the log (S07 D12).
+- **Private helpers.** `routeKeyOf` (the HTTP API route key, as the access log names it), `failureResponse` (the
+  response and log line for a thrown error) and `describeError` (name, message and stack of anything thrown) are
+  private copies in each of the three factories. A change to the error log shape has to be made in all three.
+
+What each route handler does, in order:
+1. `identityFrom(reqCtx.event)`; on failure, 401 with the reason.
+2. PUT only: `emailVerified` false is 403 `email address not verified`. The email is copied into preferences the
+   notifier sends to, so only a verified address may be saved; reading your own data needs no verified address.
+3. PUT only: `reqCtx.req.text()` and `JSON.parse`. An empty or non-JSON body is 400 `Invalid request body` with the
+   detail `body must be a JSON object`. The parse returns a result instead of throwing, so the parser's message, which
+   can quote the body, never reaches `failureResponse` and the log. A `PreferencesBody` failure is 400
+   `Invalid request body` with `bodyIssues(error)` as the details.
+4. LIST only: `NotificationsQuery.safeParse` of `event.queryStringParameters`, the values API Gateway already decoded.
+   The request URL's `URLSearchParams` would read a literal `+` in the cursor as a space. A failure is 400
+   `Invalid request` with the fixed detail `cursor must be 1-512 characters`, so the cursor itself is never echoed.
+5. The use case. A thrown error goes through `toErrorResponse` in `failureResponse`.
+6. Success: `jsonResponse(200, <mapped body>)`. PUT also logs `preferences saved`.
+
+`mappers.ts` holds the conversions between the contracts and the domain:
+- `toPreferencesInput(identity, body)` takes `userId`, `email` and `name` from the token and `courts`, `dayTimeWindows`
+  (as `windows`) and `active` from the body. The body schema is strict, so it can't carry an email or name; taking
+  them from the identity is what makes the claims authoritative.
+- `toPreferencesResponse` leaves the `name` key out when there is no name, because the schema has no `null`.
+- `toNotificationsResponse` lists each view's fields one by one (`sentAt`, `slots` as `{ courtId, date, startTime }`
+  from each `SlotId`, `slotCount`, `deliveryStatus`) instead of spreading the `Notification`, so the SES message ID
+  can't reach the client by accident. Structured slots spare the SPA from parsing `court#date#time` strings.
+- `bodyIssues(zodError)` gives one `<path>: <message>` detail per failing field, the path joined by dots as
+  `itemErrors.ts` writes them. Zod reports all of an object's unknown keys in one issue, so that issue is split into
+  one `<path>: unknown field` detail per key, with the key as the path's last part (`email: unknown field`,
+  `dayTimeWindows.0.x: unknown field`): each unknown key is a separate field the client must remove. An empty path is
+  named `body` (`body: Invalid input: expected object, received array`), as `itemErrors.ts` names it `item`.
+
+API log lines (S07):
+
+| Message | Level | Attributes |
+|---|---|---|
+| `request rejected` | warn | `routeKey`, `status` (400, 401, 403 or 404), and either `reason` (a fixed text, for the handler's own checks) or `error` (`{ name, message }`, for a thrown 4xx and the `notFound` handler) |
+| `request failed` | error | `routeKey`, `error` (`{ name, message, stack }`), for every 500 |
+| `preferences saved` | info | `userId`, `courts` (count), `windows` (count), `active` |
+
+No API line holds an email, a name, a token, a body or a `ValidationError`'s `details` array. User IDs are Cognito
+`sub`s, not personal data on their own.
+
+**Subscription-sync handler (S07).** `createSubscriptionSyncHandler` takes `decode`, the use case and a `LogSink`. Per
+record it decodes, runs `SyncSubscriptions.execute(userId, current)` and logs `subscriptions synced` (info: `userId`,
+`eventName`, `added`, `removed`); the images hold the user's email and name, so the line has counts only. Any error is
+logged as `subscription sync failed` (error: `eventID`, `sequenceNumber`, `error` as `{ name, message }`) and
+rethrown, because Powertools reports a failed record by its sequence number alone and this line says why it failed.
+Each invocation builds a new `BatchProcessor(EventType.DynamoDBStreams)`, so a warm container can't carry one batch's
+failures into the next response, and runs it with `processInParallel: false`: two records for one user must apply in
+stream order, or the older image's rows could be written last (S07 D16). When some records fail, the response lists
+them in `batchItemFailures` and the others still sync. When every record fails, Powertools rejects with
+`FullBatchFailureError` instead, and Lambda retries the whole batch; each record's error line is still written.
+Retries, bisecting and the `SyncFailures` destination are set on the event source mapping (`INFRASTRUCTURE.md` §6.4).
+
+**API contracts (S07).** Request and response schemas live in the `packages/api-contracts` workspace, as Zod schemas
+plus inferred types under one name each: `ROUTES`, `PreferencesBody`, `DayTimeWindowBody`, `PreferencesResponse`,
+`DayTimeWindowView`, `NotificationsQuery`, `NotificationsResponse`, `NotificationView`, `NotificationSlot` and
+`ErrorResponse`. The backend validates against them and the SPA (S10) imports the same types, so the two can't drift
+apart. `ROUTES` (`/me/preferences`, `/me/notifications`) is what the handlers' Routers match. The HTTP API's routes in
+`PreferencesApi.ts` are written as literals, and `infrastructure/test/PreferencesApi.test.ts` reads `routes.ts` with the
+TypeScript parser and checks they are equal, so a path changed on one side fails the infrastructure tests until the
+other follows. The package depends only on `zod` 4.6.7 and its `src/` imports no `node:` module, so the SPA can bundle
+it for the browser. The rules it holds (S07 D13):
+- **The request body checks shape only:** types, unknown keys (the schemas are strict) and array lengths. Integer and
+  range rules, the catalogue, repeats, overlaps and the caps stay in `Preferences.create`, so each rule has one message
+  and one set of tests. The bounds (court IDs at most 64 characters, at most 50 courts and 168 windows) only limit
+  parse work: 50 is five times `MAX_COURTS`, and 168 (7 × 24) is the most windows a week can hold without two
+  overlapping.
+- **The response schemas are stricter,** because the handlers build those bodies from valid domain objects; a body
+  that fails one is a mapping bug, and the handler tests check every body against its schema.
+- **`NotificationsQuery` isn't strict,** because the handler reads only `cursor`, and an unrelated query parameter
+  shouldn't turn a read into a 400.
+- **`NotificationView` has no `sesMessageId`,** because the SES ID is an internal delivery detail.
 
 ---
 

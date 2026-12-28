@@ -206,7 +206,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "877c6fcf3c992a288ebacc6f9e6e0038eb87b746acdec79c4b958ebe6f2f01eb.zip",
+          "S3Key": "ba8f35b2a0562a4d908f5f9cb380f8445f8f37f76f13a84dc95ca44628d005d0.zip",
         },
         "Environment": {
           "Variables": {
@@ -698,6 +698,255 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
       "Type": "AWS::Logs::LogGroup",
       "UpdateReplacePolicy": "Delete",
     },
+    "NotificationEngineSubscriptionSyncFunction7C108AC1": {
+      "DependsOn": [
+        "NotificationEngineSubscriptionSyncFunctionServiceRoleDefaultPolicy16823E9F",
+        "NotificationEngineSubscriptionSyncFunctionServiceRole9A7E395E",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "5751afbfe3aeec524a9f7303b1e016275418f2137bc29f2bf3bf94536f68a967.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "COURT_SUBSCRIPTION_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesCourtSubscriptionC9E73F907332E229",
+                "Region": "eu-west-2",
+                "StackName": "TennisDev-Stateful",
+              },
+            },
+            "NODE_OPTIONS": "--enable-source-maps",
+            "POWERTOOLS_SERVICE_NAME": "SubscriptionSync",
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "NotificationEngineSubscriptionSyncLogsEFB4A0B1",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "NotificationEngineSubscriptionSyncFunctionServiceRole9A7E395E",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 60,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "NotificationEngineSubscriptionSyncFunctionDynamoDBEventSourceTennisDevStatefulDataTablesUserPreferencesB52939A1151FA251": {
+      "Properties": {
+        "BatchSize": 10,
+        "BisectBatchOnFunctionError": true,
+        "DestinationConfig": {
+          "OnFailure": {
+            "Destination": {
+              "Fn::GetAtt": [
+                "NotificationEngineSyncFailuresF0DD6F3D",
+                "Arn",
+              ],
+            },
+          },
+        },
+        "EventSourceArn": {
+          "Fn::GetStackOutput": {
+            "OutputName": "PublishOutputFnGetAttDataTablesUserPreferencesE5A02176StreamArn341069EE",
+            "Region": "eu-west-2",
+            "StackName": "TennisDev-Stateful",
+          },
+        },
+        "FunctionName": {
+          "Ref": "NotificationEngineSubscriptionSyncFunction7C108AC1",
+        },
+        "FunctionResponseTypes": [
+          "ReportBatchItemFailures",
+        ],
+        "MaximumRecordAgeInSeconds": 86400,
+        "MaximumRetryAttempts": 5,
+        "ParallelizationFactor": 1,
+        "StartingPosition": "TRIM_HORIZON",
+      },
+      "Type": "AWS::Lambda::EventSourceMapping",
+    },
+    "NotificationEngineSubscriptionSyncFunctionServiceRole9A7E395E": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "NotificationEngineSubscriptionSyncFunctionServiceRoleDefaultPolicy16823E9F": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": "dynamodb:BatchWriteItem",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesCourtSubscriptionC9E73F90ArnBDBC4FCF",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisDev-Stateful",
+                },
+              },
+            },
+            {
+              "Action": "dynamodb:Query",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::Join": [
+                  "",
+                  [
+                    {
+                      "Fn::GetStackOutput": {
+                        "OutputName": "PublishOutputFnGetAttDataTablesCourtSubscriptionC9E73F90ArnBDBC4FCF",
+                        "Region": "eu-west-2",
+                        "StackName": "TennisDev-Stateful",
+                      },
+                    },
+                    "/index/SubscriptionsByUser",
+                  ],
+                ],
+              },
+            },
+            {
+              "Action": [
+                "sqs:GetQueueAttributes",
+                "sqs:GetQueueUrl",
+                "sqs:SendMessage",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineSyncFailuresF0DD6F3D",
+                  "Arn",
+                ],
+              },
+            },
+            {
+              "Action": [
+                "dynamodb:DescribeStream",
+                "dynamodb:GetRecords",
+                "dynamodb:GetShardIterator",
+                "dynamodb:ListStreams",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesUserPreferencesE5A02176StreamArn341069EE",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisDev-Stateful",
+                },
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "NotificationEngineSubscriptionSyncFunctionServiceRoleDefaultPolicy16823E9F",
+        "Roles": [
+          {
+            "Ref": "NotificationEngineSubscriptionSyncFunctionServiceRole9A7E395E",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "NotificationEngineSubscriptionSyncLogsEFB4A0B1": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineSyncFailuresF0DD6F3D": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true,
+      },
+      "Type": "AWS::SQS::Queue",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineSyncFailuresPolicy728BEFF2": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sqs:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineSyncFailuresF0DD6F3D",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Queues": [
+          {
+            "Ref": "NotificationEngineSyncFailuresF0DD6F3D",
+          },
+        ],
+      },
+      "Type": "AWS::SQS::QueuePolicy",
+    },
     "NotificationEngineWorkerFunction868CD230": {
       "DependsOn": [
         "NotificationEngineWorkerFunctionServiceRoleDefaultPolicyA78E775E",
@@ -709,7 +958,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "c22148c791f8876f128335dbc0273e5a2a6d3feb7af6cbea6e5f1e39409b697b.zip",
+          "S3Key": "6737deae1efa969f9814caf17865bf80f9fc8dda87f0a1ea081bf78c50762e93.zip",
         },
         "Environment": {
           "Variables": {
@@ -863,6 +1112,677 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
       "Type": "AWS::Logs::LogGroup",
       "UpdateReplacePolicy": "Delete",
     },
+    "PreferencesApi76527AEA": {
+      "Properties": {
+        "CorsConfiguration": {
+          "AllowHeaders": [
+            "authorization",
+            "content-type",
+          ],
+          "AllowMethods": [
+            "GET",
+            "PUT",
+            "OPTIONS",
+          ],
+          "AllowOrigins": [
+            "http://localhost:5173",
+          ],
+          "MaxAge": 3600,
+        },
+        "Name": "TennisDev-App-Preferences",
+        "ProtocolType": "HTTP",
+      },
+      "Type": "AWS::ApiGatewayV2::Api",
+    },
+    "PreferencesApiA85EF8FB": {
+      "Properties": {
+        "AccessLogSettings": {
+          "DestinationArn": {
+            "Fn::GetAtt": [
+              "PreferencesApiAccessLogs8E53373B",
+              "Arn",
+            ],
+          },
+          "Format": "{"requestId":"$context.requestId","requestTimeEpoch":"$context.requestTimeEpoch","routeKey":"$context.routeKey","status":"$context.status","responseLength":"$context.responseLength","responseLatency":"$context.responseLatency","integrationLatency":"$context.integrationLatency","integrationStatus":"$context.integrationStatus","integrationError":"$context.integrationErrorMessage","authorizerError":"$context.authorizer.error","sub":"$context.authorizer.claims.sub","sourceIp":"$context.identity.sourceIp"}",
+        },
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "AutoDeploy": true,
+        "DefaultRouteSettings": {
+          "ThrottlingBurstLimit": 10,
+          "ThrottlingRateLimit": 2,
+        },
+        "StageName": "$default",
+      },
+      "Type": "AWS::ApiGatewayV2::Stage",
+    },
+    "PreferencesApiAccessLogs8E53373B": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "PreferencesApiCognitoE33EA688": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "AuthorizerType": "JWT",
+        "IdentitySource": [
+          "$request.header.Authorization",
+        ],
+        "JwtConfiguration": {
+          "Audience": [
+            {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefUserAuthSpaClient6594F4F752F62755",
+                "Region": "eu-west-2",
+                "StackName": "TennisDev-Stateful",
+              },
+            },
+          ],
+          "Issuer": {
+            "Fn::Join": [
+              "",
+              [
+                "https://cognito-idp.eu-west-2.amazonaws.com/",
+                {
+                  "Fn::GetStackOutput": {
+                    "OutputName": "PublishOutputRefUserAuthUserPool8E40F092E05D58AB",
+                    "Region": "eu-west-2",
+                    "StackName": "TennisDev-Stateful",
+                  },
+                },
+              ],
+            ],
+          },
+        },
+        "Name": "Cognito",
+      },
+      "Type": "AWS::ApiGatewayV2::Authorizer",
+    },
+    "PreferencesApiGETmenotificationsAA0BCEC6": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "PreferencesApiCognitoE33EA688",
+        },
+        "RouteKey": "GET /me/notifications",
+        "Target": {
+          "Fn::Join": [
+            "",
+            [
+              "integrations/",
+              {
+                "Ref": "PreferencesApiGETmenotificationsListNotifications55C9ACB7",
+              },
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::ApiGatewayV2::Route",
+    },
+    "PreferencesApiGETmenotificationsListNotifications55C9ACB7": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationUri": {
+          "Fn::GetAtt": [
+            "PreferencesApiListNotificationsFunctionFB7340B8",
+            "Arn",
+          ],
+        },
+        "PayloadFormatVersion": "2.0",
+      },
+      "Type": "AWS::ApiGatewayV2::Integration",
+    },
+    "PreferencesApiGETmenotificationsListNotificationsPermission477D9A33": {
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "PreferencesApiListNotificationsFunctionFB7340B8",
+            "Arn",
+          ],
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceArn": {
+          "Fn::Join": [
+            "",
+            [
+              "arn:",
+              {
+                "Ref": "AWS::Partition",
+              },
+              ":execute-api:eu-west-2:711801599713:",
+              {
+                "Ref": "PreferencesApi76527AEA",
+              },
+              "/*/GET/me/notifications",
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::Lambda::Permission",
+    },
+    "PreferencesApiGETmepreferencesD508AC63": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "PreferencesApiCognitoE33EA688",
+        },
+        "RouteKey": "GET /me/preferences",
+        "Target": {
+          "Fn::Join": [
+            "",
+            [
+              "integrations/",
+              {
+                "Ref": "PreferencesApiGETmepreferencesGetPreferences6A0AA92F",
+              },
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::ApiGatewayV2::Route",
+    },
+    "PreferencesApiGETmepreferencesGetPreferences6A0AA92F": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationUri": {
+          "Fn::GetAtt": [
+            "PreferencesApiGetPreferencesFunction2CA4399D",
+            "Arn",
+          ],
+        },
+        "PayloadFormatVersion": "2.0",
+      },
+      "Type": "AWS::ApiGatewayV2::Integration",
+    },
+    "PreferencesApiGETmepreferencesGetPreferencesPermission6AFC4111": {
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "PreferencesApiGetPreferencesFunction2CA4399D",
+            "Arn",
+          ],
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceArn": {
+          "Fn::Join": [
+            "",
+            [
+              "arn:",
+              {
+                "Ref": "AWS::Partition",
+              },
+              ":execute-api:eu-west-2:711801599713:",
+              {
+                "Ref": "PreferencesApi76527AEA",
+              },
+              "/*/GET/me/preferences",
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::Lambda::Permission",
+    },
+    "PreferencesApiGetPreferencesFunction2CA4399D": {
+      "DependsOn": [
+        "PreferencesApiGetPreferencesFunctionServiceRoleDefaultPolicy808C25C4",
+        "PreferencesApiGetPreferencesFunctionServiceRole0BA6784E",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "6483b4b419f268a6f38c9da1d118e5c0d1c0e054fe85c38c3851db6fcc65c54c.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "NODE_OPTIONS": "--enable-source-maps",
+            "POWERTOOLS_SERVICE_NAME": "GetPreferences",
+            "USER_PREFERENCES_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesUserPreferencesE5A02176E1AE886F",
+                "Region": "eu-west-2",
+                "StackName": "TennisDev-Stateful",
+              },
+            },
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "PreferencesApiGetPreferencesLogsE08C827E",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "PreferencesApiGetPreferencesFunctionServiceRole0BA6784E",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 10,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "PreferencesApiGetPreferencesFunctionServiceRole0BA6784E": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "PreferencesApiGetPreferencesFunctionServiceRoleDefaultPolicy808C25C4": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": "dynamodb:GetItem",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesUserPreferencesE5A02176ArnF5A1676B",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisDev-Stateful",
+                },
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "PreferencesApiGetPreferencesFunctionServiceRoleDefaultPolicy808C25C4",
+        "Roles": [
+          {
+            "Ref": "PreferencesApiGetPreferencesFunctionServiceRole0BA6784E",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "PreferencesApiGetPreferencesLogsE08C827E": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "PreferencesApiListNotificationsFunctionFB7340B8": {
+      "DependsOn": [
+        "PreferencesApiListNotificationsFunctionServiceRoleDefaultPolicy2B2B3499",
+        "PreferencesApiListNotificationsFunctionServiceRoleF1CA0CD9",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "479c7974a41efed4dd43cbae91b45638daa8bfd37e4db2cb041a21526ed55dec.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "NODE_OPTIONS": "--enable-source-maps",
+            "NOTIFICATION_HISTORY_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesNotificationHistory5A18C1D86DB2F10E",
+                "Region": "eu-west-2",
+                "StackName": "TennisDev-Stateful",
+              },
+            },
+            "POWERTOOLS_SERVICE_NAME": "ListNotifications",
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "PreferencesApiListNotificationsLogsB480A8C8",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "PreferencesApiListNotificationsFunctionServiceRoleF1CA0CD9",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 10,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "PreferencesApiListNotificationsFunctionServiceRoleDefaultPolicy2B2B3499": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": "dynamodb:Query",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesNotificationHistory5A18C1D8ArnB1A358E6",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisDev-Stateful",
+                },
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "PreferencesApiListNotificationsFunctionServiceRoleDefaultPolicy2B2B3499",
+        "Roles": [
+          {
+            "Ref": "PreferencesApiListNotificationsFunctionServiceRoleF1CA0CD9",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "PreferencesApiListNotificationsFunctionServiceRoleF1CA0CD9": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "PreferencesApiListNotificationsLogsB480A8C8": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "PreferencesApiPUTmepreferences7C5620A4": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "PreferencesApiCognitoE33EA688",
+        },
+        "RouteKey": "PUT /me/preferences",
+        "Target": {
+          "Fn::Join": [
+            "",
+            [
+              "integrations/",
+              {
+                "Ref": "PreferencesApiPUTmepreferencesPutPreferencesBB8C2811",
+              },
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::ApiGatewayV2::Route",
+    },
+    "PreferencesApiPUTmepreferencesPutPreferencesBB8C2811": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationUri": {
+          "Fn::GetAtt": [
+            "PreferencesApiPutPreferencesFunctionC23D04E1",
+            "Arn",
+          ],
+        },
+        "PayloadFormatVersion": "2.0",
+      },
+      "Type": "AWS::ApiGatewayV2::Integration",
+    },
+    "PreferencesApiPUTmepreferencesPutPreferencesPermission29678A8B": {
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "PreferencesApiPutPreferencesFunctionC23D04E1",
+            "Arn",
+          ],
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceArn": {
+          "Fn::Join": [
+            "",
+            [
+              "arn:",
+              {
+                "Ref": "AWS::Partition",
+              },
+              ":execute-api:eu-west-2:711801599713:",
+              {
+                "Ref": "PreferencesApi76527AEA",
+              },
+              "/*/PUT/me/preferences",
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::Lambda::Permission",
+    },
+    "PreferencesApiPutPreferencesFunctionC23D04E1": {
+      "DependsOn": [
+        "PreferencesApiPutPreferencesFunctionServiceRoleDefaultPolicy5C4C0D15",
+        "PreferencesApiPutPreferencesFunctionServiceRoleFD5DF57D",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "2e47923e00fedb78c96b3f2c0d452f35954fb91e4d12bd83677f07baa2707c26.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "NODE_OPTIONS": "--enable-source-maps",
+            "POWERTOOLS_SERVICE_NAME": "PutPreferences",
+            "USER_PREFERENCES_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesUserPreferencesE5A02176E1AE886F",
+                "Region": "eu-west-2",
+                "StackName": "TennisDev-Stateful",
+              },
+            },
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "PreferencesApiPutPreferencesLogs5029AFA1",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "PreferencesApiPutPreferencesFunctionServiceRoleFD5DF57D",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 10,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "PreferencesApiPutPreferencesFunctionServiceRoleDefaultPolicy5C4C0D15": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": "dynamodb:UpdateItem",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesUserPreferencesE5A02176ArnF5A1676B",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisDev-Stateful",
+                },
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "PreferencesApiPutPreferencesFunctionServiceRoleDefaultPolicy5C4C0D15",
+        "Roles": [
+          {
+            "Ref": "PreferencesApiPutPreferencesFunctionServiceRoleFD5DF57D",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "PreferencesApiPutPreferencesFunctionServiceRoleFD5DF57D": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "PreferencesApiPutPreferencesLogs5029AFA1": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
   },
   "Rules": {
     "CheckBootstrapVersion": {
@@ -913,9 +1833,66 @@ exports[`R8.4 stack template snapshots TennisDev-Stateful 1`] = `
         ],
       },
     },
+    "PublishOutputFnGetAttDataTablesCourtSubscriptionC9E73F90ArnBDBC4FCF": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DataTablesCourtSubscriptionC9E73F90",
+          "Arn",
+        ],
+      },
+    },
+    "PublishOutputFnGetAttDataTablesNotificationHistory5A18C1D8ArnB1A358E6": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DataTablesNotificationHistory5A18C1D8",
+          "Arn",
+        ],
+      },
+    },
+    "PublishOutputFnGetAttDataTablesUserPreferencesE5A02176ArnF5A1676B": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DataTablesUserPreferencesE5A02176",
+          "Arn",
+        ],
+      },
+    },
+    "PublishOutputFnGetAttDataTablesUserPreferencesE5A02176StreamArn341069EE": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DataTablesUserPreferencesE5A02176",
+          "StreamArn",
+        ],
+      },
+    },
     "PublishOutputRefDataTablesCourtAvailabilityDAB3816786AA140A": {
       "Value": {
         "Ref": "DataTablesCourtAvailabilityDAB38167",
+      },
+    },
+    "PublishOutputRefDataTablesCourtSubscriptionC9E73F907332E229": {
+      "Value": {
+        "Ref": "DataTablesCourtSubscriptionC9E73F90",
+      },
+    },
+    "PublishOutputRefDataTablesNotificationHistory5A18C1D86DB2F10E": {
+      "Value": {
+        "Ref": "DataTablesNotificationHistory5A18C1D8",
+      },
+    },
+    "PublishOutputRefDataTablesUserPreferencesE5A02176E1AE886F": {
+      "Value": {
+        "Ref": "DataTablesUserPreferencesE5A02176",
+      },
+    },
+    "PublishOutputRefUserAuthSpaClient6594F4F752F62755": {
+      "Value": {
+        "Ref": "UserAuthSpaClient6594F4F7",
+      },
+    },
+    "PublishOutputRefUserAuthUserPool8E40F092E05D58AB": {
+      "Value": {
+        "Ref": "UserAuthUserPool8E40F092",
       },
     },
   },
@@ -1099,6 +2076,117 @@ exports[`R8.4 stack template snapshots TennisDev-Stateful 1`] = `
         },
       },
       "Type": "AWS::DynamoDB::GlobalTable",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "UserAuthSpaClient6594F4F7": {
+      "Properties": {
+        "AccessTokenValidity": 60,
+        "AllowedOAuthFlowsUserPoolClient": false,
+        "EnableTokenRevocation": true,
+        "ExplicitAuthFlows": [
+          "ALLOW_ADMIN_USER_PASSWORD_AUTH",
+          "ALLOW_USER_SRP_AUTH",
+        ],
+        "GenerateSecret": false,
+        "IdTokenValidity": 60,
+        "PreventUserExistenceErrors": "ENABLED",
+        "ReadAttributes": [
+          "email",
+          "email_verified",
+          "name",
+        ],
+        "RefreshTokenRotation": {
+          "Feature": "ENABLED",
+          "RetryGracePeriodSeconds": 10,
+        },
+        "RefreshTokenValidity": 43200,
+        "SupportedIdentityProviders": [
+          "COGNITO",
+        ],
+        "TokenValidityUnits": {
+          "AccessToken": "minutes",
+          "IdToken": "minutes",
+          "RefreshToken": "minutes",
+        },
+        "UserPoolId": {
+          "Ref": "UserAuthUserPool8E40F092",
+        },
+        "WriteAttributes": [
+          "email",
+          "name",
+        ],
+      },
+      "Type": "AWS::Cognito::UserPoolClient",
+    },
+    "UserAuthUserPool8E40F092": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "AccountRecoverySetting": {
+          "RecoveryMechanisms": [
+            {
+              "Name": "verified_email",
+              "Priority": 1,
+            },
+          ],
+        },
+        "AdminCreateUserConfig": {
+          "AllowAdminCreateUserOnly": false,
+        },
+        "AutoVerifiedAttributes": [
+          "email",
+        ],
+        "DeletionProtection": "INACTIVE",
+        "EmailConfiguration": {
+          "EmailSendingAccount": "COGNITO_DEFAULT",
+        },
+        "EmailVerificationMessage": "The verification code to your new account is {####}",
+        "EmailVerificationSubject": "Verify your new account",
+        "EnabledMfas": [
+          "SOFTWARE_TOKEN_MFA",
+        ],
+        "MfaConfiguration": "OPTIONAL",
+        "Policies": {
+          "PasswordPolicy": {
+            "MinimumLength": 12,
+            "RequireLowercase": true,
+            "RequireNumbers": true,
+            "RequireSymbols": true,
+            "RequireUppercase": true,
+          },
+        },
+        "Schema": [
+          {
+            "Mutable": true,
+            "Name": "email",
+            "Required": true,
+          },
+          {
+            "Mutable": true,
+            "Name": "name",
+            "Required": false,
+          },
+        ],
+        "SmsVerificationMessage": "The verification code to your new account is {####}",
+        "UserAttributeUpdateSettings": {
+          "AttributesRequireVerificationBeforeUpdate": [
+            "email",
+          ],
+        },
+        "UserPoolTier": "ESSENTIALS",
+        "UsernameAttributes": [
+          "email",
+        ],
+        "UsernameConfiguration": {
+          "CaseSensitive": false,
+        },
+        "VerificationMessageTemplate": {
+          "DefaultEmailOption": "CONFIRM_WITH_CODE",
+          "EmailMessage": "The verification code to your new account is {####}",
+          "EmailSubject": "Verify your new account",
+          "SmsMessage": "The verification code to your new account is {####}",
+        },
+      },
+      "Type": "AWS::Cognito::UserPool",
       "UpdateReplacePolicy": "Delete",
     },
   },
@@ -1291,7 +2379,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "877c6fcf3c992a288ebacc6f9e6e0038eb87b746acdec79c4b958ebe6f2f01eb.zip",
+          "S3Key": "ba8f35b2a0562a4d908f5f9cb380f8445f8f37f76f13a84dc95ca44628d005d0.zip",
         },
         "Environment": {
           "Variables": {
@@ -1783,6 +2871,255 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
       "Type": "AWS::Logs::LogGroup",
       "UpdateReplacePolicy": "Delete",
     },
+    "NotificationEngineSubscriptionSyncFunction7C108AC1": {
+      "DependsOn": [
+        "NotificationEngineSubscriptionSyncFunctionServiceRoleDefaultPolicy16823E9F",
+        "NotificationEngineSubscriptionSyncFunctionServiceRole9A7E395E",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "5751afbfe3aeec524a9f7303b1e016275418f2137bc29f2bf3bf94536f68a967.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "COURT_SUBSCRIPTION_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesCourtSubscriptionC9E73F907332E229",
+                "Region": "eu-west-2",
+                "StackName": "TennisProd-Stateful",
+              },
+            },
+            "NODE_OPTIONS": "--enable-source-maps",
+            "POWERTOOLS_SERVICE_NAME": "SubscriptionSync",
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "NotificationEngineSubscriptionSyncLogsEFB4A0B1",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "NotificationEngineSubscriptionSyncFunctionServiceRole9A7E395E",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 60,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "NotificationEngineSubscriptionSyncFunctionDynamoDBEventSourceTennisProdStatefulDataTablesUserPreferences7008D6064323943B": {
+      "Properties": {
+        "BatchSize": 10,
+        "BisectBatchOnFunctionError": true,
+        "DestinationConfig": {
+          "OnFailure": {
+            "Destination": {
+              "Fn::GetAtt": [
+                "NotificationEngineSyncFailuresF0DD6F3D",
+                "Arn",
+              ],
+            },
+          },
+        },
+        "EventSourceArn": {
+          "Fn::GetStackOutput": {
+            "OutputName": "PublishOutputFnGetAttDataTablesUserPreferencesE5A02176StreamArn341069EE",
+            "Region": "eu-west-2",
+            "StackName": "TennisProd-Stateful",
+          },
+        },
+        "FunctionName": {
+          "Ref": "NotificationEngineSubscriptionSyncFunction7C108AC1",
+        },
+        "FunctionResponseTypes": [
+          "ReportBatchItemFailures",
+        ],
+        "MaximumRecordAgeInSeconds": 86400,
+        "MaximumRetryAttempts": 5,
+        "ParallelizationFactor": 1,
+        "StartingPosition": "TRIM_HORIZON",
+      },
+      "Type": "AWS::Lambda::EventSourceMapping",
+    },
+    "NotificationEngineSubscriptionSyncFunctionServiceRole9A7E395E": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "NotificationEngineSubscriptionSyncFunctionServiceRoleDefaultPolicy16823E9F": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": "dynamodb:BatchWriteItem",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesCourtSubscriptionC9E73F90ArnBDBC4FCF",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisProd-Stateful",
+                },
+              },
+            },
+            {
+              "Action": "dynamodb:Query",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::Join": [
+                  "",
+                  [
+                    {
+                      "Fn::GetStackOutput": {
+                        "OutputName": "PublishOutputFnGetAttDataTablesCourtSubscriptionC9E73F90ArnBDBC4FCF",
+                        "Region": "eu-west-2",
+                        "StackName": "TennisProd-Stateful",
+                      },
+                    },
+                    "/index/SubscriptionsByUser",
+                  ],
+                ],
+              },
+            },
+            {
+              "Action": [
+                "sqs:GetQueueAttributes",
+                "sqs:GetQueueUrl",
+                "sqs:SendMessage",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineSyncFailuresF0DD6F3D",
+                  "Arn",
+                ],
+              },
+            },
+            {
+              "Action": [
+                "dynamodb:DescribeStream",
+                "dynamodb:GetRecords",
+                "dynamodb:GetShardIterator",
+                "dynamodb:ListStreams",
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesUserPreferencesE5A02176StreamArn341069EE",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisProd-Stateful",
+                },
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "NotificationEngineSubscriptionSyncFunctionServiceRoleDefaultPolicy16823E9F",
+        "Roles": [
+          {
+            "Ref": "NotificationEngineSubscriptionSyncFunctionServiceRole9A7E395E",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "NotificationEngineSubscriptionSyncLogsEFB4A0B1": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineSyncFailuresF0DD6F3D": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true,
+      },
+      "Type": "AWS::SQS::Queue",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "NotificationEngineSyncFailuresPolicy728BEFF2": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sqs:*",
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false",
+                },
+              },
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": "*",
+              },
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineSyncFailuresF0DD6F3D",
+                  "Arn",
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "Queues": [
+          {
+            "Ref": "NotificationEngineSyncFailuresF0DD6F3D",
+          },
+        ],
+      },
+      "Type": "AWS::SQS::QueuePolicy",
+    },
     "NotificationEngineWorkerFunction868CD230": {
       "DependsOn": [
         "NotificationEngineWorkerFunctionServiceRoleDefaultPolicyA78E775E",
@@ -1794,7 +3131,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "c22148c791f8876f128335dbc0273e5a2a6d3feb7af6cbea6e5f1e39409b697b.zip",
+          "S3Key": "6737deae1efa969f9814caf17865bf80f9fc8dda87f0a1ea081bf78c50762e93.zip",
         },
         "Environment": {
           "Variables": {
@@ -1948,6 +3285,662 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
       "Type": "AWS::Logs::LogGroup",
       "UpdateReplacePolicy": "Delete",
     },
+    "PreferencesApi76527AEA": {
+      "Properties": {
+        "Name": "TennisProd-App-Preferences",
+        "ProtocolType": "HTTP",
+      },
+      "Type": "AWS::ApiGatewayV2::Api",
+    },
+    "PreferencesApiA85EF8FB": {
+      "Properties": {
+        "AccessLogSettings": {
+          "DestinationArn": {
+            "Fn::GetAtt": [
+              "PreferencesApiAccessLogs8E53373B",
+              "Arn",
+            ],
+          },
+          "Format": "{"requestId":"$context.requestId","requestTimeEpoch":"$context.requestTimeEpoch","routeKey":"$context.routeKey","status":"$context.status","responseLength":"$context.responseLength","responseLatency":"$context.responseLatency","integrationLatency":"$context.integrationLatency","integrationStatus":"$context.integrationStatus","integrationError":"$context.integrationErrorMessage","authorizerError":"$context.authorizer.error","sub":"$context.authorizer.claims.sub","sourceIp":"$context.identity.sourceIp"}",
+        },
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "AutoDeploy": true,
+        "DefaultRouteSettings": {
+          "ThrottlingBurstLimit": 10,
+          "ThrottlingRateLimit": 2,
+        },
+        "StageName": "$default",
+      },
+      "Type": "AWS::ApiGatewayV2::Stage",
+    },
+    "PreferencesApiAccessLogs8E53373B": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "PreferencesApiCognitoE33EA688": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "AuthorizerType": "JWT",
+        "IdentitySource": [
+          "$request.header.Authorization",
+        ],
+        "JwtConfiguration": {
+          "Audience": [
+            {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefUserAuthSpaClient6594F4F752F62755",
+                "Region": "eu-west-2",
+                "StackName": "TennisProd-Stateful",
+              },
+            },
+          ],
+          "Issuer": {
+            "Fn::Join": [
+              "",
+              [
+                "https://cognito-idp.eu-west-2.amazonaws.com/",
+                {
+                  "Fn::GetStackOutput": {
+                    "OutputName": "PublishOutputRefUserAuthUserPool8E40F092E05D58AB",
+                    "Region": "eu-west-2",
+                    "StackName": "TennisProd-Stateful",
+                  },
+                },
+              ],
+            ],
+          },
+        },
+        "Name": "Cognito",
+      },
+      "Type": "AWS::ApiGatewayV2::Authorizer",
+    },
+    "PreferencesApiGETmenotificationsAA0BCEC6": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "PreferencesApiCognitoE33EA688",
+        },
+        "RouteKey": "GET /me/notifications",
+        "Target": {
+          "Fn::Join": [
+            "",
+            [
+              "integrations/",
+              {
+                "Ref": "PreferencesApiGETmenotificationsListNotifications55C9ACB7",
+              },
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::ApiGatewayV2::Route",
+    },
+    "PreferencesApiGETmenotificationsListNotifications55C9ACB7": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationUri": {
+          "Fn::GetAtt": [
+            "PreferencesApiListNotificationsFunctionFB7340B8",
+            "Arn",
+          ],
+        },
+        "PayloadFormatVersion": "2.0",
+      },
+      "Type": "AWS::ApiGatewayV2::Integration",
+    },
+    "PreferencesApiGETmenotificationsListNotificationsPermission477D9A33": {
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "PreferencesApiListNotificationsFunctionFB7340B8",
+            "Arn",
+          ],
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceArn": {
+          "Fn::Join": [
+            "",
+            [
+              "arn:",
+              {
+                "Ref": "AWS::Partition",
+              },
+              ":execute-api:eu-west-2:711801599713:",
+              {
+                "Ref": "PreferencesApi76527AEA",
+              },
+              "/*/GET/me/notifications",
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::Lambda::Permission",
+    },
+    "PreferencesApiGETmepreferencesD508AC63": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "PreferencesApiCognitoE33EA688",
+        },
+        "RouteKey": "GET /me/preferences",
+        "Target": {
+          "Fn::Join": [
+            "",
+            [
+              "integrations/",
+              {
+                "Ref": "PreferencesApiGETmepreferencesGetPreferences6A0AA92F",
+              },
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::ApiGatewayV2::Route",
+    },
+    "PreferencesApiGETmepreferencesGetPreferences6A0AA92F": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationUri": {
+          "Fn::GetAtt": [
+            "PreferencesApiGetPreferencesFunction2CA4399D",
+            "Arn",
+          ],
+        },
+        "PayloadFormatVersion": "2.0",
+      },
+      "Type": "AWS::ApiGatewayV2::Integration",
+    },
+    "PreferencesApiGETmepreferencesGetPreferencesPermission6AFC4111": {
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "PreferencesApiGetPreferencesFunction2CA4399D",
+            "Arn",
+          ],
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceArn": {
+          "Fn::Join": [
+            "",
+            [
+              "arn:",
+              {
+                "Ref": "AWS::Partition",
+              },
+              ":execute-api:eu-west-2:711801599713:",
+              {
+                "Ref": "PreferencesApi76527AEA",
+              },
+              "/*/GET/me/preferences",
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::Lambda::Permission",
+    },
+    "PreferencesApiGetPreferencesFunction2CA4399D": {
+      "DependsOn": [
+        "PreferencesApiGetPreferencesFunctionServiceRoleDefaultPolicy808C25C4",
+        "PreferencesApiGetPreferencesFunctionServiceRole0BA6784E",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "6483b4b419f268a6f38c9da1d118e5c0d1c0e054fe85c38c3851db6fcc65c54c.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "NODE_OPTIONS": "--enable-source-maps",
+            "POWERTOOLS_SERVICE_NAME": "GetPreferences",
+            "USER_PREFERENCES_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesUserPreferencesE5A02176E1AE886F",
+                "Region": "eu-west-2",
+                "StackName": "TennisProd-Stateful",
+              },
+            },
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "PreferencesApiGetPreferencesLogsE08C827E",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "PreferencesApiGetPreferencesFunctionServiceRole0BA6784E",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 10,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "PreferencesApiGetPreferencesFunctionServiceRole0BA6784E": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "PreferencesApiGetPreferencesFunctionServiceRoleDefaultPolicy808C25C4": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": "dynamodb:GetItem",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesUserPreferencesE5A02176ArnF5A1676B",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisProd-Stateful",
+                },
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "PreferencesApiGetPreferencesFunctionServiceRoleDefaultPolicy808C25C4",
+        "Roles": [
+          {
+            "Ref": "PreferencesApiGetPreferencesFunctionServiceRole0BA6784E",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "PreferencesApiGetPreferencesLogsE08C827E": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "PreferencesApiListNotificationsFunctionFB7340B8": {
+      "DependsOn": [
+        "PreferencesApiListNotificationsFunctionServiceRoleDefaultPolicy2B2B3499",
+        "PreferencesApiListNotificationsFunctionServiceRoleF1CA0CD9",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "479c7974a41efed4dd43cbae91b45638daa8bfd37e4db2cb041a21526ed55dec.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "NODE_OPTIONS": "--enable-source-maps",
+            "NOTIFICATION_HISTORY_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesNotificationHistory5A18C1D86DB2F10E",
+                "Region": "eu-west-2",
+                "StackName": "TennisProd-Stateful",
+              },
+            },
+            "POWERTOOLS_SERVICE_NAME": "ListNotifications",
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "PreferencesApiListNotificationsLogsB480A8C8",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "PreferencesApiListNotificationsFunctionServiceRoleF1CA0CD9",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 10,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "PreferencesApiListNotificationsFunctionServiceRoleDefaultPolicy2B2B3499": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": "dynamodb:Query",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesNotificationHistory5A18C1D8ArnB1A358E6",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisProd-Stateful",
+                },
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "PreferencesApiListNotificationsFunctionServiceRoleDefaultPolicy2B2B3499",
+        "Roles": [
+          {
+            "Ref": "PreferencesApiListNotificationsFunctionServiceRoleF1CA0CD9",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "PreferencesApiListNotificationsFunctionServiceRoleF1CA0CD9": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "PreferencesApiListNotificationsLogsB480A8C8": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
+    "PreferencesApiPUTmepreferences7C5620A4": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "PreferencesApiCognitoE33EA688",
+        },
+        "RouteKey": "PUT /me/preferences",
+        "Target": {
+          "Fn::Join": [
+            "",
+            [
+              "integrations/",
+              {
+                "Ref": "PreferencesApiPUTmepreferencesPutPreferencesBB8C2811",
+              },
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::ApiGatewayV2::Route",
+    },
+    "PreferencesApiPUTmepreferencesPutPreferencesBB8C2811": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationUri": {
+          "Fn::GetAtt": [
+            "PreferencesApiPutPreferencesFunctionC23D04E1",
+            "Arn",
+          ],
+        },
+        "PayloadFormatVersion": "2.0",
+      },
+      "Type": "AWS::ApiGatewayV2::Integration",
+    },
+    "PreferencesApiPUTmepreferencesPutPreferencesPermission29678A8B": {
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "PreferencesApiPutPreferencesFunctionC23D04E1",
+            "Arn",
+          ],
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceArn": {
+          "Fn::Join": [
+            "",
+            [
+              "arn:",
+              {
+                "Ref": "AWS::Partition",
+              },
+              ":execute-api:eu-west-2:711801599713:",
+              {
+                "Ref": "PreferencesApi76527AEA",
+              },
+              "/*/PUT/me/preferences",
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::Lambda::Permission",
+    },
+    "PreferencesApiPutPreferencesFunctionC23D04E1": {
+      "DependsOn": [
+        "PreferencesApiPutPreferencesFunctionServiceRoleDefaultPolicy5C4C0D15",
+        "PreferencesApiPutPreferencesFunctionServiceRoleFD5DF57D",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "2e47923e00fedb78c96b3f2c0d452f35954fb91e4d12bd83677f07baa2707c26.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "NODE_OPTIONS": "--enable-source-maps",
+            "POWERTOOLS_SERVICE_NAME": "PutPreferences",
+            "USER_PREFERENCES_TABLE": {
+              "Fn::GetStackOutput": {
+                "OutputName": "PublishOutputRefDataTablesUserPreferencesE5A02176E1AE886F",
+                "Region": "eu-west-2",
+                "StackName": "TennisProd-Stateful",
+              },
+            },
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "PreferencesApiPutPreferencesLogs5029AFA1",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "PreferencesApiPutPreferencesFunctionServiceRoleFD5DF57D",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 10,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "PreferencesApiPutPreferencesFunctionServiceRoleDefaultPolicy5C4C0D15": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+            {
+              "Action": "dynamodb:UpdateItem",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetStackOutput": {
+                  "OutputName": "PublishOutputFnGetAttDataTablesUserPreferencesE5A02176ArnF5A1676B",
+                  "Region": "eu-west-2",
+                  "StackName": "TennisProd-Stateful",
+                },
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "PreferencesApiPutPreferencesFunctionServiceRoleDefaultPolicy5C4C0D15",
+        "Roles": [
+          {
+            "Ref": "PreferencesApiPutPreferencesFunctionServiceRoleFD5DF57D",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "PreferencesApiPutPreferencesFunctionServiceRoleFD5DF57D": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "PreferencesApiPutPreferencesLogs5029AFA1": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
   },
   "Rules": {
     "CheckBootstrapVersion": {
@@ -1998,9 +3991,66 @@ exports[`R8.4 stack template snapshots TennisProd-Stateful 1`] = `
         ],
       },
     },
+    "PublishOutputFnGetAttDataTablesCourtSubscriptionC9E73F90ArnBDBC4FCF": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DataTablesCourtSubscriptionC9E73F90",
+          "Arn",
+        ],
+      },
+    },
+    "PublishOutputFnGetAttDataTablesNotificationHistory5A18C1D8ArnB1A358E6": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DataTablesNotificationHistory5A18C1D8",
+          "Arn",
+        ],
+      },
+    },
+    "PublishOutputFnGetAttDataTablesUserPreferencesE5A02176ArnF5A1676B": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DataTablesUserPreferencesE5A02176",
+          "Arn",
+        ],
+      },
+    },
+    "PublishOutputFnGetAttDataTablesUserPreferencesE5A02176StreamArn341069EE": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DataTablesUserPreferencesE5A02176",
+          "StreamArn",
+        ],
+      },
+    },
     "PublishOutputRefDataTablesCourtAvailabilityDAB3816786AA140A": {
       "Value": {
         "Ref": "DataTablesCourtAvailabilityDAB38167",
+      },
+    },
+    "PublishOutputRefDataTablesCourtSubscriptionC9E73F907332E229": {
+      "Value": {
+        "Ref": "DataTablesCourtSubscriptionC9E73F90",
+      },
+    },
+    "PublishOutputRefDataTablesNotificationHistory5A18C1D86DB2F10E": {
+      "Value": {
+        "Ref": "DataTablesNotificationHistory5A18C1D8",
+      },
+    },
+    "PublishOutputRefDataTablesUserPreferencesE5A02176E1AE886F": {
+      "Value": {
+        "Ref": "DataTablesUserPreferencesE5A02176",
+      },
+    },
+    "PublishOutputRefUserAuthSpaClient6594F4F752F62755": {
+      "Value": {
+        "Ref": "UserAuthSpaClient6594F4F7",
+      },
+    },
+    "PublishOutputRefUserAuthUserPool8E40F092E05D58AB": {
+      "Value": {
+        "Ref": "UserAuthUserPool8E40F092",
       },
     },
   },
@@ -2184,6 +4234,116 @@ exports[`R8.4 stack template snapshots TennisProd-Stateful 1`] = `
         },
       },
       "Type": "AWS::DynamoDB::GlobalTable",
+      "UpdateReplacePolicy": "Retain",
+    },
+    "UserAuthSpaClient6594F4F7": {
+      "Properties": {
+        "AccessTokenValidity": 60,
+        "AllowedOAuthFlowsUserPoolClient": false,
+        "EnableTokenRevocation": true,
+        "ExplicitAuthFlows": [
+          "ALLOW_USER_SRP_AUTH",
+        ],
+        "GenerateSecret": false,
+        "IdTokenValidity": 60,
+        "PreventUserExistenceErrors": "ENABLED",
+        "ReadAttributes": [
+          "email",
+          "email_verified",
+          "name",
+        ],
+        "RefreshTokenRotation": {
+          "Feature": "ENABLED",
+          "RetryGracePeriodSeconds": 10,
+        },
+        "RefreshTokenValidity": 43200,
+        "SupportedIdentityProviders": [
+          "COGNITO",
+        ],
+        "TokenValidityUnits": {
+          "AccessToken": "minutes",
+          "IdToken": "minutes",
+          "RefreshToken": "minutes",
+        },
+        "UserPoolId": {
+          "Ref": "UserAuthUserPool8E40F092",
+        },
+        "WriteAttributes": [
+          "email",
+          "name",
+        ],
+      },
+      "Type": "AWS::Cognito::UserPoolClient",
+    },
+    "UserAuthUserPool8E40F092": {
+      "DeletionPolicy": "Retain",
+      "Properties": {
+        "AccountRecoverySetting": {
+          "RecoveryMechanisms": [
+            {
+              "Name": "verified_email",
+              "Priority": 1,
+            },
+          ],
+        },
+        "AdminCreateUserConfig": {
+          "AllowAdminCreateUserOnly": false,
+        },
+        "AutoVerifiedAttributes": [
+          "email",
+        ],
+        "DeletionProtection": "ACTIVE",
+        "EmailConfiguration": {
+          "EmailSendingAccount": "COGNITO_DEFAULT",
+        },
+        "EmailVerificationMessage": "The verification code to your new account is {####}",
+        "EmailVerificationSubject": "Verify your new account",
+        "EnabledMfas": [
+          "SOFTWARE_TOKEN_MFA",
+        ],
+        "MfaConfiguration": "OPTIONAL",
+        "Policies": {
+          "PasswordPolicy": {
+            "MinimumLength": 12,
+            "RequireLowercase": true,
+            "RequireNumbers": true,
+            "RequireSymbols": true,
+            "RequireUppercase": true,
+          },
+        },
+        "Schema": [
+          {
+            "Mutable": true,
+            "Name": "email",
+            "Required": true,
+          },
+          {
+            "Mutable": true,
+            "Name": "name",
+            "Required": false,
+          },
+        ],
+        "SmsVerificationMessage": "The verification code to your new account is {####}",
+        "UserAttributeUpdateSettings": {
+          "AttributesRequireVerificationBeforeUpdate": [
+            "email",
+          ],
+        },
+        "UserPoolTier": "ESSENTIALS",
+        "UsernameAttributes": [
+          "email",
+        ],
+        "UsernameConfiguration": {
+          "CaseSensitive": false,
+        },
+        "VerificationMessageTemplate": {
+          "DefaultEmailOption": "CONFIRM_WITH_CODE",
+          "EmailMessage": "The verification code to your new account is {####}",
+          "EmailSubject": "Verify your new account",
+          "SmsMessage": "The verification code to your new account is {####}",
+        },
+      },
+      "Type": "AWS::Cognito::UserPool",
       "UpdateReplacePolicy": "Retain",
     },
   },

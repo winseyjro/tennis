@@ -1,16 +1,19 @@
 import { Stack, type StackProps } from "aws-cdk-lib";
+import type { IUserPool, IUserPoolClient } from "aws-cdk-lib/aws-cognito";
 import type { ITableV2 } from "aws-cdk-lib/aws-dynamodb";
 import type { Construct } from "constructs";
 import type { StageConfig } from "../config";
 import { DataTables } from "../constructs/DataTables";
+import { UserAuth } from "../constructs/UserAuth";
 
 export interface StatefulStackProps extends StackProps {
   readonly config: StageConfig;
 }
 
 /**
- * The tables AppStack receives through typed props (S02 design D21). Only courtAvailability is used today; S06 and
- * S07 wire the other three, so they create no cross-stack reference until then.
+ * The tables AppStack receives through typed props (S02 design D21). courtAvailability is used by S05's engine;
+ * userPreferences, notificationHistory and courtSubscription by S07's API functions and subscription-sync. S06 adds
+ * the stream handler's and notifier's uses.
  */
 export interface StatefulTables {
   readonly courtAvailability: ITableV2;
@@ -20,11 +23,23 @@ export interface StatefulTables {
 }
 
 /**
+ * The user pool and SPA client AppStack receives (S07 R3.1). Kept apart from `tables` so the tables' prop and its
+ * tests stay as they are. AppStack passes both to PreferencesApi, whose authorizer reads the pool ID (issuer) and the
+ * client ID (audience) as weak references, so the Stateful stack publishes them as outputs (S07 R3.2).
+ */
+export interface StatefulAuth {
+  readonly userPool: IUserPool;
+  readonly spaClient: IUserPoolClient;
+}
+
+/**
  * Holds the stage's data (tables, and the user pool from S07) so the App stack can be destroyed and redeployed
- * without touching it (INFRASTRUCTURE.md §2). S02 added the CourtAvailability table; S04 adds the other three.
+ * without touching it (INFRASTRUCTURE.md §2). S02 added the CourtAvailability table, S04 the other three, and S07 the
+ * user pool and SPA client.
  */
 export class StatefulStack extends Stack {
   readonly tables: StatefulTables;
+  readonly auth: StatefulAuth;
 
   constructor(scope: Construct, id: string, props: StatefulStackProps) {
     const { config, ...stackProps } = props;
@@ -40,5 +55,10 @@ export class StatefulStack extends Stack {
       courtSubscription: dataTables.courtSubscription,
       notificationHistory: dataTables.notificationHistory,
     };
+
+    // Construct ID "UserAuth" is part of the pool's and client's logical IDs; renaming it replaces the pool and loses
+    // every account (S07 R1.17).
+    const userAuth = new UserAuth(this, "UserAuth", { config });
+    this.auth = { userPool: userAuth.userPool, spaClient: userAuth.spaClient };
   }
 }
