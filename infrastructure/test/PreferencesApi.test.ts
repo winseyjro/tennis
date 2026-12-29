@@ -195,6 +195,10 @@ const S06 = {
   senderAddress: "notify@mail.api-test.test",
   opsEmail: null,
   sandboxRecipients: [],
+  // S09 added siteDomain and siteWwwRedirect; PreferencesApi reads neither (CORS comes from siteOrigins alone, so
+  // siteOrigins is left as each case sets it; mechanical, S09 R15.6).
+  siteDomain: "site.api-test.test",
+  siteWwwRedirect: false,
 } as const;
 const CONFIGS: readonly ConfigCase[] = [
   {

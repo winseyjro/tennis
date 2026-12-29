@@ -12,6 +12,10 @@
 > (`SendingDomain`) to `StatefulStack` (§2, §6.5), the ops topic (`Monitoring`, §6.7) and `EmailSending` (§6.5) to
 > `AppStack`, and the user-notification queues, the notifier and the stream handler's subscriber step to
 > `NotificationEngine` (§6.4, §7, §8), and deployed them to dev (§10).
+> S09 (`09-web-hosting`) added a us-east-1 `<prefix>-Edge` stack per stage with the site's certificate and web ACL
+> (`SiteEdge`, §2), `WebHosting` with the CloudFront Free plan subscription to `AppStack` (§6.6), each stage's site
+> origin to the API's CORS allow-list (§6.3), and deployed dev's three stacks, with the site at
+> `https://dev.courtping.net` (§10).
 > Each section marks what is built; everything else is still the proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where),
@@ -31,8 +35,8 @@ when the code is written.
 | Area | Decision |
 |---|---|
 | CDK version | `aws-cdk-lib ^2.279`. The CLI `aws-cdk` is pinned exactly (2.1152.x); it's now versioned separately from the library. The current 2.172 is missing props this plan needs. |
-| Stacks | `StatefulStack` (Cognito, DynamoDB, the SES identity and its DNS records) and `AppStack` (everything else) per stage, plus an `AccountStack` deployed once (budget) |
-| Cross-stack references | Typed stack props, one direction only (Stateful → App), weak references by default (`@aws-cdk/core:defaultCrossStackReferences: "weak"`) |
+| Stacks | `StatefulStack` (Cognito, DynamoDB, the SES identity and its DNS records), `EdgeStack` (the site's certificate and web ACL, in us-east-1, S09) and `AppStack` (everything else) per stage, plus an `AccountStack` deployed once (budget) |
+| Cross-stack references | Typed stack props, one direction only (Stateful → App and Edge → App), weak references by default (`@aws-cdk/core:defaultCrossStackReferences: "weak"`). Edge → App crosses regions through `Fn::GetStackOutput` with `Region: us-east-1`, with no `crossRegionReferences` (S09). |
 | Physical names | None hard-coded. Generated names reach Lambdas through environment variables. |
 | Stateful protection | Termination protection on `StatefulStack`. `deletionProtection: true` and `RETAIN` on every table and the user pool. Tests lock their logical IDs. |
 | Lambda | `NodejsFunction`, one shared `TennisFunction` construct: ARM64, Node.js 26, ESM + minify + source maps, AWS SDK bundled, JSON logs, explicit log group (1 month), X-Ray active |
@@ -43,8 +47,8 @@ when the code is written.
 | Auth | Cognito user pool on the Essentials plan (10,000 monthly active users free), email sign-in, an SPA client with no secret using SRP, token rotation and revocation, no `ALLOW_REFRESH_TOKEN_AUTH`. Dev's client also allows admin password auth, so the CLI can get a token (§6.2). |
 | API | `HttpApi` L2, Cognito user-pool authorizer tied to the SPA client, explicit `$default` stage throttled to 2 requests a second (burst 10) with JSON access logs, CORS only for the stage's listed origins (§6.3) |
 | Email | Each stage's own SES domain identity on `courtping.net` (`mail.courtping.net`, `mail.dev.courtping.net`), created with its Easy DKIM, MAIL FROM and DMARC records by the Stateful stack; one configuration set, bounce and complaint events to the ops topic, `ses:SendEmail` scoped to the identity, configuration set and sender address (plus dev's sandbox recipients) (§6.5) |
-| Region and hosting plan | `eu-west-2` (London) for everything except the CloudFront web ACL (us-east-1). CloudFront on the Free flat-rate plan. |
-| Hosting | Private S3 bucket + CloudFront with origin access control (OAC), a CloudFront Function for SPA routes, `config.json` written at deploy time |
+| Region and hosting plan | `eu-west-2` (London) for everything except the two resources AWS requires in us-east-1 for CloudFront: the site's ACM certificate and the CloudFront web ACL, both in the stage's `<prefix>-Edge` stack (S09). CloudFront on the Free flat-rate plan, subscribed by the App stack (`AWS::PricingPlanManager::Subscription`, S09). |
+| Hosting | Private S3 bucket + CloudFront with origin access control (OAC, read and list), a CloudFront Function for SPA routes and the prod `www` redirect, the managed security-headers policy plus a CSP `<meta>` tag, `config.json` written at deploy time, on `courtping.net` (prod) and `dev.courtping.net` (dev). Built in S09 (§6.6). |
 | Monitoring | 12 alarm metrics, 10 of them in the free tier, sent to one SNS email topic. The orchestrator gets a heartbeat alarm. |
 | Cost guardrails | AWS Budget ($6/month, three alerts), API stage throttling, SQS `maxConcurrency`. No reserved concurrency. |
 | Compliance | cdk-nag `AwsSolutionsChecks`. Each suppression has a written reason. `cdk synth --strict` in CI. |
@@ -62,13 +66,17 @@ flowchart TB
         end
         subgraph PROD["Stage: prod"]
             SP["TennisProd-Stateful<br/>terminationProtection: true<br/>DataTables, UserAuth, SendingDomain"]
+            EP["TennisProd-Edge (us-east-1)<br/>terminationProtection: true<br/>SiteEdge: certificate, web ACL"]
             AP["TennisProd-App<br/>NotificationEngine, PreferencesApi,<br/>EmailSending, WebHosting, Monitoring"]
             SP -- "typed props<br/>(tables, userPool, client)" --> AP
+            EP -- "typed props<br/>(certificate, web ACL ARN)" --> AP
         end
         subgraph DEV["Stage: dev"]
             SD["TennisDev-Stateful"]
+            ED["TennisDev-Edge (us-east-1)"]
             AD["TennisDev-App<br/>alarms off, DESTROY policies"]
             SD --> AD
+            ED --> AD
         end
     end
 ```
@@ -131,6 +139,26 @@ by its config name, not by reference (S06 D35). `AppStack` creates `Monitoring` 
 `NotificationEngine`, which takes `email` (the `SesSending` interface, §6.5) and `notificationHistory` as new props.
 The S06 code reads only Stateful outputs that S02 and S07 already publish.
 
+**As built (S09): the Edge stacks.** CloudFront reads ACM certificates and `CLOUDFRONT`-scope web ACLs only from
+us-east-1, so each stage has a third stack there, `TennisProd-Edge` and `TennisDev-Edge` (`EdgeStack`, S09 design
+D1). It holds only `SiteEdge` (§6.6): the stage's certificate (`SiteEdgeCertificateFEB409CE`) and web ACL
+(`SiteEdgeWebAclE9EB0AFE`), 2 resources besides `AWS::CDK::Metadata`. `buildApp()` creates it after the Stateful
+stack with the stage's account, `region: CLOUDFRONT_REGION` (`"us-east-1"`, a constant in `EdgeStack.ts`, not a stage
+setting), the stage's tags, `terminationProtection: config.retainData` and `RequireRetention` with `retainData`, and
+calls `appStack.addStackDependency(edgeStack)` next to the Stateful dependency. `StageStacks` gains `edge`. The Edge
+stack depends on nothing, so `cdk deploy <prefix>-Stateful <prefix>-Edge <prefix>-App` deploys them in that order.
+
+The App stack reads the two values through the same weak references as the Stateful ones. In aws-cdk-lib 2.279.0 a
+weak reference to a stack in another region becomes `Fn::GetStackOutput` with `Region: us-east-1`, so no
+`crossRegionReferences` flag is set and there is no SSM parameter, `Custom::CrossRegionExport*` resource or Lambda
+(S09 D2; `app.test.ts` checks for all three). Each Edge stack publishes two plain outputs,
+`PublishOutputRefSiteEdgeCertificateFEB409CE2F87817D` (the certificate ARN) and
+`PublishOutputFnGetAttSiteEdgeWebAclE9EB0AFEArn4FD5357A` (the web ACL ARN), and each App template reads them in three
+places: the certificate ARN in the distribution's `AcmCertificateArn`, and the web ACL ARN in its `WebACLId` and in
+the Free plan subscription's second `ResourceArns` entry. `app.test.ts` checks that every App `Fn::GetStackOutput` names its own stage's Stateful or Edge stack, and
+that each Edge one has `Region` `us-east-1`. The app synthesises seven stacks: `TennisProd-Stateful`,
+`TennisProd-Edge`, `TennisProd-App`, `TennisDev-Stateful`, `TennisDev-Edge`, `TennisDev-App` and `TennisAccount`.
+
 **Environments.** Each stage has `env: { account, region }` written explicitly in `infrastructure/lib/config.ts`.
 Using `CDK_DEFAULT_*` makes the synthesised template depend on whoever runs it, which CDK guidance says not to do for
 production. Only `bin/app.ts` imports config values and passes them to `buildApp()` in `lib/app.ts`; files under
@@ -145,13 +173,15 @@ Every stack is tagged `Project=tennis-notifier`, `ManagedBy=cdk` and `Stage=prod
 (with `@aws-cdk/core:explicitStackTags`, `Tags.of(stack)` doesn't produce stack-level tags).
 
 ```ts
-// infrastructure/lib/config.ts (as built in S06, comments shortened)
+// infrastructure/lib/config.ts (as built in S09, comments shortened)
 export interface StageConfig {
   readonly stage: "prod" | "dev";
   readonly env: { readonly account: string; readonly region: string };
   readonly alarms: boolean;
   readonly retainData: boolean;            // RETAIN + deletionProtection when true
-  readonly siteOrigins: readonly string[]; // CORS allow-list (CloudFront URL, localhost in dev)
+  readonly siteOrigins: readonly string[]; // CORS allow-list: https://<siteDomain>, plus localhost in dev
+  readonly siteDomain: string;             // the stage's website name in hostedZone (S09)
+  readonly siteWwwRedirect: boolean;       // www.<siteDomain> 301s to siteDomain; zone apex only (S09)
   readonly adminPasswordAuth: boolean;     // dev only: lets the CLI get a token (§6.2)
   readonly senderAddress: string;          // From address of every notification email, in the sesIdentity domain
   readonly sesIdentity: string;            // the stage's SES domain identity, created by SendingDomain
@@ -163,18 +193,34 @@ export const HOSTED_ZONE = { hostedZoneId: "Z06216701Z8B7HOAH2L28", zoneName: "c
 ```
 
 The built `StageConfig` holds `stage`, `env`, `alarms` and `retainData`, plus `siteOrigins` and `adminPasswordAuth`
-since S07, and `senderAddress`, `sesIdentity`, `opsEmail`, `hostedZone` and `sandboxRecipients` since S06. Each later
-field is added by the spec that first uses it.
+since S07, `senderAddress`, `sesIdentity`, `opsEmail`, `hostedZone` and `sandboxRecipients` since S06, and
+`siteDomain` and `siteWwwRedirect` since S09. Each later field is added by the spec that first uses it.
 
 | Stage | `siteOrigins` | `adminPasswordAuth` |
 |---|---|---|
-| prod | `[]` | `false` |
-| dev | `["http://localhost:5173"]` | `true` |
+| prod | `["https://courtping.net"]` (S09; `[]` until then) | `false` |
+| dev | `["http://localhost:5173", "https://dev.courtping.net"]` (S09 added the second) | `true` |
 
-`http://localhost:5173` is Vite's default dev-server address, and S10's SPA uses Vite. Prod lists no origin, because
-there is no prod site yet; S09 adds the CloudFront URL, which turns CORS on in prod (§6.3). Both are flags that the
+`http://localhost:5173` is Vite's default dev-server address, and S10's SPA uses Vite. Until S09 prod listed no
+origin, because there was no prod site. S09 added each stage's site origin, `https://<siteDomain>`, and nothing else
+(S09 D14), which turned CORS on in prod (§6.3). No `*.cloudfront.net` origin is listed: the default CloudFront domain
+still serves the page, but the API refuses its origin, and nothing links to it (S09 D7). Both are flags that the
 constructs read instead of the stage name, like `alarms` and `retainData`. `app.test.ts` swaps their values between
 the stages, so a value read from the wrong stage, or hard-coded in `lib/`, fails a test.
+
+The S09 fields (S09 design D14, Q1):
+
+| Stage | `siteDomain` | `siteWwwRedirect` |
+|---|---|---|
+| prod | `courtping.net` | `true`: `www.courtping.net` is a second name on the certificate and distribution, and 301s to `https://courtping.net` (path kept, query dropped) |
+| dev | `dev.courtping.net` | `false`: a `www.dev.` name is pointless |
+
+`config.test.ts` checks, each rule with a failing example: `siteDomain` is the zone or a subdomain of it; it isn't a
+`sesIdentity`, `mail.<zone>` or a name under any stage's `sesIdentity`; the two stages' `siteDomain`s differ;
+`siteOrigins` holds `https://<siteDomain>` exactly once and every entry is an origin (no path, no trailing slash);
+`siteWwwRedirect` is `true` only on the zone apex; `hostedZone` is `HOSTED_ZONE` in both stages; no entry is a
+`*.cloudfront.net` origin. S06's source scan (below) covers the new files under `lib/`, so the site names live only in
+`config.ts`.
 
 The S06 fields (S06 design D5, D6, D40, D41):
 
@@ -186,7 +232,8 @@ The S06 fields (S06 design D5, D6, D40, D41):
 - **`HOSTED_ZONE`** is `{ hostedZoneId: "Z06216701Z8B7HOAH2L28", zoneName: "courtping.net" }`, the public zone that
   the user's Route 53 registration of `courtping.net` created on 2026-12-28. It is committed by value, as
   `ACCOUNT_ID` is: a zone ID isn't secret, and a fixed ID keeps synthesis free of lookups. The zone stays outside
-  CloudFormation; `SendingDomain` imports it with `fromPublicHostedZoneAttributes` and only adds records (S06 D38). Both
+  CloudFormation; `SendingDomain` imports it with `fromPublicHostedZoneAttributes` and only adds records (S06 D38), and
+  S09's `SiteEdge` and `WebHosting` import it the same way (no template holds an `AWS::Route53::HostedZone`). Both
   stages set `hostedZone: HOSTED_ZONE`, the way both set `env` from `ACCOUNT_ID`, so `SendingDomain` reads
   `props.config.hostedZone` and `lib/` keeps its type-only import of `config.ts` (S06 D40). If the zone is ever recreated,
   its ID changes and `HOSTED_ZONE` must follow.
@@ -195,8 +242,9 @@ The S06 fields (S06 design D5, D6, D40, D41):
 
   | Name | Use | Built by |
   |---|---|---|
-  | `courtping.net` | prod website | S09 (§6.6); no record yet |
-  | `dev.courtping.net` | dev website | S09 (§6.6); no record yet |
+  | `courtping.net` | prod website (A and AAAA aliases to prod's distribution) | S09 (§6.6), in `TennisProd-App`; created by the first prod deploy (S11) |
+  | `www.courtping.net` | 301 redirect to `https://courtping.net` (A and AAAA aliases to prod's distribution) | S09 (§6.6), in `TennisProd-App`; created by the first prod deploy (S11) |
+  | `dev.courtping.net` | dev website (A and AAAA aliases to dev's distribution) | S09 (§6.6), in `TennisDev-App`; deployed (§10) |
   | `mail.courtping.net` | prod SES identity, MAIL FROM `bounce.mail.courtping.net` | S06, in `TennisProd-Stateful`; created by the first prod deploy (S11) |
   | `mail.dev.courtping.net` | dev SES identity, MAIL FROM `bounce.mail.dev.courtping.net` | S06, in `TennisDev-Stateful`; deployed and verified (§10) |
 
@@ -232,8 +280,10 @@ environment variables set from `table.tableName` and `queue.queueUrl`.
 | NotificationHistory | RETAIN | true | off | 90-day log. Losing it at worst sends each user one repeat email, so PITR stays off (DATA_MODEL.md §8 Q3, answered in S04). |
 | CourtAvailability | RETAIN | true | off | Rebuilt by the next poll. Kept anyway, because recreating it changes the stream ARN and orphans the event source mapping. |
 | SES identity and its six DNS records (`SendingDomain`, S06) | RETAIN | n/a | n/a | A new identity means new DKIM tokens, another verification wait and a reset sending reputation |
+| Site certificate (`SiteEdge/Certificate`, S09) | RETAIN | n/a | n/a | A new certificate means another DNS validation wait, and the old one can't be deleted while CloudFront still uses it |
 | Log groups | DESTROY | n/a | n/a | Retention-limited anyway |
-| Web bucket | DESTROY + `autoDeleteObjects` | n/a | n/a | Rebuilt from git on every deploy |
+| Web bucket (`WebHosting/Bucket`, S09) | DESTROY, **no** `autoDeleteObjects` | n/a | n/a | Rebuilt from git on every deploy. A teardown empties it by hand first (§10): `autoDeleteObjects` would add a CDK Lambda whose log group never expires (S09 D10). |
+| Web ACL (`SiteEdge/WebAcl`, S09) | DESTROY in both stages | n/a | n/a | A retained web ACL left without a Free plan bills about $8 a month (§11), and WAF already refuses to delete one a distribution still uses (S09 D5) |
 | Queues, topics, schedules | default (DESTROY) | n/a | n/a | No durable state |
 
 In the dev stage (`retainData: false`), every row uses DESTROY with no deletion protection. The four table rows are
@@ -242,7 +292,10 @@ pool's `removalPolicy` and `DeletionProtection` off `retainData` in the same way
 four `retainData`/stage combinations. The SES row is built too (S06): `SendingDomain` applies the policy from
 `retainData` to all seven of its resources with `RemovalPolicies.of(this)`, which also reaches the records
 `EmailIdentity` creates as L1 children, so prod has `Retain`/`Retain` on each and dev `Delete`/`Delete`. A
-`cdk destroy TennisDev-Stateful` therefore deletes the dev identity, and the next deploy waits for verification again. The SPA client has no retention policy in either stage, so CloudFormation's
+`cdk destroy TennisDev-Stateful` therefore deletes the dev identity, and the next deploy waits for verification again.
+The S09 rows are built too: `SiteEdge` gives the certificate `Retain`/`Retain` when `retainData` and `Delete`/`Delete`
+otherwise, and the web ACL `Delete`/`Delete` in both stages (`SiteEdge.test.ts`); the web bucket is `Delete` in both
+stages with no `Custom::S3AutoDeleteObjects` resource (`WebHosting.test.ts`). The SPA client has no retention policy in either stage, so CloudFormation's
 default (delete) applies. Losing it loses no data, only the client ID, which the authorizer's audience and the SPA's
 config would then have to follow; its logical ID is locked like the pool's, so it is never replaced by accident. `DataTables` keys `removalPolicy` and `deletionProtection`
 off `retainData`, not the stage name, and `DataTables.test.ts` checks all four `retainData`/stage combinations for
@@ -265,7 +318,7 @@ every stage (S04 design D10).
 | `cdk.json` | Every feature flag from the pinned CLI's `cdk init app --language typescript` template, kept in `infrastructure/test/fixtures/cdk-init-context.json`; review with `cdk flags --unstable=flags` | New-project defaults. The template already sets `@aws-cdk/core:defaultCrossStackReferences: "weak"` (confirmed in aws-cdk-lib 2.279.0, flag added in 2.254.0), `aws-lambda:useCdkManagedLogGroup`, `core:explicitStackTags`, CloudFront redirect-to-HTTPS. `toolchain.test.ts` fails if a CLI bump changes the template and the fixture isn't regenerated. |
 | `cdk.context.json` | Committed whenever it exists. There is none yet, because no construct does a context lookup. | Keeps synthesis deterministic |
 | Lint | ESLint with `eslint-plugin-awscdk` (community-maintained) recommended rules on `infrastructure/**` | Catches common CDK mistakes: non-readonly props, a construct that passes `scope` instead of `this`. The plugin's rules need type information, so `projectService` is on for `infrastructure/**` only, and `infrastructure/tsconfig.json` must include every linted file (`bin`, `lib`, `test`). |
-| Bootstrap | eu-west-2 was already bootstrapped by the legacy app, so S01 upgraded it with `aws-vault exec tennis -- npx cdk bootstrap aws://711801599713/eu-west-2 --termination-protection`, run from `infrastructure/` with the pinned CLI | Default qualifier (`hnb659fds`). `CDKToolkit` is at bootstrap version 34 with termination protection on, and `FileAssetsBucketKmsKeyId` is `AWS_MANAGED_KEY` (no customer KMS key). Don't pass `--bootstrap-customer-key`, which adds a KMS key (~$1 a month). No permissions boundary needed for a single-person account. |
+| Bootstrap | eu-west-2 was already bootstrapped by the legacy app, so S01 upgraded it with `aws-vault exec tennis -- npx cdk bootstrap aws://711801599713/eu-west-2 --termination-protection`, run from `infrastructure/` with the pinned CLI | Default qualifier (`hnb659fds`). `CDKToolkit` is at bootstrap version 34 with termination protection on, and `FileAssetsBucketKmsKeyId` is `AWS_MANAGED_KEY` (no customer KMS key). Don't pass `--bootstrap-customer-key`, which adds a KMS key (~$1 a month). No permissions boundary needed for a single-person account. us-east-1 was bootstrapped the same way for the Edge stacks in S09 (`aws://711801599713/us-east-1`, version 34, termination protection on, §10). |
 
 ---
 
@@ -279,6 +332,7 @@ infrastructure/
 │   ├── config.ts                      # StageConfig per stage and HOSTED_ZONE (§2)
 │   ├── stacks/
 │   │   ├── StatefulStack.ts           # DataTables, UserAuth, SendingDomain
+│   │   ├── EdgeStack.ts               # SiteEdge, in us-east-1 (CLOUDFRONT_REGION); built in S09
 │   │   ├── AppStack.ts                # NotificationEngine, PreferencesApi, EmailSending, WebHosting, Monitoring
 │   │   └── AccountStack.ts            # CostGuardrails
 │   ├── constructs/
@@ -289,11 +343,14 @@ infrastructure/
 │   │   ├── PreferencesApi.ts          # HttpApi, authorizer, stage, three API functions (§6.3); built in S07
 │   │   ├── NotificationEngine.ts      # schedules, queues, five engine functions, event sources (§6.4); S02 built the polling path, S07 subscription-sync, S06 the notifier
 │   │   ├── EmailSending.ts            # identity import, configuration set, grantSend() helper (§6.5); built in S06
-│   │   ├── WebHosting.ts              # bucket, distribution, routing function, deployment (§6.6)
+│   │   ├── SiteEdge.ts                # site certificate + CloudFront web ACL (§6.6); built in S09
+│   │   ├── WebHosting.ts              # bucket, OAC, distribution, routing function, records, deployments, Free plan (§6.6); built in S09
+│   │   ├── webContent.ts              # pure functions: routing function source, CSP, rendered index.html, config.json (§6.6); S09
 │   │   ├── Monitoring.ts              # ops topic (S06) + alarms (S08) (§6.7)
 │   │   └── CostGuardrails.ts          # CfnBudget (§6.8)
 │   └── aspects/
 │       └── RequireRetention.ts        # synth fails on a log group without retention or a table without RETAIN in prod
+├── site/                              # S09's placeholder site: index.html (CSP template) + assets/placeholder.css; S10 replaces it
 └── test/                              # one test file per construct (§9)
 ```
 
@@ -306,7 +363,12 @@ UserPreferences, CourtSubscription and NotificationHistory to `DataTables`. S05 
 `PreferencesApi` to `AppStack` after `NotificationEngine`, and subscription-sync to `NotificationEngine` after its
 schedules. S06 added `SendingDomain` to `StatefulStack` after `UserAuth`, `Monitoring` (the ops topic only) and
 `EmailSending` to `AppStack` before `NotificationEngine` (which needs `email` at construction), and the
-user-notification queues and the notifier to `NotificationEngine` after subscription-sync. Each was added after the
+user-notification queues and the notifier to `NotificationEngine` after subscription-sync. S09 added `EdgeStack` with
+`SiteEdge`, created by `buildApp()` after each Stateful stack, and `WebHosting` to `AppStack` after `PreferencesApi`
+(whose new `apiEndpoint` property the CSP and `config.json` read; it adds no resource), with `siteDirectory`
+`infrastructure/site/`. `webContent.ts` holds no construct: its functions are plain TypeScript, so the routing
+function's source is a string built from config rather than a committed `.js` file, which `.gitignore` ignores (S09
+D9). Each was added after the
 existing constructs, or at a new construct path, so no existing construct ID or logical ID moved: logical IDs come
 from construct paths, not creation order. The other constructs arrive with the specs that use them.
 
@@ -561,9 +623,10 @@ permissions, deletion protection) can be changed later with a normal update.
   which adds a Lambda and a dependency between stacks.
 - **CORS (S07 D21):** only when the stage lists origins:
   `corsPreflight: { allowOrigins: config.siteOrigins, allowMethods: [GET, PUT, OPTIONS], allowHeaders: ['authorization', 'content-type'], maxAge: Duration.hours(1) }`.
-  Dev lists `http://localhost:5173` (§2). Prod lists none, so its API has no `CorsConfiguration` at all, because an
-  empty allow-list in CloudFormation isn't useful; S09 adds the CloudFront URL. API Gateway answers preflight requests
-  itself and ignores CORS headers returned by the Lambda.
+  Dev lists `http://localhost:5173` and, since S09, `https://dev.courtping.net` (§2). Until S09 prod listed none, so
+  its API had no `CorsConfiguration` at all, because an empty allow-list in CloudFormation isn't useful. S09 added
+  `https://courtping.net`, so CORS is now on in prod too (S09 D14). API Gateway answers preflight requests itself and
+  ignores CORS headers returned by the Lambda.
 - **Routes:** `GET /me/preferences`, `PUT /me/preferences` and `GET /me/notifications`, each with its own function,
   payload format 2.0 and the default authorizer, and no `$default` catch-all route. `/me` makes it plain that the path
   never names a user: the handlers take the user ID only from the token's `sub`.
@@ -590,6 +653,13 @@ permissions, deletion protection) can be changed later with a normal update.
 `TennisFunction`s. That is 25 resources per App stack; there is no API key, usage plan, custom domain or VPC link.
 The construct IDs are part of the logical IDs and are never renamed. The dev API is `pxdmgzhg42`
 (`PreferencesApi76527AEA`), at `https://pxdmgzhg42.execute-api.eu-west-2.amazonaws.com`.
+
+**As built (S09): CORS for the site.** The only change to `PreferencesApi`'s resources is
+`PreferencesApi76527AEA`'s `CorsConfiguration`: prod's API gains one, allowing `https://courtping.net`, and dev's
+`AllowOrigins` gains `https://dev.courtping.net`. Methods, headers and the 1-hour max age are unchanged.
+`PreferencesApi` also exposes `readonly apiEndpoint` for `WebHosting` (§6.6), which adds no resource. Checked in dev
+(§10, S09 deploy notes): a preflight from `https://dev.courtping.net` gets `access-control-allow-origin:
+https://dev.courtping.net`, and one from `https://example.org` gets no `access-control-allow-origin`.
 
 | Function | Route | Timeout | Environment (besides the `TennisFunction` defaults) | Grant |
 |---|---|---|---|---|
@@ -928,31 +998,112 @@ are S11's. `SendingDomain.test.ts` and `app.test.ts` lock the seven logical IDs,
 
 | Part | Settings |
 |---|---|
-| `Bucket` | `blockPublicAccess: BLOCK_ALL`, `enforceSSL: true`, `minimumTLSVersion: 1.2`, `encryption: S3_MANAGED`, `versioned: false`, `removalPolicy: DESTROY`, `autoDeleteObjects: true`. **No** `websiteIndexDocument`, because a website-endpoint origin can't use OAC. |
-| Origin | `S3BucketOrigin.withOriginAccessControl(bucket)`. CDK writes a bucket policy limited to this distribution's ARN. OAI is legacy. |
-| `Distribution` | `defaultRootObject: 'index.html'`, `viewerProtocolPolicy: REDIRECT_TO_HTTPS`, `httpVersion: HTTP2_AND_3`. Leave `priceClass` unset unless the Free plan accepts one **(verify)**. On pay-as-you-go, `PRICE_CLASS_100` would be the choice. |
-| SPA routing | A CloudFront Function (`FunctionRuntime.JS_2_0`, viewer request) rewrites paths with no file extension to `/index.html`. Missing assets and `config.json` still return a real 404, which custom error responses mapping 403/404 to `index.html` would hide. The Free plan includes CloudFront Functions. |
-| Headers | The managed `ResponseHeadersPolicy.SECURITY_HEADERS` policy (HSTS, nosniff, `X-Frame-Options: SAMEORIGIN`, referrer policy). The Free plan only allows custom response-headers policies on Business tier and above, so this assumes managed policies are allowed on Free **(verify)**. The CSP goes in a `<meta http-equiv="Content-Security-Policy">` tag in `index.html`, with `connect-src` limited to the API and `cognito-idp.eu-west-2.amazonaws.com`. A meta-tag CSP can't set `frame-ancestors`, so clickjacking protection relies on `X-Frame-Options`. |
-| WAF | The Free plan includes a web ACL with up to 5 rules, and **the distribution must have one associated**. A CloudFront web ACL lives in us-east-1. Decide while building whether the plan subscription creates and manages it, or whether CDK does through a small us-east-1 stack and `webAclId` **(verify)**. |
-| Deploy | Two `BucketDeployment`s, both with `prune: false`; with pruning on, each would delete the other's files. (1) Hashed assets with `max-age=31536000, immutable`. (2) `index.html` plus `Source.jsonData('config.json', { apiUrl, userPoolId, userPoolClientId, region })` with `no-cache`, invalidating only `/index.html` and `/config.json`. Each deployment gets an explicit `logGroup`, since its custom-resource Lambda otherwise keeps logs forever. |
-| Domain | The site names are settled (S06 Q11, handed to S09): `courtping.net` for prod and `dev.courtping.net` for dev, in the existing `courtping.net` hosted zone (`HOSTED_ZONE`, §2), whose $0.50 a month is already a running cost (§11). S06 created no record on either name; the mail subdomains are separate (§6.5). Each name needs a CloudFront alias, an ACM certificate **in us-east-1** (a small certificate stack with `crossRegionReferences: true` and bootstrapping in us-east-1) and the site's URL in that stage's `siteOrigins`. Until then, the distribution can run on `*.cloudfront.net`. |
+| `Bucket` | `blockPublicAccess: BLOCK_ALL`, `enforceSSL: true`, `minimumTLSVersion: 1.2`, `encryption: S3_MANAGED`, `versioned: false`, `removalPolicy: DESTROY`. **No** `autoDeleteObjects` (S09 D10; the plan had it): its CDK Lambda's log group never expires. **No** `websiteIndexDocument`, because a website-endpoint origin can't use OAC. |
+| Origin | `S3BucketOrigin.withOriginAccessControl(bucket)`, with `originAccessLevels: [READ, LIST]` since S09 (D8), so a missing key is S3's 404 rather than 403. CDK writes a bucket policy limited to this distribution's ARN. OAI is legacy. |
+| `Distribution` | `defaultRootObject: 'index.html'`, `viewerProtocolPolicy: REDIRECT_TO_HTTPS`, `httpVersion: HTTP2_AND_3`. **Settled (S09):** `priceClass` stays unset, because the Free plan takes no price class. On pay-as-you-go, `PRICE_CLASS_100` would be the choice. |
+| SPA routing | A CloudFront Function (`FunctionRuntime.JS_2_0`, viewer request) rewrites paths with no file extension to `/index.html`. Missing assets and `config.json` still return a real 404, which custom error responses mapping 403/404 to `index.html` would hide. The Free plan includes CloudFront Functions. In prod the same function also 301s `www.courtping.net` to `https://courtping.net` (S09 D9). |
+| Headers | The managed `ResponseHeadersPolicy.SECURITY_HEADERS` policy (HSTS, nosniff, `X-Frame-Options: SAMEORIGIN`, referrer policy). **Settled (S09):** the Free plan allows managed response-headers policies and not custom ones (custom ones need Business tier or above), so this is the policy. The CSP goes in a `<meta http-equiv="Content-Security-Policy">` tag in `index.html`, with `connect-src` limited to the API and `cognito-idp.eu-west-2.amazonaws.com`. A meta-tag CSP can't set `frame-ancestors`, so clickjacking protection relies on `X-Frame-Options`. |
+| WAF | The Free plan includes a web ACL with up to 5 rules, and **the distribution must have one associated**. A CloudFront web ACL lives in us-east-1. **Settled (S09):** CDK creates it in the stage's us-east-1 Edge stack (`SiteEdge/WebAcl`, three AWS managed rule groups), and the distribution names it through `webAclId`; the PricingPlanManager API doesn't create one. |
+| Deploy | Two `BucketDeployment`s, both with `prune: false`; with pruning on, each would delete the other's files. (1) Hashed assets with `max-age=31536000, immutable`. (2) `index.html` plus `Source.jsonData('config.json', { apiUrl, userPoolId, userPoolClientId, region })` with `no-cache`, invalidating only `/index.html` and `/config.json`. The custom-resource Lambda otherwise keeps logs forever, so it gets an explicit `logGroup`. As built (S09), both deployments share one handler and so one log group, `DeployLogs`: the handler is a singleton that ignores a second deployment's `logGroup`. |
+| Domain | The site names are settled (S06 Q11, handed to S09): `courtping.net` for prod and `dev.courtping.net` for dev, in the existing `courtping.net` hosted zone (`HOSTED_ZONE`, §2), whose $0.50 a month is already a running cost (§11). The mail subdomains are separate (§6.5). Each name needs a CloudFront alias, an ACM certificate **in us-east-1** and the site's URL in that stage's `siteOrigins`. **As built (S09):** the certificate is in the stage's Edge stack, read through a weak cross-region reference with no `crossRegionReferences` flag (§2), and us-east-1 is bootstrapped (§3). Both stages use their custom domain from the first deploy, so the distribution never runs on `*.cloudfront.net` alone (S09 D7). |
 
-`config.json` holds only public values: the API URL, the user pool ID and the client ID. The SPA reads it at start-up,
-so the frontend build doesn't depend on stack outputs.
+`config.json` holds only public values: the API URL, the user pool ID, the client ID and the region. The SPA reads
+it at start-up, so the frontend build doesn't depend on stack outputs.
 
 **Pricing plan: CloudFront Free flat-rate plan (decided).**
 - **What it gives:** $0 a month with no overage charges. It includes 1 million requests, 100 GB of transfer, WAF
   (5 rules), DDoS protection, CloudFront Functions and a TLS certificate.
 - **Constraints to handle:**
-  - The subscription is made through the console, CLI or PricingPlanManager API, so it's outside CloudFormation. It
-    becomes a one-off manual step in the deploy runbook, done after the first deploy of `WebHosting`.
-  - Accounts on the AWS *Free Tier account plan* aren't eligible, so check this account's plan first **(verify)**.
-  - The account is limited to 3 Free plans: prod uses one, and a dev distribution would use a second.
+  - The subscription was planned as a one-off manual step, outside CloudFormation. **Changed in S09 (D6):**
+    aws-cdk-lib 2.279.0 has `AWS::PricingPlanManager::Subscription`, registered in eu-west-2, so the App stack
+    subscribes its own distribution and web ACL in the same deploy, and no manual step is needed.
+  - Accounts on the AWS *Free Tier account plan* aren't eligible. **Settled (S09):** this account is eligible
+    (`PAID`, `ACTIVE`, §12 item 13).
+  - The account is limited to 3 Free plans: dev's (S09) is the first, and prod's (S11) will be the second.
 - **If the account isn't eligible:** fall back to pay-as-you-go without WAF (pennies a month). Switch to a custom
-  response-headers policy with a full CSP, and suppress cdk-nag CFR2.
+  response-headers policy with a full CSP, and suppress cdk-nag CFR2. Not needed: the account is eligible.
 
 WAF on pay-as-you-go (about $5 per web ACL plus $1 per rule a month) would break the budget, so WAF is used only
-through the Free plan.
+through the Free plan (§11 has the flag and its bounds).
+
+**As built (S09): `SiteEdge` (EdgeStack, us-east-1).** Construct ID `SiteEdge`, which is part of both logical IDs.
+
+| Construct | Logical ID | Settings |
+|---|---|---|
+| `SiteEdge/Zone` | none | `PublicHostedZone.fromPublicHostedZoneAttributes(config.hostedZone)`; creates nothing |
+| `SiteEdge/Certificate` | `SiteEdgeCertificateFEB409CE` | `DomainName` the `siteDomain`; `SubjectAlternativeNames` `["www.<siteDomain>"]` only when `siteWwwRedirect` (prod); DNS validation with `HostedZoneId` the config's zone, so ACM and CloudFormation write the validation CNAME and the template holds no record set; no `CertificateName`; RSA 2048 and transparency logging (the defaults). `Retain`/`Retain` in prod, `Delete`/`Delete` in dev (S09 D4) |
+| `SiteEdge/WebAcl` | `SiteEdgeWebAclE9EB0AFE` | `CfnWebACL`, `Scope` `CLOUDFRONT`, default allow, no `Name`, metrics and sampled requests on; priority 0 `AWSManagedRulesCommonRuleSet`, 1 `AWSManagedRulesAmazonIpReputationList`, 2 `AWSManagedRulesKnownBadInputsRuleSet` (vendor `AWS`, `OverrideAction` none), the console's one-click protection set, leaving two of the Free tier's five rules. `Delete`/`Delete` in both stages (S09 D5) |
+
+A change of `siteDomain` or `siteWwwRedirect` replaces the certificate, and CloudFormation can't delete the old one
+while the distribution still uses it, so the names were settled at S09's gate 1 (Q1).
+
+**As built (S09): `WebHosting` (AppStack).** Construct ID `WebHosting`, created after `PreferencesApi`. Each logical
+ID is pinned in `WebHosting.test.ts`. A renamed `Distribution` would create a second distribution, which would fail
+with `CNAMEAlreadyExists` while the old one holds the alias.
+
+| Construct | Logical ID | Settings |
+|---|---|---|
+| `WebHosting/Bucket` (+ `Policy`) | `WebHostingBucket99388AAB`, `WebHostingBucketPolicy8CD6D0B1` | The plan's `Bucket` row, without `autoDeleteObjects`, no website configuration, no name. The policy holds exactly three statements: the two TLS denies from `enforceSSL` and `minimumTLSVersion: 1.2`, and the OAC allow of `s3:GetObject` and `s3:ListBucket` on the bucket and `bucket/*` to `cloudfront.amazonaws.com` with `StringEquals` `AWS:SourceArn` this distribution |
+| `WebHosting/Routing` | `WebHostingRouting627475CA` | `cloudfront-js-2.0`, code from `routingFunctionCode({ canonicalHost: siteDomain, redirectHosts })` (below) |
+| `WebHosting/Distribution` (+ `Origin1/S3OriginAccessControl`) | `WebHostingDistributionD99A5BE6`, `WebHostingDistributionOrigin1S3OriginAccessControlD7163122` | One OAC (`s3`, `always`, `sigv4`), the only origin. `Aliases` the site names; the Edge certificate, `sni-only`, `TLSv1.2_2021`; `WebACLId` the Edge web ACL; `http2and3`; IPv6 on; `DefaultRootObject` `index.html`; `redirect-to-https`; the managed `CachingOptimized` (`658327ea-f89d-4fab-a63d-7e88639e58f6`) and `SecurityHeadersPolicy` (`67f7725c-6f97-4210-82d7-5512b31e9d03`) policies; one viewer-request function association. No `CustomErrorResponses`, `Logging`, `PriceClass`, extra cache behaviours, origin request policy or `ForwardedValues` |
+| `WebHosting/SiteA`, `SiteAaaa` | `WebHostingSiteA8808636E`, `WebHostingSiteAaaa55BF5143` | A and AAAA aliases for `siteDomain` in the imported zone |
+| `WebHosting/WwwA`, `WwwAaaa` (prod only) | `WebHostingWwwAAE17CCD3`, `WebHostingWwwAaaa97A68E9D` | The same for `www.<siteDomain>` |
+| `WebHosting/DeployLogs` | `WebHostingDeployLogsA4D14BF3` | Log group, 1 month, `DESTROY`, passed to both deployments |
+| `WebHosting/AssetsDeployment` | `WebHostingAssetsDeploymentCustomResource704E928E` | `<siteDirectory>/assets` to `assets/`, `prune: false`, `public, max-age=31536000, immutable`, no invalidation |
+| `WebHosting/EntryDeployment` | `WebHostingEntryDeploymentCustomResource12C33E5A` | `index.html` (rendered with the CSP) and `config.json`, `prune: false`, `no-cache`, invalidates `/index.html` and `/config.json`, depends on `AssetsDeployment` so a new `index.html` never names assets that aren't uploaded yet |
+| `WebHosting/FreePlan` | `WebHostingFreePlanBD73FED5` | `AWS::PricingPlanManager::Subscription`: `PlanFamily` `CloudFront`, `PlanTier` `FREE`, `ResourceArns` exactly the distribution's ARN and the Edge web ACL's ARN; no `UsageLevel`, no hosted zone (S09 D6, D19) |
+| `Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C` (+ `ServiceRole`, `DefaultPolicy`), at stack scope | `CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C81C01536`, `…ServiceRole89A01265`, `…ServiceRoleDefaultPolicy88902FDF` | CDK's shared deployment handler: `nodejs24.x`, 128 MB, 900 s, logging to `DeployLogs`, no layer (`@aws-cdk/aws-s3-deployment:modernResource` is on) |
+
+- **Resource counts.** Each Edge stack has 2 resources besides `AWS::CDK::Metadata`. `WebHosting` and the handler add
+  14 to dev's App stack and 16 to prod's (the `www` pair): `TennisDev-App` went from 73 to 87 resources and
+  `TennisProd-App` from 72 to 88. Each App template also gains a top-level `Mappings` section,
+  `AWSCloudFrontPartitionHostedZoneIdMap`, which CDK's `CloudFrontTarget` adds for the alias records' `HostedZoneId`
+  (`Fn::FindInMap`) and nothing else uses.
+- **The handler's permissions.** The role trusts `lambda.amazonaws.com` only and has `AWSLambdaBasicExecutionRole`.
+  Its default policy has three statements: `s3:GetBucket*`, `s3:GetObject*` and `s3:List*` on the CDK assets bucket
+  (`cdk-hnb659fds-assets-<account>-<region>`) and its objects; CDK's standard `BucketDeployment` read-write grant on
+  the web bucket and its objects (`s3:Abort*`, `s3:DeleteObject*`, `s3:GetBucket*`, `s3:GetObject*`, `s3:List*`,
+  `s3:PutObject`, `s3:PutObjectLegalHold`, `s3:PutObjectRetention`, `s3:PutObjectTagging`,
+  `s3:PutObjectVersionTagging`); and `cloudfront:CreateInvalidation` and `cloudfront:GetInvalidation` on `*`, which
+  have no resource-level permissions. The user accepted the standard read-write grant during S09 (task 4.2); the
+  legal-hold and retention puts do nothing, because the bucket has no object lock. The handler runs only during a
+  deploy.
+- **Routing.** `routingFunctionCode` (`webContent.ts`) returns the function's source as a string. The handler
+  returns a 301 with `location` `https://<siteDomain><uri>` (path kept, query dropped, no body) when the lower-cased
+  `host` header is a listed redirect host; otherwise it sets `uri` to `/index.html` when the URI's last segment has no
+  `.`, and passes everything else through unchanged. A missing `host` header doesn't throw. The source is under
+  10 KB (CloudFront Functions' limit) and uses no `import`, `require`, network call or timer.
+- **CSP.** `index.html` is rendered at synthesis from `infrastructure/site/index.html`, which holds the placeholder
+  `{{CONTENT_SECURITY_POLICY}}` once, in a `<meta http-equiv>` directly after `<meta charset>`. The policy is
+  `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'
+  <API origin> https://cognito-idp.<region>.amazonaws.com; base-uri 'self'; form-action 'self'; object-src 'none';
+  upgrade-insecure-requests`, with the stage's exact API origin (a deploy-time value) rather than an
+  `*.execute-api` wildcard (S09 D12). `&` and `"` are escaped for the attribute; a template with zero or two
+  placeholders fails synthesis, naming the placeholder.
+- **`config.json`** is `siteConfig({ apiUrl, userPoolId, userPoolClientId, region })`: exactly those four keys, in
+  that order, from `PreferencesApi.apiEndpoint`, the S07 pool and client (outputs the Stateful stacks already
+  publish) and `config.env.region`. Dev's: `{"apiUrl":"https://pxdmgzhg42.execute-api.eu-west-2.amazonaws.com",
+  "userPoolId":"eu-west-2_hHAKjxxDr","userPoolClientId":"1leqn50rieaqguluotski84j2a","region":"eu-west-2"}`. The
+  values are public by design (S09 D22).
+- **Caching.** `/assets/*` objects carry `public, max-age=31536000, immutable`; `/index.html` and `/config.json`
+  carry `no-cache` and are invalidated on every deploy. Every extensionless path shares `/index.html`'s cache entry,
+  because the cache key is the rewritten URI. Every response gets the five `SecurityHeadersPolicy` headers.
+- **Free plan facts (S09).** Each plan covers one distribution and at most one apex domain. A web ACL must stay
+  associated while the distribution is on a plan, and the plan's CloudFront Function and web ACL can't be shared with
+  another distribution. Free plans activate at once (a paid tier would wait in `PENDING_APPROVAL`, which
+  CloudFormation never approves) and cancel at once, and the tier can't change in a stack update. A subscribed
+  distribution can't be deleted until the plan is cancelled, so `cdk destroy` deletes `FreePlan` before the
+  distribution. Usage over the allowance is never billed. The hosted zone isn't attached to any plan; S11 decides
+  whether to attach it to prod's (S09 D19). Whether two plans in one account may share the `courtping.net` apex isn't
+  in the docs and is handed to S11 (§12 item 13).
+- **Dev, as deployed (§10):** distribution `E1D2KXDXVWCHKQ`, bucket
+  `tennisdev-app-webhostingbucket99388aab-k1oczfn6kity`, subscription
+  `arn:aws:pricingplanmanager::711801599713:subscription:sub_3O91pWZxWDGcy69On0gkWQ58JH0` (`ACTIVE`), web ACL
+  `SiteEdgeWebAclE9EB0AFE-5lNPNmxFqUrF`, certificate
+  `arn:aws:acm:us-east-1:711801599713:certificate/36ae7237-eda2-4389-b83c-565384f47968`.
+- **Hand-off to S10.** S10 replaces `infrastructure/site/` with its build output, keeps the
+  `{{CONTENT_SECURITY_POLICY}}` placeholder in its `index.html`, and may widen `style-src` or `img-src` if a library
+  needs it; `connect-src` stays limited to the site, the API and Cognito.
 
 ### 6.7 Monitoring (AppStack)
 
@@ -1160,20 +1311,20 @@ per event after its 30-day trial, so its cost is unpredictable against a £5 cap
 | DDB3 | PITR | Comply on UserPreferences. Suppress on the other three, which can be rebuilt or are short-lived logs. Built: acknowledged on CourtAvailability (S02), CourtSubscription and NotificationHistory (S04), although cdk-nag 3.1.0 doesn't check `CfnGlobalTable` (§6.1). |
 | IAM4 | AWS-managed policy (`AWSLambdaBasicExecutionRole`) | Suppress (decided). `TennisFunction` acknowledges `AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]` on its role: the policy is AWS-maintained and only grants the log actions. |
 | IAM5 | Wildcard permissions | Mostly avoided by §7's narrow grants. Suppress only X-Ray `*`, log-stream wildcards and CDK-generated wildcards that grant nothing extra, naming each one. `TennisFunction` acknowledges `AwsSolutions-IAM5[Resource::*]` on its role's `DefaultPolicy` for the X-Ray actions. The scheduler role's `<orchestrator ARN>:*` is acknowledged too (below). |
-| L1 | Latest Lambda runtime | **Comply** (Node 26) |
+| L1 | Latest Lambda runtime | **Comply** (Node 26). Acknowledged on CDK's deployment handler only (S09), whose `nodejs24.x` runtime aws-cdk-lib sets. |
 | SQS3 / SQS4 | DLQ / TLS enforced | **Comply.** SQS3 is acknowledged on the schedule DLQ and the two stream on-failure queues (`SyncFailures` since S07): cdk-nag 3.1.0 treats a queue as a DLQ only when a redrive policy or a Lambda `DeadLetterConfig` points at it, and these queues are themselves failure destinations. `UserNotificationDlq` (S06) complies without one, because `UserNotificationQueue`'s redrive policy points at it. |
 | SNS3 | Publishers must use TLS | **Comply** (S06): the ops topic has `enforceSSL: true`. cdk-nag 3.1.0 has no SNS encryption rule and no SES rule, so `Monitoring`, `EmailSending` and `SendingDomain` need no acknowledgement. |
-| S1 | S3 access logs | Suppress: the bucket holds public assets, and the CloudFront access logs are also skipped |
-| S2 / S10 | Public access block / TLS enforced | **Comply** |
-| CFR1 | Geo restriction | Suppress: users are in the UK, and blocking by country adds nothing here |
-| CFR2 | WAF | **Comply** through the Free plan's included web ACL (§6.6). If the web ACL is managed by the plan rather than CDK, suppress with that reason. |
-| CFR3 | CloudFront access logs | Suppress for cost and noise |
-| CFR4 | Outdated TLS with the default certificate | Suppress until there's a custom domain |
-| CFR7 | OAC | **Comply** |
+| S1 | S3 access logs | Suppress: the bucket holds public assets, and the CloudFront access logs are also skipped. Built (S09). |
+| S2 / S10 | Public access block / TLS enforced | **Comply** (S09) |
+| CFR1 | Geo restriction | Suppress: users are in the UK, and blocking by country adds nothing here. Built (S09); a warning in cdk-nag 3.1.0. |
+| CFR2 | WAF | **Comply** (S09): CDK creates the web ACL in the Edge stack and the distribution sets `webAclId` (§6.6), so the plan's "suppress if the plan manages the web ACL" doesn't apply. |
+| CFR3 | CloudFront access logs | Suppress: access logs aren't in the Free plan, and cost and noise otherwise. Built (S09). |
+| CFR4 | Outdated TLS with the default certificate | **Comply** (S09): both stages use their custom domain from the first deploy, with the Edge certificate, `sni-only` and `TLSv1.2_2021`. cdk-nag 3.1.0 fails CFR4 only for the default certificate, a missing or `vip` support method, or `SSLv3`, `TLSv1` or `TLSv1_2016`. |
+| CFR7 | OAC | **Comply** (S09) |
 
-**Acknowledgements as built (S02, S04, S06, S07).** Each has a written reason in the code, and
-`NotificationEngine.test.ts`, `DataTables.test.ts` and `UserAuth.test.ts` check the list is exactly this, with each
-ID once per construct:
+**Acknowledgements as built (S02, S04, S06, S07, S09).** Each has a written reason in the code, and
+`NotificationEngine.test.ts`, `DataTables.test.ts`, `UserAuth.test.ts` and `WebHosting.test.ts` check the list is
+exactly this, with each ID once per construct:
 
 | Construct | ID | Reason, in short |
 |---|---|---|
@@ -1186,6 +1337,13 @@ ID once per construct:
 | `NotificationEngine/SchedulerRole/DefaultPolicy` | `AwsSolutions-IAM5[Resource::<{orchestrator logical ID}.Arn>:*]` | `LambdaInvoke` always grants through `fn.grantInvoke`, which adds `<ARN>:*`; that only matches versions and aliases of the one function |
 | `UserAuth/UserPool` (S07) | `AwsSolutions-COG2` | MFA is optional with TOTP only; the pool guards notification preferences, not money or sensitive data, so required MFA adds sign-up friction for little gain |
 | `UserAuth/UserPool` (S07) | `AwsSolutions-COG8` | Plus's threat protection has no free tier and would cost more than the whole app |
+| `WebHosting/Bucket` (S09) | `AwsSolutions-S1` | Holds only public site files; access logs would need a second bucket and record nothing that isn't public |
+| `WebHosting/Distribution` (S09) | `AwsSolutions-CFR1` | UK users and public files; geo blocking adds nothing to the web ACL |
+| `WebHosting/Distribution` (S09) | `AwsSolutions-CFR3` | Access logs aren't in the Free plan; the web ACL's metrics and sampled requests are enough at this scale |
+| `WebHosting/Distribution/Origin1` (S09) | `@aws-cdk/aws-cloudfront-origins:listBucketSecurityRisk` (a CDK annotation, not cdk-nag) | `LIST` makes a missing file a real 404 (S09 D8); a listing can't be reached, because `/` and every extensionless path become `/index.html` and `CachingOptimized` forwards no query string |
+| CDK's deployment handler's `ServiceRole` (S09) | `AwsSolutions-IAM4[Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]` | AWS-maintained, grants only the log actions; CDK attaches it to its own handler |
+| CDK's deployment handler's `ServiceRole/DefaultPolicy` (S09) | `AwsSolutions-IAM5[…]`, eight: `Action::s3:GetBucket*`, `Action::s3:GetObject*`, `Action::s3:List*`, `Action::s3:Abort*`, `Action::s3:DeleteObject*`, `Resource::arn:aws:s3:::cdk-hnb659fds-assets-<account>-<region>/*`, `Resource::<WebHostingBucket99388AAB.Arn>/*`, `Resource::*` | aws-cdk-lib's own `BucketDeployment` grant: read on the CDK assets bucket, read-write on this stage's site bucket, and the two invalidation actions, which have no resource-level permissions |
+| CDK's deployment handler (S09) | `AwsSolutions-L1` | The handler's runtime is set by aws-cdk-lib and moves with its upgrades |
 
 S07 added 11 acknowledgements per stage, 22 in all: COG2 and COG8 on the pool, SQS3 on `SyncFailures`, and IAM4 plus
 IAM5 on each of the four new functions. The 24 that both stages held before S07 are unchanged. APIG1 and APIG4
@@ -1201,6 +1359,16 @@ holds 25: 5 in its Stateful stack (DDB3 on the three PITR-off tables, COG2 and C
 stack (IAM4 and IAM5 on the 8 `TennisFunction`s, SQS3 on `ScheduleDlq`, `StreamHandlerFailures` and `SyncFailures`,
 and IAM5 on `SchedulerRole/DefaultPolicy`); `TennisAccount` holds none. `npm run synth -- --quiet` gives no cdk-nag
 or `RequireRetention` finding (S06 task 14).
+
+S09 added 14 acknowledgements per App stack, 28 in all (S09 D16), on the narrowest construct each: S1 on the bucket,
+CFR1 and CFR3 on the distribution, the `listBucketSecurityRisk` annotation on the origin, and on CDK's deployment
+handler IAM4 (role), the eight IAM5 findings (default policy) and L1 (function). `WebHosting` finds the handler
+through `BucketDeployment.handlerRole`, not through its UUID-based construct ID, so the acknowledgements follow the
+handler. `WebHosting.test.ts` checks the list is exactly these 14, each with a reason, and no other finding. CFR2,
+CFR4 and CFR7 comply, and the Edge stacks need none: `SiteEdge.test.ts` synthesises a bare Edge stack in every
+config with no finding. Since S09 each stage holds 39: 5 in its Stateful stack, 34 in its App stack (S06's 20 plus
+the 14) and none in its Edge stack; `TennisAccount` still holds none. All seven stacks synthesise with no cdk-nag,
+`RequireRetention` or lookup message, so `cdk synth --strict` passes (S09 tasks 5.2, 6 and 7.3).
 
 The ID with the orchestrator's logical ID is built in code with `Stack.getLogicalId`, so it follows the function's
 construct path. The S02 design also expected an `AwsSolutions-IAM5[Resource::*]` acknowledgement for
@@ -1235,11 +1403,15 @@ Tests live in `infrastructure/test/`, one file per construct, using `aws-cdk-lib
 | Queues | Visibility timeout ≥ 6 × the function timeout (read both with `Capture`), `maxReceiveCount: 5`, SSE, and a TLS-only queue policy |
 | Schedules | `ScheduleExpressionTimezone: 'Europe/London'`, both expressions, `FlexibleTimeWindow.Mode: 'OFF'`, retry policy, DLQ |
 | Auth | Feature plan, MFA second factor not SMS, client has no secret, OAuth disabled, authorizer audience is the SPA client. Built in S07: `UserAuth.test.ts` (one case per fixed-at-creation setting, §6.2) and `PreferencesApi.test.ts` (issuer, audience, throttle, access-log keys, CORS, permission source ARNs). |
-| Hosting | OAC present, bucket blocks public access, policy limited to the distribution |
+| Hosting | OAC present, bucket blocks public access, policy limited to the distribution. Built in S09, in four files. `SiteEdge.test.ts` (a bare us-east-1 stack per stage config): one DNS-validated certificate for exactly the site names, `Retain` or `Delete` from `retainData`; one `CLOUDFRONT` web ACL with exactly the three managed rule groups, `Delete` in both stages; no record set or hosted zone; exactly those two resources; no cdk-nag finding; `EdgeStack`'s region, account and termination protection. `WebHosting.test.ts` (a bare eu-west-2 stack with stub Edge values): the bucket without `Custom::S3AutoDeleteObjects`, the bucket policy's exact three statements, one OAC, every distribution setting of §6.6 and the settings it must not have, the function's code equal to `routingFunctionCode`, A and AAAA records for exactly the site names and none for a mail name, both deployments and the shared `DeployLogs`, the `FreePlan` properties, exactly the 14 acknowledgements (§8). `webContent.test.ts`: the routing function runs in a `node:vm` context on example paths and hosts, the exact CSP, the real `infrastructure/site/index.html` template, escaping, `config.json`'s keys. `webContent.property.test.ts` (fast-check, 100 runs each): the deep-link rewrite, the `www` redirect and the rendered CSP. All logical IDs are pinned. |
 | Alarms | Count and names when `alarms: true`; none in dev |
 | cdk-nag | The test synthesises with the checks and expects no errors |
 | Bundles | `bundles.test.ts` (S02) builds every function with local esbuild, imports each `index.mjs` in a child Node process with dummy env values and no network access, and checks it exports a `handler`. It also invokes the stream-handler bundle with a stream fixture. This is what would catch a bundle that needs the `createRequire` banner (§12 item 2). S07 added the four new bundles and two invokes that need no network: get-preferences with a claim-less event (401), and subscription-sync with one undecodable record (`FullBatchFailureError`, §6.4). S06 added the notifier bundle, invoked with a `{}` body (`notification failed`, `FullBatchFailureError`), and replaced the stream-handler invoke with two: a record that opens nothing (no failure, no line) and an INSERT that stops at credential resolution (`subscribers lookup failed`, `FullBatchFailureError`). |
-| Snapshot | One per stack, as a safety net for unexpected changes. Not a substitute for the assertions above. |
+| Snapshot | One per stack, as a safety net for unexpected changes. Not a substitute for the assertions above. Seven since S09, with the two Edge stacks. |
+| App wiring | `app.test.ts` checks the stack list (seven since S09), each stack's region, tags, protection, dependencies and resource types, and since S09 that every App `Fn::GetStackOutput` names its own stage's Stateful or Edge stack with `Region` `us-east-1` for the Edge ones, and that no template holds a cross-region export, SSM parameter, `Fn::ImportValue` or hosted zone. Its variant stages give each stage its own site names, so a name hard-coded in `lib/` fails. `config.test.ts` checks the `StageConfig` rules (§2). |
+
+`infrastructure/jest.config.mjs` transforms fast-check (ESM-only in version 5) as the root Jest config does, so the
+property tests can live next to the infrastructure code (S09 D17). No hosting test calls AWS or the network.
 
 `@aws-cdk/integ-tests-alpha` (deployed integration tests) is left out for now. End-to-end checking happens in the dev stage.
 
@@ -1266,9 +1438,12 @@ The npm scripts run from the repo root, and the `npx cdk` commands from `infrast
 |---|---|---|
 | Verify | `npm run verify` | Must pass before every deploy (project rule: build before deploying). Includes the tests, cdk-nag and `synth --strict`. |
 | Synth | `npm run synth` | Credential-free. Warnings fail the build. |
-| Diff | `aws-vault exec tennis -- npx cdk diff TennisProd-Stateful TennisProd-App` | Stop if a stateful resource shows `[-]` or "requires replacement" |
-| Deploy (dev) | `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App` | First run in S01 with the empty stacks: both reached `CREATE_COMPLETE`. S02 deployed the table and the engine, S04 the three new tables, S05 the polling changes, S07 the user pool, the API and subscription-sync, and S06 the email path: both stacks reached `UPDATE_COMPLETE` each time (below). |
-| Deploy | `aws-vault exec tennis -- npx cdk deploy TennisProd-Stateful TennisProd-App` | Run by the user only |
+| Bootstrap us-east-1 (once) | `aws-vault exec tennis -- npx cdk bootstrap aws://711801599713/us-east-1 --termination-protection` | Done in S09, before the first diff that named an Edge stack: bootstrap version 34, termination protection on. No `--bootstrap-customer-key`. |
+| Diff | `aws-vault exec tennis -- npx cdk diff TennisProd-Stateful TennisProd-Edge TennisProd-App` | Stop if a stateful resource shows `[-]` or "requires replacement" |
+| Deploy (dev) | `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-Edge TennisDev-App` | First run in S01 with the empty stacks: both reached `CREATE_COMPLETE`. S02 deployed the table and the engine, S04 the three new tables, S05 the polling changes, S07 the user pool, the API and subscription-sync, and S06 the email path: both stacks reached `UPDATE_COMPLETE` each time (below). S09 added `TennisDev-Edge` (`CREATE_COMPLETE`) and the site. The CLI deploys the three in this order. |
+| Free plan check | `aws-vault exec tennis -- aws pricing-plan-manager get-subscription --arn <subscription ARN> --region us-east-1 --query 'subscription.[planFamily,planTier,status,resourceArns]'` | After every deploy that creates or replaces `WebHosting/FreePlan`: expect `CloudFront`, `FREE`, `ACTIVE` and exactly the distribution's and web ACL's ARNs. `SYNC_IN_PROGRESS`: wait 5 minutes and repeat. Not `ACTIVE` 10 minutes after the deploy: find out why before leaving the stacks deployed, because the web ACL bills meanwhile (§11). The ARN is `WebHostingFreePlanBD73FED5`'s physical ID in `describe-stack-resources`. |
+| Deploy | `aws-vault exec tennis -- npx cdk deploy TennisProd-Stateful TennisProd-Edge TennisProd-App` | Run by the user only (S11) |
+| App teardown | `aws-vault exec tennis -- aws s3 rm s3://<bucket> --recursive --region eu-west-2`, then `aws-vault exec tennis -- npx cdk destroy TennisDev-App` | The web bucket has no `autoDeleteObjects` (S09 D10), so the destroy fails while it holds files; empty it first. `<bucket>` is `WebHostingBucket99388AAB`'s physical ID. The destroy deletes `FreePlan` first (a Free plan cancels at once), then the distribution. Destroy an App stack before its Edge stack: ACM and WAF refuse to delete a certificate or web ACL that a distribution still uses. |
 | Dev loop | `aws-vault exec tennis -- npx cdk watch TennisDev-App` or `deploy --hotswap-fallback` | **Dev stage only.** Hotswap creates drift on purpose, and `cdk deploy --revert-drift` fixes it. Never use hotswap or `--express` against prod. |
 | Drift check | `aws-vault exec tennis -- npx cdk drift TennisProd-Stateful --fail` | After any console change |
 
@@ -1569,6 +1744,89 @@ closed S06 out (below).
   Better `null`-status fixture (2.1, 2.2). The `null`-status fix stays covered by hand-written test entries and a
   property test.
 
+**Deploy notes (S09).** S09 deployed to dev only, on 2026-12-29, from branch `spec/09-web-hosting`; `TennisProd-Edge`
+and `TennisProd-App` are synthesised and tested but are deployed in S11, and so is prod's Free plan. Evidence is in
+S09 tasks 7.1 to 7.7 in [`tasks.md`](../../.kiro/specs/09-web-hosting/tasks.md).
+- **Pre-checks (before the design was approved, 2026-12-29):** `freetier get-account-plan-state` gave `PAID`,
+  `ACTIVE` and 0 USD of credits, so the account is eligible for the Free plan; `describe-type` found
+  `AWS::PricingPlanManager::Subscription` in eu-west-2 (`PUBLIC`, `FULLY_MUTABLE`); there were no plan subscriptions,
+  no CloudFront web ACLs and no distributions; the zone held only `NS` and `SOA` on `courtping.net.` and S06's six
+  `mail.dev.courtping.net.` records; and us-east-1 had no `CDKToolkit` stack. The commands are in the S09 design's
+  deploy evidence step 1. Your AWS CLI must know `pricing-plan-manager` and `freetier` (AWS CLI v2 from September 2026
+  on).
+- **us-east-1 bootstrap:** from `infrastructure/`,
+  `aws-vault exec tennis -- npx cdk bootstrap aws://711801599713/us-east-1 --termination-protection` printed
+  "Environment aws://711801599713/us-east-1 bootstrapped", with the default `AdministratorAccess` execution policy and
+  no trusted accounts. Then
+  `aws-vault exec tennis -- aws cloudformation describe-stacks --stack-name CDKToolkit --region us-east-1 --query 'Stacks[0].[StackStatus,EnableTerminationProtection]'`
+  gave `["CREATE_COMPLETE", true]`, at bootstrap version 34, the same as eu-west-2. It costs about $0 a month.
+- **Diff:** `aws-vault exec tennis -- npx cdk diff TennisDev-Stateful TennisDev-Edge TennisDev-App` (with change
+  sets, so replacement information is accurate). `TennisDev-Stateful`: "There were no differences". `TennisDev-Edge`,
+  a new stack in us-east-1: `[+]` the certificate and the web ACL, `[+]` the two outputs, and CDK's standard
+  `BootstrapVersion` parameter, which every new CDK stack carries. `TennisDev-App`: exactly the 14 `[+]` resources of
+  §6.6, `[+]` the `AWSCloudFrontPartitionHostedZoneIdMap` mapping, and one `[~]`, `PreferencesApi76527AEA`'s
+  `CorsConfiguration.AllowOrigins` gaining `https://dev.courtping.net`. No `S3Key` change, no `[-]` and nothing
+  "requires replacement". The IAM tables matched §6.6's handler permissions and bucket policy.
+- **Deploy:** run straight after `npm run build` and `npm run verify` passed (all eight steps; seven stacks
+  synthesised with no cdk-nag, `RequireRetention` or lookup message).
+  `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-Edge TennisDev-App` took 443 s, mostly the
+  certificate's DNS validation and the distribution. `describe-stacks` then gave `TennisDev-Stateful` (eu-west-2)
+  `UPDATE_COMPLETE`, `TennisDev-Edge` (us-east-1) `CREATE_COMPLETE` and `TennisDev-App` (eu-west-2)
+  `UPDATE_COMPLETE`.
+- **IAM prompt:** the user approved it without pasting it, as in S07, so the check was made on the diff's IAM
+  statement and managed-policy tables instead. They come from the same synthesised templates (no code changed between
+  the diff and the deploy) and matched. Next time, paste the prompt before approving.
+- **Physical IDs** from `describe-stack-resources` on the Edge and App stacks: distribution `E1D2KXDXVWCHKQ`; bucket
+  `tennisdev-app-webhostingbucket99388aab-k1oczfn6kity`; web ACL
+  `arn:aws:wafv2:us-east-1:711801599713:global/webacl/SiteEdgeWebAclE9EB0AFE-5lNPNmxFqUrF/c9e7348f-392e-48dd-b447-cfe8b51b672b`;
+  certificate `arn:aws:acm:us-east-1:711801599713:certificate/36ae7237-eda2-4389-b83c-565384f47968`; subscription
+  `arn:aws:pricingplanmanager::711801599713:subscription:sub_3O91pWZxWDGcy69On0gkWQ58JH0`; OAC `E15BN1XPNO5BD8`;
+  routing function `eu-west-2TennisDevAppWebHostingRouting0DD6ED8F`; deploy log group
+  `TennisDev-App-WebHostingDeployLogsA4D14BF3-g3OKprMnA1As`.
+- **Free plan `ACTIVE`:** about 5 minutes after the deploy,
+  `aws-vault exec tennis -- aws pricing-plan-manager get-subscription --arn arn:aws:pricingplanmanager::711801599713:subscription:sub_3O91pWZxWDGcy69On0gkWQ58JH0 --region us-east-1 --query 'subscription.[planFamily,planTier,status,resourceArns]'`
+  gave `CloudFront`, `FREE`, `ACTIVE` and exactly the distribution's and web ACL's ARNs, on the first check.
+- **Distribution:** `aws-vault exec tennis -- aws cloudfront get-distribution --id E1D2KXDXVWCHKQ --query
+  'Distribution.[Status,DistributionConfig.Aliases.Items,DistributionConfig.WebACLId,DistributionConfig.ViewerCertificate.MinimumProtocolVersion,DistributionConfig.HttpVersion]'`
+  gave `Deployed`, `["dev.courtping.net"]`, the web ACL's ARN, `TLSv1.2_2021` and `http2and3`.
+- **DNS:** `dig +short A dev.courtping.net` and `dig +short AAAA dev.courtping.net` returned CloudFront addresses.
+  `aws-vault exec tennis -- aws route53 list-resource-record-sets --hosted-zone-id Z06216701Z8B7HOAH2L28 --query 'ResourceRecordSets[].[Name,Type]' --output text`
+  listed 11 records: the pre-check's eight unchanged, plus `A` and `AAAA` on `dev.courtping.net.` and one validation
+  `CNAME` under `dev.courtping.net.` (written by ACM, not by a template). `courtping.net.` still has only `NS` and
+  `SOA`, and nothing under `mail.dev.courtping.net.` changed. ACM's validation CNAMEs aren't stack resources, so a
+  stack delete may leave them in the zone; they are harmless.
+- **Site, with curl and no AWS credentials:** a deep link,
+  `curl -sS -D - -o /tmp/s09-deep.html https://dev.courtping.net/preferences/some/deep/link`, gave `200`,
+  `content-type: text/html`, `cache-control: no-cache`, the five security headers (`strict-transport-security:
+  max-age=31536000`, `x-frame-options: SAMEORIGIN`, `x-content-type-options: nosniff`, `referrer-policy:
+  strict-origin-when-cross-origin`, `x-xss-protection: 1; mode=block`) and `alt-svc: h3`; the page held one
+  `Content-Security-Policy`, whose `connect-src` was `'self'
+  https://pxdmgzhg42.execute-api.eu-west-2.amazonaws.com https://cognito-idp.eu-west-2.amazonaws.com`.
+  `/config.json` gave §6.6's dev values. `/assets/placeholder.css` gave `200` with `cache-control: public,
+  max-age=31536000, immutable`. `/assets/missing-0000.css` and `/missing.json` gave `404`. The bucket's own endpoint,
+  `https://<bucket>.s3.eu-west-2.amazonaws.com/index.html` and its root, gave `403`. `http://dev.courtping.net/` gave
+  `301` to `https://dev.courtping.net/`, and `curl --tls-max 1.1` failed the handshake ("tlsv1 alert protocol
+  version").
+- **CORS:** a preflight to `https://pxdmgzhg42.execute-api.eu-west-2.amazonaws.com/me/preferences` with `Origin:
+  https://dev.courtping.net`, `Access-Control-Request-Method: GET` and `Access-Control-Request-Headers:
+  authorization` gave `204` with `access-control-allow-origin: https://dev.courtping.net`, methods
+  `GET,OPTIONS,PUT`, headers `authorization,content-type` and max age 3600. With `Origin: https://example.org` it gave
+  `204` with no `access-control-allow-origin`.
+- **No stray web ACL:** `aws-vault exec tennis -- aws wafv2 list-web-acls --scope CLOUDFRONT --region us-east-1`
+  listed exactly one, `SiteEdgeWebAclE9EB0AFE-5lNPNmxFqUrF`. The response also carries a `NextMarker` equal to that
+  name; WAFv2 returns one even when there are no more results, so it doesn't mean a second page.
+- **Teardown (not run):** the web bucket has no `autoDeleteObjects`, so empty it before destroying the App stack, and
+  destroy the App stack before the Edge stack:
+
+  ```sh
+  aws-vault exec tennis -- aws s3 rm s3://<bucket> --recursive --region eu-west-2
+  aws-vault exec tennis -- npx cdk destroy TennisDev-App
+  ```
+
+  The destroy deletes `FreePlan` first, then disables and deletes the distribution; the next deploy writes the site
+  again from git. A web ACL left behind without its plan bills about $8 a month (§11), so destroy `TennisDev-Edge`
+  too if the App stack is to stay down.
+
 **CI (later):** GitHub Actions with OIDC (`aws-actions/configure-aws-credentials`, `role-to-assume`). Use no stored
 keys, and a trust policy limited to this repo and branch. Pull requests run tests, `synth --strict` and `diff`. A push
 to `main` runs the deploy.
@@ -1593,12 +1851,13 @@ prices weren't checked separately.
 | EventBridge Scheduler | $0 | 14 million free |
 | SQS | $0–$0.95 | 1 million requests free, shared with the legacy stack's queues. Idle polling by event source mappings uses most of it, and S06's notifier mapping adds up to $0.64 (below). |
 | SES | ~$0.09 | About 900 emails a month at $0.10 per 1,000 (S06). The sandbox caps dev at 200 a day, so at most about $0.60. Identities and their DNS records cost nothing. |
-| Route 53 | $0.50 | The `courtping.net` hosted zone, created by the domain registration on 2026-12-28, not by CDK. Queries for the mail records (six per stage) are far below $0.40 per million. The domain's yearly registration is paid separately through Route 53 Domains. |
-| CloudFront + WAF | $0 | Free flat-rate plan, no overage charges (§6.6) |
-| S3 | ~$0 | A few MB of SPA assets. Invalidations: first 1,000 paths a month free. |
+| Route 53 | $0.50 | The `courtping.net` hosted zone, created by the domain registration on 2026-12-28, not by CDK. Queries for the mail records (six per stage) are far below $0.40 per million. Alias queries to CloudFront (S09) are free. The domain's yearly registration is paid separately through Route 53 Domains. |
+| CloudFront + WAF | $0 | Free flat-rate plan, no overage charges (§6.6), subscribed by the App stack (S09). A web ACL without an active plan costs about $8 a month per stage (below). |
+| ACM | $0 | Public certificates are free (S09) |
+| S3 | ~$0 | A few MB of SPA assets. Invalidations: two paths per deploy, inside the plan (and the first 1,000 paths a month are free). |
 | CloudWatch | ~$0.20 | 12 alarm metrics (10 free). Logs within 5 GB. X-Ray within 100,000 traces. |
 | Budgets | $0 | No actions |
-| **Total** | **≈ $1.50 a month** | Up to about $2.75 at the top of every range, under the $6 (about £5) budget. Since S06 the hosted zone is a running cost, not a deferred one. |
+| **Total** | **≈ $1.50 a month** | Up to about $2.75 at the top of every range, under the $6 (about £5) budget. Since S06 the hosted zone is a running cost, not a deferred one. S09's hosting adds about $0 while each stage's Free plan is `ACTIVE`. |
 
 **SQS idle polling.** An SQS event source mapping keeps long-polling its queue even when the queue is empty. When
 traffic is low, Lambda scales back to a few pollers, as few as 2
@@ -1676,16 +1935,60 @@ and send requests up to the stage throttle. These are estimates at us-east-1 lis
   logs' `sub` and `sourceIp` identify the account to disable with `admin-disable-user`. A per-user save limit or a
   lower throttle would bound the cost further if it ever happens.
 
+**Web hosting (S09).** For the dev stage at 10 users, S09's additions cost **about $0 a month** (estimates at
+us-east-1 list prices); prod's are the same once S11 deploys it. The hosted zone's $0.50 is already in the table
+above.
+
+| Item | Normal month | Basis |
+|---|---|---|
+| CloudFront, WAF (web ACL, 3 rules, requests), CloudFront Function, TLS | $0 | Free plan, no overage charges; blocked requests don't count against the allowance |
+| ACM certificates | $0 | Public certificates are free |
+| Route 53 | $0 | Alias queries to CloudFront are free; records in an existing zone cost nothing; the validation CNAME's queries are negligible |
+| S3 | ~$0 | A few KB stored; GETs only on cache misses; the plan also gives 5 GB of S3 Standard credit |
+| Deployment handler (Lambda, logs) | $0 | Runs only during a deploy, a few seconds at 128 MB, inside the free tier |
+| Invalidations | $0 | Two paths per deploy, included in the plan (and the first 1,000 paths a month are free) |
+| us-east-1 bootstrap | ~$0 | Templates of a few KB in the staging bucket; empty ECR repository; no KMS key |
+
+**£5 flag: a web ACL without an active Free plan costs about $8 a month per stage (S09).** On pay-as-you-go a web
+ACL costs $5 a month plus $1 per rule (3 rules), prorated by the hour, plus $0.60 per million requests. That applies
+between the Edge deploy and the subscription becoming `ACTIVE`, and indefinitely if the subscription fails, is
+cancelled, or is missing while the Edge stack stays deployed (for example after an App-only teardown, §10). The
+bounds:
+- The App stack creates the subscription in the same deploy (S09 D6), so the gap is minutes (about $0.01). In dev the
+  plan was `ACTIVE` on the first check, about 5 minutes after the deploy (§10).
+- The pre-checks on 2026-12-29 found the account eligible, the resource type registered in eu-west-2, no existing
+  plan and no web ACL.
+- The runbook checks the plan is `ACTIVE` after a deploy, and that the Edge stack's web ACL is the only one (§10). It
+  was in dev.
+- The web ACL is never retained (S09 D5), so destroying the Edge stack removes it.
+
+**Settled: account eligibility.** An account on the AWS Free Tier plan can't subscribe, and the web ACL would then
+cost the above for nothing. Pre-check (a) on 2026-12-29 gave `PAID` and `ACTIVE`, so this doesn't apply (§12 item 13).
+
+**£5 flag, restated in S09: open sign-up now has a published dev entry point and no budget alert until S08.** S06
+and S07 accepted worst cases of about $45–$65 a month (email in the sandbox) and about $21 a month (API abuse up to
+the throttle), partly because the dev pool's client ID and API URL weren't published, with S08's $6 budget alert as
+the backstop (above). S09 publishes them at `https://dev.courtping.net/config.json`, and S08 now comes after S10, so
+until then nothing alerts on spend. The bounds themselves don't change: the 2/10 stage throttle, Cognito's 50 emails
+a day, the SES sandbox and the 50-row cap. The values are public in any SPA anyway, and certificate transparency logs
+already publish `dev.courtping.net`. The user accepted this as is at S09's gate 1 on 2026-12-29 (S09 Q7 (a), D22).
+
+No other S09 change can exceed £5: the Free plan has no overage charges, and nothing else in S09 bills per request at
+any scale this site will see.
+
 **Things that would break the £5 budget, each kept out or gated:**
 - **Abuse through open sign-up** (above): accepted, bounded only by the API stage throttle, with S08's budget alerts
-  as the backstop.
+  as the backstop. Since S09 the dev client ID and API URL are published in `config.json`, and there is no budget
+  alert until S08, which now comes after S10 (accepted at S09's gate 1).
 - **Email under open sign-up** (S06, above): about $45–$65 a month in the sandbox and about $150 after production
   access; S11's per-user cap and permanent-rejection rule come before production access.
 - **Worker duration at many courts** (§6.4): S05 fetches the 7 dates in parallel. On the estimate, about 25 courts
   fit the free tier at 256 MB even if every check ran to the 30 s timeout, and about 150 at 5 s a check. `COURT_LIMIT`
   (8) fails a unit test before the catalogue can grow past it; redo the estimate, from measured `Duration` Maximums,
   before raising it.
-- **WAF on pay-as-you-go** (~$5+ a month).
+- **WAF on pay-as-you-go** (about $8 a month per stage for the 3-rule web ACL): gated by the Free plan subscription
+  in the same App deploy, the `ACTIVE` and web-ACL-count checks after each deploy, and a web ACL that is never
+  retained (S09, above).
 - **GuardDuty** (unpredictable).
 - **Cognito Plus**.
 - **Customer-managed KMS keys** (~$1 each a month).
@@ -1755,6 +2058,26 @@ found.
     - whether managed response-headers policies and `priceClass` are allowed on the plan;
     - how the required web ACL is created and associated (by the plan subscription, or by CDK in us-east-1);
     - whether the subscription has a CloudFormation resource yet.
+
+    **Settled (S09):**
+    - **Eligible.** Pre-check (a) on 2026-12-29, `aws-vault exec tennis -- aws freetier get-account-plan-state
+      --region us-east-1`, gave `accountPlanType` `PAID` and `accountPlanStatus` `ACTIVE` (0 USD of credits left), so
+      the account isn't on the Free Tier account plan. Dev's plan then reached `ACTIVE` (§10).
+    - **Managed policies only, no price class.** The Free plan includes managed response-headers policies and the
+      default caching rules, not custom ones (custom response-headers policies need Business tier or above), and
+      takes no price class. The
+      distribution uses the managed `SecurityHeadersPolicy` and `CachingOptimized` and sets no `PriceClass`, which
+      `WebHosting.test.ts` checks (§6.6).
+    - **The web ACL is created by CDK** in the stage's us-east-1 Edge stack (`SiteEdge/WebAcl`) and associated through
+      the distribution's `webAclId`. The PricingPlanManager API doesn't create one, and CFR2 complies (§8).
+    - **The subscription is a CloudFormation resource.** aws-cdk-lib 2.279.0 has
+      `aws-pricingplanmanager.CfnSubscription`, and pre-check (b) found `AWS::PricingPlanManager::Subscription`
+      registered in eu-west-2 (`PUBLIC`, `FULLY_MUTABLE`). The App stack holds it (`WebHosting/FreePlan`, `FREE`,
+      the distribution and the web ACL), so there is no manual subscription step (§6.6, S09 D6).
+    - **Still open, handed to S11:** each plan allows one apex domain, and both stages' names are under
+      `courtping.net`. The docs don't say whether two plans in one account may use the same apex. If S11's prod
+      subscription is refused for that reason, S11 cancels dev's plan (and removes dev's web ACL or accepts its cost)
+      before subscribing prod.
 14. Whether `winseyjro.uk` is verified in SES in eu-west-2, and what the account's SES sandbox status is there.
     **Settled (S06):** `winseyjro.uk` is **not** verified there. On 2026-12-28, before the dev deploy,
     `list-email-identities` in eu-west-2 showed it as a `DOMAIN` identity with `VerificationStatus` `FAILED` and
@@ -1819,8 +2142,10 @@ found.
 
 1. **Region: `eu-west-2` (London)** for every stage. SES sandbox status and identity verification are per region, so
    each stage's `courtping.net` mail identity must be verified in eu-west-2 (dev's is, since S06; prod's at its
-   first deploy, §12 item 14), and SES production access is requested there (S11). The only exception is
-   the CloudFront web ACL, which AWS requires in us-east-1 (§6.6).
+   first deploy, §12 item 14), and SES production access is requested there (S11). The exceptions are the two
+   resources CloudFront reads only from us-east-1: the site's ACM certificate and the CloudFront web ACL, which live in
+   each stage's `<prefix>-Edge` stack there (S09, §2, §6.6). us-east-1 is bootstrapped for them (§3). The Free plan
+   subscription itself is in the eu-west-2 App stack.
 2. **Runtime: Node.js 26** (`Runtime.NODEJS_26_X`), which satisfies cdk-nag L1.
 3. **CloudFront: Free flat-rate plan,** with the managed security-headers policy and a CSP `<meta>` tag (§6.6).
 4. **Dev stage: exists (S01).** `TennisDev-Stateful` and `TennisDev-App` use the same account and region as prod, with

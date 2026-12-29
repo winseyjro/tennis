@@ -1,0 +1,13 @@
+/* S09 placeholder; S10 replaces infrastructure/site/ with the React build output. */
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  color: #1a1a1a;
+  background: #f7f7f2;
+}
+
+main {
+  max-width: 40rem;
+  margin: 4rem auto;
+  padding: 0 1rem;
+}

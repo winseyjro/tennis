@@ -44,6 +44,9 @@ const S06 = {
   senderAddress: "notify@mail.auth-test.test",
   opsEmail: null,
   sandboxRecipients: [],
+  // S09 added siteDomain and siteWwwRedirect; UserAuth reads neither (mechanical, S09 R15.6).
+  siteDomain: "site.auth-test.test",
+  siteWwwRedirect: false,
 } as const;
 const CONFIGS: readonly ConfigCase[] = [
   {

@@ -183,22 +183,24 @@ const S06 = {
   opsEmail: null,
   sandboxRecipients: [],
 } as const;
+// S09 added siteDomain and siteWwwRedirect; DataTables reads neither (mechanical, S09 R15.6).
+const S09 = { siteDomain: "site.tables-test.test", siteWwwRedirect: false } as const;
 const CONFIGS: readonly ConfigCase[] = [
   {
     name: "prod, retainData true",
-    config: { stage: "prod", env: ENV, alarms: true, retainData: true, ...PROD_S07, ...S06 },
+    config: { stage: "prod", env: ENV, alarms: true, retainData: true, ...PROD_S07, ...S06, ...S09 },
   },
   {
     name: "dev, retainData false",
-    config: { stage: "dev", env: ENV, alarms: false, retainData: false, ...DEV_S07, ...S06 },
+    config: { stage: "dev", env: ENV, alarms: false, retainData: false, ...DEV_S07, ...S06, ...S09 },
   },
   {
     name: "prod, retainData false",
-    config: { stage: "prod", env: ENV, alarms: true, retainData: false, ...PROD_S07, ...S06 },
+    config: { stage: "prod", env: ENV, alarms: true, retainData: false, ...PROD_S07, ...S06, ...S09 },
   },
   {
     name: "dev, retainData true",
-    config: { stage: "dev", env: ENV, alarms: false, retainData: true, ...DEV_S07, ...S06 },
+    config: { stage: "dev", env: ENV, alarms: false, retainData: true, ...DEV_S07, ...S06, ...S09 },
   },
 ];
 
@@ -546,7 +548,7 @@ describe("R13.3 control: RequireRetention sees the CourtAvailability table", () 
     const stack = new Stack(app, STACK_ID, { env: ENV });
     Aspects.of(stack).add(new RequireRetention({ requireRetainedTables: true }), { priority: AspectPriority.READONLY });
     new DataTables(stack, "DataTables", {
-      config: { stage: "dev", env: ENV, alarms: false, retainData: false, ...DEV_S07, ...S06 },
+      config: { stage: "dev", env: ENV, alarms: false, retainData: false, ...DEV_S07, ...S06, ...S09 },
     });
     return Annotations.fromStack(stack)
       .findError("*", Match.anyValue())
@@ -674,12 +676,13 @@ describe("buildApp(config.ts stages): CourtAvailability in StatefulStack", () =>
     // type. A scratch app keeps the app under test unchanged.
     const scratch: App = newCliLikeApp();
     const prod = stages.find((s: StageConfig) => s.stage === "prod") as StageConfig;
-    const stateful = buildApp(scratch, stages).stages.prod.stateful;
+    const { stateful, edge } = buildApp(scratch, stages).stages.prod;
     const appStack = new AppStack(scratch, "AppProbe", {
       env: prod.env,
       config: prod,
       tables: stateful.tables,
       auth: stateful.auth,
+      edge: edge.edge,
     });
     expect(appStack).toBeInstanceOf(AppStack);
   });

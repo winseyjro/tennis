@@ -19,8 +19,10 @@ type StackPick = (built: ReturnType<typeof buildApp>) => Stack;
 
 const STACKS: ReadonlyArray<readonly [string, StackPick]> = [
   ["TennisProd-Stateful", (b) => b.stages.prod.stateful],
+  ["TennisProd-Edge", (b) => b.stages.prod.edge],
   ["TennisProd-App", (b) => b.stages.prod.app],
   ["TennisDev-Stateful", (b) => b.stages.dev.stateful],
+  ["TennisDev-Edge", (b) => b.stages.dev.edge],
   ["TennisDev-App", (b) => b.stages.dev.app],
   ["TennisAccount", (b) => b.account],
 ];

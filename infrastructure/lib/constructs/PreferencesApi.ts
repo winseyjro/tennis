@@ -83,6 +83,9 @@ class RouteScopedLambdaIntegration extends HttpLambdaIntegration {
  * IDs and are never renamed.
  */
 export class PreferencesApi extends Construct {
+  /** https://<api id>.execute-api.<region>.amazonaws.com, for the site's CSP and config.json (S09 R12.2, D12, D13). */
+  readonly apiEndpoint: string;
+
   constructor(scope: Construct, id: string, props: PreferencesApiProps) {
     super(scope, id);
 
@@ -162,5 +165,7 @@ export class PreferencesApi extends Construct {
       methods: [HttpMethod.GET],
       integration: new RouteScopedLambdaIntegration("ListNotifications", listNotifications.fn),
     });
+
+    this.apiEndpoint = api.apiEndpoint;
   }
 }

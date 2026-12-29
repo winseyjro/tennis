@@ -55,6 +55,9 @@ const CONFIG: StageConfig = {
   opsEmail: null,
   // On `.test`, so the R12.2 case checks a recipient identity ARN without naming a real mailbox (S06 R10.4, D41).
   sandboxRecipients: ["sandbox@engine-test.test"],
+  // S09 StageConfig fields (mechanical, S09 R15.6); the engine reads neither.
+  siteDomain: "site.engine-test.test",
+  siteWwwRedirect: false,
 };
 const STATEFUL_ID = "EngineTest-Stateful";
 const ENGINE_STACK_ID = "EngineTest-App";
@@ -1670,12 +1673,15 @@ describe("buildApp(config.ts stages): NotificationEngine in AppStack", () => {
     expect(messages.filter((m) => m.level === "warning" || m.level === "error")).toEqual([]);
   });
 
-  it.each(APP_IDS)("R11.5 %s has no Fn::ImportValue, and its weak references name only its own Stateful stack", (stage, id) => {
+  // S09 D2: the App stack also reads its own stage's Edge stack (certificate and web ACL, in us-east-1).
+  it.each(APP_IDS)("R11.5 %s has no Fn::ImportValue, and its weak references name exactly its own Stateful and Edge stacks", (stage, id) => {
     const text = JSON.stringify(requireAssembly().getStackByName(id).template);
     expect(text).not.toContain("Fn::ImportValue");
     const stackNames = [...text.matchAll(/"Fn::GetStackOutput":\{"StackName":"([^"]+)"/g)].map((m) => m[1]);
     expect(stackNames.length).toBeGreaterThan(0);
-    expect([...new Set(stackNames)]).toEqual([built.stages[stage].stateful.stackName]);
+    expect([...new Set(stackNames)].sort()).toEqual(
+      [built.stages[stage].stateful.stackName, built.stages[stage].edge.stackName].sort(),
+    );
   });
 
   it.each(APP_IDS)("R13.2 %s acknowledges exactly the TennisFunction findings plus D23's, once each", (stage) => {

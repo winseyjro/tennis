@@ -17,12 +17,17 @@ import { type CloudAssembly, type CloudFormationStackArtifact, SynthesisMessageL
 import { buildApp, type BuiltApp, stackPrefix } from "../lib/app";
 import { RequireRetention } from "../lib/aspects/RequireRetention";
 import { stages, type StageConfig, type StageName } from "../lib/config";
+import { SiteEdge } from "../lib/constructs/SiteEdge";
 import { AccountStack } from "../lib/stacks/AccountStack";
 import { AppStack } from "../lib/stacks/AppStack";
+import { EdgeStack } from "../lib/stacks/EdgeStack";
 import { StatefulStack } from "../lib/stacks/StatefulStack";
 import { newCliLikeApp } from "./helpers/cdkApp";
 
-type StackKind = "stateful" | "app" | "account";
+type StackKind = "stateful" | "edge" | "app" | "account";
+
+/** Where CloudFront reads certificates and CLOUDFRONT-scope web ACLs; written here, not read from lib/ (S09 R2.1). */
+const US_EAST_1 = "us-east-1";
 
 interface ExpectedStack {
   readonly id: string;
@@ -34,7 +39,7 @@ interface ExpectedStack {
   readonly requireRetainedTables: boolean;
   /** Every resource type in the template, sorted, one entry per resource (S02 D26 replaced "only metadata"). */
   readonly resourceTypes: readonly string[];
-  /** Stack names this stack depends on (R11.5: App on its own Stateful stack only). */
+  /** Stack names this stack depends on (R11.5: App on its own Stateful stack; S09 R2.6 adds its own Edge stack). */
   readonly dependsOn: readonly string[];
 }
 
@@ -64,6 +69,12 @@ function times(n: number, type: string): string[] {
 // subscription exists only when the stage has an opsEmail, so expectedStacks adds it per stage (APP_OPS_SUBSCRIPTION).
 // S06 task 12 adds the Notifier to the NotificationEngine (S06 R11.1, R11.4): 1 more TennisFunction (function, log
 // group, role, default policy) and the UserNotificationQueue mapping.
+// S09 task 5 adds the Edge stacks (S09 D1, R2.3): the certificate and the web ACL. To App it adds WebHosting (S09
+// D6–D15): the bucket and its policy, the routing function, the distribution and its OAC, the site name's A and AAAA
+// records, the DeployLogs group, the two bucket deployments and the FreePlan subscription; and CDK's shared deployment
+// handler at stack scope (function, role, default policy). The www pair exists only when the stage has
+// siteWwwRedirect, so expectedStacks adds it per stage (APP_WWW_RECORDS). The counts match WebHosting.test.ts's bare
+// stack (14 in a stage without the redirect, 16 with it).
 const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
   stateful: [
     "AWS::CDK::Metadata",
@@ -73,6 +84,7 @@ const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
     "AWS::SES::EmailIdentity",
     ...times(6, "AWS::Route53::RecordSet"),
   ],
+  edge: ["AWS::CDK::Metadata", "AWS::CertificateManager::Certificate", "AWS::WAFv2::WebACL"],
   app: [
     "AWS::CDK::Metadata",
     ...times(3 + 3 + 1 + 1, "AWS::Lambda::Function"),
@@ -94,12 +106,29 @@ const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
     "AWS::SNS::TopicPolicy",
     "AWS::SES::ConfigurationSet",
     "AWS::SES::ConfigurationSetEventDestination",
+    // S09 WebHosting.
+    "AWS::S3::Bucket",
+    "AWS::S3::BucketPolicy",
+    "AWS::CloudFront::Function",
+    "AWS::CloudFront::Distribution",
+    "AWS::CloudFront::OriginAccessControl",
+    ...times(2, "AWS::Route53::RecordSet"),
+    "AWS::Logs::LogGroup",
+    ...times(2, "Custom::CDKBucketDeployment"),
+    "AWS::PricingPlanManager::Subscription",
+    // S09 CDK's deployment handler.
+    "AWS::Lambda::Function",
+    "AWS::IAM::Role",
+    "AWS::IAM::Policy",
   ],
   account: ["AWS::CDK::Metadata"],
 };
 
 /** Added to a stage's App list exactly when that stage has an opsEmail (S06 R10.6). */
 const APP_OPS_SUBSCRIPTION = "AWS::SNS::Subscription";
+
+/** Added to a stage's App list exactly when that stage has siteWwwRedirect: www's A and AAAA (S09 R8.1). */
+const APP_WWW_RECORDS: readonly string[] = times(2, "AWS::Route53::RecordSet");
 
 /**
  * Every Stateful table's logical ID, locked (INFRASTRUCTURE.md §2 "Logical ID stability"). CourtAvailability's was
@@ -131,32 +160,39 @@ const PREFIX: Readonly<Record<StageName, string>> = { prod: "TennisProd", dev: "
 // well defined and a zone or identity hard-coded in lib/ fails. Prod has the opsEmail and a sandbox recipient here
 // and dev hasn't, the opposite of config.ts; the addresses are on `.test`, so no synthesised test template can
 // subscribe or grant a real mailbox.
+// S09: each variant stage's site is in its own zone and its siteOrigins holds its site origin. Prod's site is a
+// subdomain with no www redirect and dev's is its zone apex with one, the opposite of config.ts, so a site name or
+// redirect flag hard-coded in lib/ fails.
 const VARIANT_STAGES: readonly StageConfig[] = [
   {
     stage: "prod",
     env: { account: "111111111111", region: "eu-west-2" },
     alarms: false,
     retainData: false,
-    siteOrigins: ["http://localhost:5173"],
+    siteOrigins: ["http://localhost:5173", "https://site.prod-variant.test"],
     adminPasswordAuth: true,
     hostedZone: { hostedZoneId: "Z0PRODVARIANT", zoneName: "prod-variant.test" },
     sesIdentity: "mail.prod-variant.test",
     senderAddress: "notify@mail.prod-variant.test",
     opsEmail: "ops@prod-variant.test",
     sandboxRecipients: ["sandbox@prod-variant.test"],
+    siteDomain: "site.prod-variant.test",
+    siteWwwRedirect: false,
   },
   {
     stage: "dev",
     env: { account: "222222222222", region: "eu-west-2" },
     alarms: true,
     retainData: true,
-    siteOrigins: [],
+    siteOrigins: ["https://dev-variant.test"],
     adminPasswordAuth: false,
     hostedZone: { hostedZoneId: "Z0DEVVARIANT", zoneName: "dev-variant.test" },
     sesIdentity: "mail.dev-variant.test",
     senderAddress: "notify@mail.dev-variant.test",
     opsEmail: null,
     sandboxRecipients: [],
+    siteDomain: "dev-variant.test",
+    siteWwwRedirect: true,
   },
 ];
 
@@ -184,6 +220,19 @@ function expectedStacks(stageList: readonly StageConfig[]): ExpectedStack[] {
       resourceTypes: RESOURCE_TYPES.stateful,
       dependsOn: [],
     });
+    // S09 D1: the stage's account, but us-east-1; protected and table mode as for its Stateful stack; depends on
+    // nothing.
+    expected.push({
+      id: `${PREFIX[s.stage]}-Edge`,
+      kind: "edge",
+      stage: s.stage,
+      env: { account: s.env.account, region: US_EAST_1 },
+      terminationProtection: s.retainData,
+      tags: stageTags(s.stage),
+      requireRetainedTables: s.retainData,
+      resourceTypes: RESOURCE_TYPES.edge,
+      dependsOn: [],
+    });
     expected.push({
       id: `${PREFIX[s.stage]}-App`,
       kind: "app",
@@ -192,8 +241,12 @@ function expectedStacks(stageList: readonly StageConfig[]): ExpectedStack[] {
       terminationProtection: false,
       tags: stageTags(s.stage),
       requireRetainedTables: s.retainData,
-      resourceTypes: [...RESOURCE_TYPES.app, ...(s.opsEmail !== null ? [APP_OPS_SUBSCRIPTION] : [])],
-      dependsOn: [`${PREFIX[s.stage]}-Stateful`],
+      resourceTypes: [
+        ...RESOURCE_TYPES.app,
+        ...(s.opsEmail !== null ? [APP_OPS_SUBSCRIPTION] : []),
+        ...(s.siteWwwRedirect ? APP_WWW_RECORDS : []),
+      ],
+      dependsOn: [`${PREFIX[s.stage]}-Stateful`, `${PREFIX[s.stage]}-Edge`],
     });
   }
   const prod = stageList.find((s: StageConfig) => s.stage === "prod");
@@ -216,6 +269,8 @@ function pickStack(built: BuiltApp, e: ExpectedStack): Stack {
   switch (e.kind) {
     case "stateful":
       return built.stages[e.stage].stateful;
+    case "edge":
+      return built.stages[e.stage].edge;
     case "app":
       return built.stages[e.stage].app;
     case "account":
@@ -256,7 +311,8 @@ describe.each(STAGE_SETS)("buildApp(%s)", (_label: string, stageList: readonly S
   }
 
   describe("R8.1 stacks and environments", () => {
-    it("synthesises exactly the five expected stacks", () => {
+    it("synthesises exactly the seven expected stacks", () => {
+      expect(expected).toHaveLength(7);
       expect(assembly.stacks.map((a: CloudFormationStackArtifact) => a.stackName).sort()).toEqual(
         expected.map((e: ExpectedStack) => e.id).sort(),
       );
@@ -264,7 +320,7 @@ describe.each(STAGE_SETS)("buildApp(%s)", (_label: string, stageList: readonly S
 
     it.each(cases)("%s is returned in the right slot of BuiltApp, with the right class", (_id, e) => {
       const stack = pickStack(built, e);
-      const expectedClass = { stateful: StatefulStack, app: AppStack, account: AccountStack }[e.kind];
+      const expectedClass = { stateful: StatefulStack, edge: EdgeStack, app: AppStack, account: AccountStack }[e.kind];
       expect(stack).toBeInstanceOf(expectedClass);
       expect(stack.stackName).toBe(e.id);
       expect(stack.node.id).toBe(e.id);
@@ -389,8 +445,8 @@ describe.each(STAGE_SETS)("buildApp(%s)", (_label: string, stageList: readonly S
       expect(JSON.stringify(artifact(e.id).template)).not.toContain("Fn::ImportValue");
     });
 
-    // AppStack depends on its own stage's StatefulStack and nothing else; nothing depends the other way, which would
-    // be a cycle (INFRASTRUCTURE.md §2).
+    // AppStack depends on its own stage's StatefulStack and (from S09) its own EdgeStack, and nothing else; nothing
+    // depends the other way, which would be a cycle (INFRASTRUCTURE.md §2).
     it.each(cases)("%s has exactly the expected stack dependencies", (_id, e) => {
       expect(pickStack(built, e).dependencies.map((s: Stack) => s.stackName).sort()).toEqual([...e.dependsOn].sort());
     });
@@ -469,6 +525,152 @@ describe.each(STAGE_SETS)("buildApp(%s)", (_label: string, stageList: readonly S
         const variables = (found[0] as { Environment: { Variables: Record<string, unknown> } }).Environment.Variables;
         expect(resolveOwn(variables[variable], e)).toEqual({ Ref: tableId });
       }
+    });
+  });
+
+  describe("S09 Edge stacks and WebHosting in the app", () => {
+    // Expected names come from the stage list under test. The variant stages' zones and site names differ from
+    // config.ts and from each other, and their www flags are the opposite of config.ts, so a site name, zone or
+    // redirect flag hard-coded in lib/ (or taken from the other stage) fails here (R1.7).
+    type Resource = { Type: string; Properties?: Record<string, unknown> };
+    type TemplateJson = { Resources?: Record<string, Resource>; Outputs?: Record<string, { Value: unknown }> };
+    interface StackOutputRef {
+      readonly StackName?: unknown;
+      readonly Region?: unknown;
+      readonly OutputName?: unknown;
+    }
+    const CERTIFICATE = "AWS::CertificateManager::Certificate";
+    const WEB_ACL = "AWS::WAFv2::WebACL";
+    const edgeCases = cases.filter(([, e]) => e.kind === "edge");
+    const appCases = cases.filter(([, e]) => e.kind === "app");
+
+    function templateOf(id: string): TemplateJson {
+      return artifact(id).template as TemplateJson;
+    }
+
+    function configOf(e: ExpectedStack): StageConfig {
+      const config = stageList.find((s: StageConfig) => s.stage === e.stage);
+      if (config === undefined) throw new Error(`no stage ${e.stage}`);
+      return config;
+    }
+
+    function edgeIdOf(e: ExpectedStack): string {
+      return `${PREFIX[e.stage]}-Edge`;
+    }
+
+    /** The one resource of `type` in stack `id`, with its logical ID; throws if there isn't exactly one. */
+    function onlyOfType(id: string, type: string): [string, Resource] {
+      const found = Object.entries(templateOf(id).Resources ?? {}).filter(([, r]) => r.Type === type);
+      if (found.length !== 1) throw new Error(`expected one ${type} in ${id}, found ${found.length}`);
+      return found[0] as [string, Resource];
+    }
+
+    /** Every Fn::GetStackOutput argument anywhere in `value`. */
+    function stackOutputRefs(value: unknown): StackOutputRef[] {
+      if (Array.isArray(value)) return value.flatMap(stackOutputRefs);
+      if (value === null || typeof value !== "object") return [];
+      const v = value as Record<string, unknown>;
+      const own = "Fn::GetStackOutput" in v ? [v["Fn::GetStackOutput"] as StackOutputRef] : [];
+      return [...own, ...Object.values(v).flatMap(stackOutputRefs)];
+    }
+
+    /** `value` with a Fn::GetStackOutput on the stage's own Edge stack replaced by that output's value. */
+    function resolveEdge(value: unknown, e: ExpectedStack): unknown {
+      const ref = ((value ?? {}) as Record<string, unknown>)["Fn::GetStackOutput"] as StackOutputRef | undefined;
+      if (ref === undefined) return value;
+      expect(ref.StackName).toBe(edgeIdOf(e));
+      const output = (templateOf(edgeIdOf(e)).Outputs ?? {})[String(ref.OutputName)];
+      if (output === undefined) throw new Error(`${edgeIdOf(e)} has no output ${String(ref.OutputName)}`);
+      return output.Value;
+    }
+
+    /** The stage's Site_Names: the site domain, and www.<site domain> when the stage redirects it. */
+    function siteNames(config: StageConfig): string[] {
+      return config.siteWwwRedirect ? [config.siteDomain, `www.${config.siteDomain}`] : [config.siteDomain];
+    }
+
+    it.each(edgeCases)("S09 R2.1 / R2.2 %s is in us-east-1 in its stage's account, holds SiteEdge, and has its stage's tags, protection and RequireRetention mode", (_id, e) => {
+      const config = configOf(e);
+      const edge = built.stages[e.stage].edge;
+      expect(edge.stackName).toBe(e.id);
+      expect({ account: edge.account, region: edge.region }).toEqual({ account: config.env.account, region: US_EAST_1 });
+      expect(artifact(e.id).environment).toMatchObject({ account: config.env.account, region: US_EAST_1 });
+      expect(edge.node.tryFindChild("SiteEdge")).toBeInstanceOf(SiteEdge);
+      expect(artifact(e.id).terminationProtection ?? false).toBe(config.retainData);
+      expect(artifact(e.id).tags).toEqual(stageTags(config.stage));
+      const applications = Aspects.of(edge).applied.filter((a) => a.aspect instanceof RequireRetention);
+      expect(applications).toHaveLength(1);
+      const [application] = applications;
+      if (application === undefined) throw new Error(`${e.id} has no RequireRetention`);
+      expect(application.priority).toBe(AspectPriority.READONLY);
+      expect(probeRequireRetainedTables(application.aspect)).toBe(config.retainData);
+    });
+
+    it.each(appCases)("S09 R2.4 %s's every Fn::GetStackOutput names its own stage's Stateful or Edge stack, and each Edge one has Region us-east-1", (_id, e) => {
+      const statefulId = `${PREFIX[e.stage]}-Stateful`;
+      const refs = stackOutputRefs(templateOf(e.id));
+      expect([...new Set(refs.map((r: StackOutputRef) => r.StackName))].sort()).toEqual([edgeIdOf(e), statefulId].sort());
+      for (const ref of refs) {
+        expect(ref.Region).toBe(ref.StackName === edgeIdOf(e) ? US_EAST_1 : e.env.region);
+        expect(Object.keys(templateOf(String(ref.StackName)).Outputs ?? {})).toContain(ref.OutputName);
+      }
+    });
+
+    it.each(appCases)("S09 R2.4 %s's distribution and FreePlan read its own Edge stack's certificate and web ACL", (_id, e) => {
+      const [certificateId] = onlyOfType(edgeIdOf(e), CERTIFICATE);
+      const [webAclId] = onlyOfType(edgeIdOf(e), WEB_ACL);
+      const [, distribution] = onlyOfType(e.id, "AWS::CloudFront::Distribution");
+      const distributionConfig = (distribution.Properties ?? {})["DistributionConfig"] as Record<string, unknown>;
+      const viewerCertificate = distributionConfig["ViewerCertificate"] as Record<string, unknown>;
+      expect(resolveEdge(viewerCertificate["AcmCertificateArn"], e)).toEqual({ Ref: certificateId });
+      expect(resolveEdge(distributionConfig["WebACLId"], e)).toEqual({ "Fn::GetAtt": [webAclId, "Arn"] });
+      const [, plan] = onlyOfType(e.id, "AWS::PricingPlanManager::Subscription");
+      const resourceArns = (plan.Properties ?? {})["ResourceArns"] as unknown[];
+      expect(resourceArns.map((v: unknown) => resolveEdge(v, e))).toContainEqual({ "Fn::GetAtt": [webAclId, "Arn"] });
+    });
+
+    it.each(cases)("S09 R2.5 / R8.2 %s holds no cross-region export, SSM parameter, Fn::ImportValue or hosted zone", (_id, e) => {
+      const template = templateOf(e.id);
+      const forbidden = Object.values(template.Resources ?? {})
+        .map((r: Resource) => r.Type)
+        .filter(
+          (t: string) =>
+            t.startsWith("Custom::CrossRegionExport") || t === "AWS::SSM::Parameter" || t === "AWS::Route53::HostedZone",
+        );
+      expect(forbidden).toEqual([]);
+      const text = JSON.stringify(template);
+      expect(text).not.toContain("Fn::ImportValue");
+      expect(text).not.toContain("CrossRegionExport");
+    });
+
+    it.each(edgeCases)("S09 R1.7 / R3.1 %s's certificate names its own stage's site names, validated in its own zone", (_id, e) => {
+      const config = configOf(e);
+      const [, certificate] = onlyOfType(e.id, CERTIFICATE);
+      const props = certificate.Properties ?? {};
+      expect(props["DomainName"]).toBe(config.siteDomain);
+      expect(props["SubjectAlternativeNames"]).toEqual(config.siteWwwRedirect ? [`www.${config.siteDomain}`] : undefined);
+      const options = (props["DomainValidationOptions"] ?? []) as Array<Record<string, unknown>>;
+      expect(options.map((o) => `${String(o["DomainName"])} ${String(o["HostedZoneId"])}`).sort()).toEqual(
+        siteNames(config)
+          .map((name: string) => `${name} ${config.hostedZone.hostedZoneId}`)
+          .sort(),
+      );
+    });
+
+    it.each(appCases)("S09 R1.7 / R8.1 %s's distribution aliases and records are its own stage's site names, in its own zone", (_id, e) => {
+      const config = configOf(e);
+      const [, distribution] = onlyOfType(e.id, "AWS::CloudFront::Distribution");
+      const distributionConfig = (distribution.Properties ?? {})["DistributionConfig"] as Record<string, unknown>;
+      expect([...(distributionConfig["Aliases"] as string[])].sort()).toEqual(siteNames(config).sort());
+      const records = Object.values(templateOf(e.id).Resources ?? {})
+        .filter((r: Resource) => r.Type === "AWS::Route53::RecordSet")
+        .map((r: Resource) => r.Properties ?? {});
+      expect(records.map((r) => `${String(r["Name"])} ${String(r["Type"])}`).sort()).toEqual(
+        siteNames(config)
+          .flatMap((name: string) => [`${name}. A`, `${name}. AAAA`])
+          .sort(),
+      );
+      for (const r of records) expect(r["HostedZoneId"]).toBe(config.hostedZone.hostedZoneId);
     });
   });
 });
