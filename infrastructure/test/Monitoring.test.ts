@@ -25,6 +25,9 @@ const SENDING = {
   sesIdentity: "mail.monitoring-test.test",
   senderAddress: "notify@mail.monitoring-test.test",
   sandboxRecipients: [],
+  // S09 fields, also unread by Monitoring (mechanical, S09 R15.6).
+  siteDomain: "site.monitoring-test.test",
+  siteWwwRedirect: false,
 } as const;
 
 interface ConfigCase {

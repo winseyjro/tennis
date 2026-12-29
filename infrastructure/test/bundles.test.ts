@@ -44,6 +44,9 @@ const CONFIG: StageConfig = {
   senderAddress: "notify@mail.bundle-test.test",
   opsEmail: null,
   sandboxRecipients: [],
+  // S09 StageConfig fields (mechanical, S09 R15.6); no bundle reads them.
+  siteDomain: "site.bundle-test.test",
+  siteWwwRedirect: false,
 };
 // Stack names follow the app's `<Prefix>-<Stack>` form, as in NotificationEngine.test.ts.
 const STATEFUL_ID = "BundleTest-Stateful";

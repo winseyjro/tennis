@@ -40,6 +40,9 @@ const CONFIGS: readonly ConfigCase[] = [
       senderAddress: "notify@mail.sending-prod.test",
       opsEmail: "ops@sending-prod.test",
       sandboxRecipients: [],
+      // S09 fields, unread by EmailSending (mechanical, S09 R15.6).
+      siteDomain: "site.sending-prod.test",
+      siteWwwRedirect: false,
     },
   },
   {
@@ -56,6 +59,9 @@ const CONFIGS: readonly ConfigCase[] = [
       senderAddress: "alerts@mail.sending-dev.test",
       opsEmail: null,
       sandboxRecipients: ["first@sending-dev.test", "second@sending-dev.test"],
+      // S09 fields, unread by EmailSending (mechanical, S09 R15.6).
+      siteDomain: "site.sending-dev.test",
+      siteWwwRedirect: false,
     },
   },
 ];

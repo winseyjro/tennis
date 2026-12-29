@@ -4,10 +4,13 @@ import { RequireRetention } from "./aspects/RequireRetention";
 import type { StageConfig, StageName } from "./config";
 import { AccountStack } from "./stacks/AccountStack";
 import { AppStack } from "./stacks/AppStack";
+import { EdgeStack } from "./stacks/EdgeStack";
 import { StatefulStack } from "./stacks/StatefulStack";
 
 export interface StageStacks {
   readonly stateful: StatefulStack;
+  /** The stage's us-east-1 certificate and web ACL (S09 D1). */
+  readonly edge: EdgeStack;
   readonly app: AppStack;
 }
 
@@ -48,13 +51,24 @@ export function buildApp(app: App, stages: readonly StageConfig[]): BuiltApp {
     const prefix = stackPrefix(config.stage);
     const common = { env: config.env, tags: tagsFor(config.stage), config };
     const stateful = new StatefulStack(app, `${prefix}-Stateful`, common);
-    const appStack = new AppStack(app, `${prefix}-App`, { ...common, tables: stateful.tables, auth: stateful.auth });
+    // EdgeStack moves itself to us-east-1, where CloudFront reads certificates and web ACLs (S09 D1).
+    const edgeStack = new EdgeStack(app, `${prefix}-Edge`, common);
+    const appStack = new AppStack(app, `${prefix}-App`, {
+      ...common,
+      tables: stateful.tables,
+      auth: stateful.auth,
+      edge: edgeStack.edge,
+    });
     // Explicit so `cdk deploy <prefix>-App` deploys the tables first even if a later change removes every reference
     // the NotificationEngine makes to them. References only ever go Stateful → App (INFRASTRUCTURE.md §2, D21).
     appStack.addStackDependency(stateful);
+    // Explicit for the same reason: the distribution needs the stage's certificate and web ACL, which the App stack
+    // reads from us-east-1 through Fn::GetStackOutput (S09 D2, R2.6). The Edge stack itself depends on nothing.
+    appStack.addStackDependency(edgeStack);
     requireRetention(stateful, config.retainData);
+    requireRetention(edgeStack, config.retainData);
     requireRetention(appStack, config.retainData);
-    built[config.stage] = { stateful, app: appStack };
+    built[config.stage] = { stateful, edge: edgeStack, app: appStack };
   }
 
   const prodStacks = built.prod;

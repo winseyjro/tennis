@@ -10,8 +10,12 @@ export interface StageConfig {
   readonly alarms: boolean;
   /** RETAIN plus deletion/termination protection when true; dev stays disposable. */
   readonly retainData: boolean;
-  /** CORS allow-list for the API (S07). S09 adds the CloudFront URL. */
+  /** CORS allow-list for the API (S07). Includes this stage's site origin, https://<siteDomain> (S09 D14). */
   readonly siteOrigins: readonly string[];
+  /** The stage's website name in hostedZone: the zone apex in prod, dev.<zone> in dev (S06 Q11, S09). */
+  readonly siteDomain: string;
+  /** When true, www.<siteDomain> is a second name on the certificate and distribution that 301s to siteDomain (Q1). */
+  readonly siteWwwRedirect: boolean;
   /** Allows ALLOW_ADMIN_USER_PASSWORD_AUTH on the SPA client so the CLI can get a token (S07 Q2). Dev only. */
   readonly adminPasswordAuth: boolean;
   /** From address of every notification email (S06 Q11). Must be in the sesIdentity domain. */
@@ -39,9 +43,10 @@ export const REGION = "eu-west-2";
 // The zone was created by the domain registration and stays outside CloudFormation (S06 R10.11).
 export const HOSTED_ZONE = { hostedZoneId: "Z06216701Z8B7HOAH2L28", zoneName: "courtping.net" } as const;
 
-// Prod lists no origin until S09 adds the CloudFront URL, so it has no CORS configuration; dev allows Vite's default
-// dev server (S07 D21). Admin password auth needs IAM credentials, so it opens nothing to the public, and prod stays
-// SRP-only (S07 D2).
+// Each stage's siteOrigins holds its own site origin, which turns CORS on in prod (S09 D14); dev also allows Vite's
+// default dev server (S07 D21). Only prod's apex gets the www redirect: a www.dev. name is pointless (S09 Q1). The
+// site names live here so S06's source scan keeps them out of every other file under lib/. Admin password auth needs
+// IAM credentials, so it opens nothing to the public, and prod stays SRP-only (S07 D2).
 // Each stage sends from its own mail subdomain, so dev's sending reputation and DMARC policy stay apart from prod's
 // and the apex stays free for the website (S06 D6, Q11). opsEmail stays null until its owner supplies an address:
 // the user gave dev's in S06 task 15.2; prod's stays null for S11 (S06 D5). Dev's sandbox recipient is the
@@ -52,7 +57,9 @@ export const stages: readonly StageConfig[] = [
     env: { account: ACCOUNT_ID, region: REGION },
     alarms: true,
     retainData: true,
-    siteOrigins: [],
+    siteOrigins: ["https://courtping.net"],
+    siteDomain: "courtping.net",
+    siteWwwRedirect: true,
     adminPasswordAuth: false,
     senderAddress: "alerts@mail.courtping.net",
     sesIdentity: "mail.courtping.net",
@@ -65,7 +72,9 @@ export const stages: readonly StageConfig[] = [
     env: { account: ACCOUNT_ID, region: REGION },
     alarms: false,
     retainData: false,
-    siteOrigins: ["http://localhost:5173"],
+    siteOrigins: ["http://localhost:5173", "https://dev.courtping.net"],
+    siteDomain: "dev.courtping.net",
+    siteWwwRedirect: false,
     adminPasswordAuth: true,
     senderAddress: "alerts@mail.dev.courtping.net",
     sesIdentity: "mail.dev.courtping.net",

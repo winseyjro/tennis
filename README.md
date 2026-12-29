@@ -38,7 +38,10 @@ The repository is being rebuilt to a new design, one Kiro spec at a time
   matching open slots through SES and records the email in the NotificationHistory table. `TennisDev-Stateful` also
   holds the SES identity `mail.dev.courtping.net`, and `TennisDev-App` the user-notification queue and its DLQ, the
   notifier, an ops topic for bounces and complaints, and the SES configuration set (see
-  [Notifications](#notifications-dev-user-run)). The other features move across in later specs. See
+  [Notifications](#notifications-dev-user-run)). Since S09 dev hosts the web site at `https://dev.courtping.net`, a
+  placeholder page until S10 adds the app: `TennisDev-App` holds a private S3 bucket behind a CloudFront distribution
+  and the CloudFront Free plan subscription, and `TennisDev-Edge` (us-east-1) the site's certificate and web ACL (see
+  [Bootstrap and deploy](#bootstrap-and-deploy-user-run)). The other features move across in later specs. See
   [Workspaces](#workspaces).
 
 The target design is the [component diagram](./docs/architecture/component-architecture.drawio) together with
@@ -172,8 +175,8 @@ failed.
 ### Bootstrap and deploy (user-run)
 
 These commands use the `tennis` profile, so the project owner runs them. Run `npm run verify` first and only continue
-if it passes. Run both commands from `infrastructure/` (not from `infrastructure/cdk.out/`), so they use the pinned
-CDK CLI and the app's `cdk.json`.
+if it passes. Run the `cdk` commands from `infrastructure/` (not from `infrastructure/cdk.out/`), so they use the
+pinned CDK CLI and the app's `cdk.json`.
 
 ```bash
 cd infrastructure
@@ -181,12 +184,46 @@ cd infrastructure
 # Upgrade the CDK bootstrap in eu-west-2 (already done once in S01)
 aws-vault exec tennis -- npx cdk bootstrap aws://711801599713/eu-west-2 --termination-protection
 
+# Bootstrap us-east-1 for the Edge stacks (already done once in S09)
+aws-vault exec tennis -- npx cdk bootstrap aws://711801599713/us-east-1 --termination-protection
+
 # Deploy the dev stacks
-aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-App
+aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-Edge TennisDev-App
 ```
 
-Don't add `--bootstrap-customer-key` to the bootstrap command: it creates a KMS key at about $1 a month. The prod
-stacks (`TennisProd-Stateful`, `TennisProd-App`) and `TennisAccount` are not deployed yet.
+Don't add `--bootstrap-customer-key` to either bootstrap command: it creates a KMS key at about $1 a month.
+`TennisDev-Edge` is in us-east-1 because CloudFront needs the site's ACM certificate and web ACL there; every other
+stack is in eu-west-2. The dev site is `https://dev.courtping.net`. The prod stacks (`TennisProd-Stateful`,
+`TennisProd-Edge`, `TennisProd-App`) and `TennisAccount` are not deployed yet.
+
+#### Check the CloudFront Free plan
+
+`TennisDev-App` subscribes its distribution and web ACL to the CloudFront Free plan in the same deploy. Until the
+plan is active, the web ACL is billed at pay-as-you-go rates. After a deploy, check it:
+
+```bash
+aws-vault exec tennis -- aws pricing-plan-manager get-subscription --arn '<subscription ARN>' --region us-east-1 \
+  --query 'subscription.[planFamily,planTier,status,resourceArns]'
+```
+
+Expect `CloudFront`, `FREE`, `ACTIVE` and exactly the distribution's and the web ACL's ARNs. On `SYNC_IN_PROGRESS`,
+wait 5 minutes and run it again; if it still isn't `ACTIVE` 10 minutes after the deploy, find out why before leaving
+the stacks deployed. The subscription ARN is the physical ID of `WebHostingFreePlanBD73FED5` in
+`aws-vault exec tennis -- aws cloudformation describe-stack-resources --stack-name TennisDev-App --region eu-west-2`.
+
+#### Tear down the dev App stack
+
+The web bucket has no `autoDeleteObjects` (S09 D10), so `cdk destroy` can't delete it while it holds files. Empty it
+first, then destroy the stack from `infrastructure/`:
+
+```bash
+aws-vault exec tennis -- aws s3 rm 's3://<bucket>' --recursive --region eu-west-2
+aws-vault exec tennis -- npx cdk destroy TennisDev-App
+```
+
+`<bucket>` is the physical ID of `WebHostingBucket99388AAB` in `TennisDev-App`. The destroy cancels the Free plan
+first, then deletes the distribution. The next deploy writes the site's files again from git. Destroy `TennisDev-App`
+before `TennisDev-Edge`, because ACM and WAF refuse to delete a certificate or web ACL that a distribution still uses.
 
 ### Run the dev pipeline on demand (user-run)
 
