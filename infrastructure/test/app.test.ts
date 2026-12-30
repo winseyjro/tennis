@@ -7,7 +7,8 @@
 // Both are checked over every stack buildApp returns, for two stage lists: the real config.ts `stages`, and a variant
 // with different accounts and swapped flags. The variant catches values hard-coded in lib/ instead of read from the
 // stage config. The expected values come from an oracle written from the design tables, not from the implementation.
-import { readdirSync, readFileSync } from "node:fs";
+import { type Dirent, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import * as ts from "typescript";
 import { type App, AspectPriority, Aspects, type IAspect, Stack, Token } from "aws-cdk-lib";
@@ -18,8 +19,9 @@ import { buildApp, type BuiltApp, stackPrefix } from "../lib/app";
 import { RequireRetention } from "../lib/aspects/RequireRetention";
 import { stages, type StageConfig, type StageName } from "../lib/config";
 import { SiteEdge } from "../lib/constructs/SiteEdge";
+import { contentSecurityPolicy, renderIndexHtml } from "../lib/constructs/webContent";
 import { AccountStack } from "../lib/stacks/AccountStack";
-import { AppStack } from "../lib/stacks/AppStack";
+import { AppStack, builtSiteDirectory } from "../lib/stacks/AppStack";
 import { EdgeStack } from "../lib/stacks/EdgeStack";
 import { StatefulStack } from "../lib/stacks/StatefulStack";
 import { newCliLikeApp } from "./helpers/cdkApp";
@@ -75,6 +77,8 @@ function times(n: number, type: string): string[] {
 // handler at stack scope (function, role, default policy). The www pair exists only when the stage has
 // siteWwwRedirect, so expectedStacks adds it per stage (APP_WWW_RECORDS). The counts match WebHosting.test.ts's bare
 // stack (14 in a stage without the redirect, 16 with it).
+// S10 task 3 adds ListCourts to the PreferencesApi (S10 R3.1–R3.4): 1 more TennisFunction (function, log group, role,
+// default policy), the GET /courts route, its integration and its invoke permission. The `+ 1` terms below are S10's.
 const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
   stateful: [
     "AWS::CDK::Metadata",
@@ -87,10 +91,10 @@ const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
   edge: ["AWS::CDK::Metadata", "AWS::CertificateManager::Certificate", "AWS::WAFv2::WebACL"],
   app: [
     "AWS::CDK::Metadata",
-    ...times(3 + 3 + 1 + 1, "AWS::Lambda::Function"),
-    ...times(3 + 4 + 1 + 1, "AWS::Logs::LogGroup"),
-    ...times(4 + 3 + 1 + 1, "AWS::IAM::Role"),
-    ...times(4 + 3 + 1 + 1, "AWS::IAM::Policy"),
+    ...times(3 + 3 + 1 + 1 + 1, "AWS::Lambda::Function"),
+    ...times(3 + 4 + 1 + 1 + 1, "AWS::Logs::LogGroup"),
+    ...times(4 + 3 + 1 + 1 + 1, "AWS::IAM::Role"),
+    ...times(4 + 3 + 1 + 1 + 1, "AWS::IAM::Policy"),
     ...times(4 + 1 + 2, "AWS::SQS::Queue"),
     ...times(4 + 1 + 2, "AWS::SQS::QueuePolicy"),
     "AWS::Lambda::EventInvokeConfig",
@@ -99,9 +103,9 @@ const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
     "AWS::ApiGatewayV2::Api",
     "AWS::ApiGatewayV2::Stage",
     "AWS::ApiGatewayV2::Authorizer",
-    ...times(3, "AWS::ApiGatewayV2::Route"),
-    ...times(3, "AWS::ApiGatewayV2::Integration"),
-    ...times(3, "AWS::Lambda::Permission"),
+    ...times(3 + 1, "AWS::ApiGatewayV2::Route"),
+    ...times(3 + 1, "AWS::ApiGatewayV2::Integration"),
+    ...times(3 + 1, "AWS::Lambda::Permission"),
     "AWS::SNS::Topic",
     "AWS::SNS::TopicPolicy",
     "AWS::SES::ConfigurationSet",
@@ -292,6 +296,18 @@ function probeRequireRetainedTables(aspect: IAspect): boolean {
   });
   aspect.visit(table);
   return table.node.metadata.some((m) => m.type === ArtifactMetadataEntryType.ERROR);
+}
+
+// S10 (task 18.1): the built app the App stacks deploy (R26.1, R26.3). verify builds it before these tests run.
+const FRONTEND_DIST: string = path.resolve(__dirname, "..", "..", "frontend", "dist");
+const CSP_PLACEHOLDER = "{{CONTENT_SECURITY_POLICY}}";
+
+/** Every file under `dir`, relative to it, with `/` separators. */
+function filesUnder(dir: string, prefix = ""): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry: Dirent) => {
+    const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+    return entry.isDirectory() ? filesUnder(path.join(dir, entry.name), rel) : [rel];
+  });
 }
 
 describe.each(STAGE_SETS)("buildApp(%s)", (_label: string, stageList: readonly StageConfig[]) => {
@@ -672,6 +688,98 @@ describe.each(STAGE_SETS)("buildApp(%s)", (_label: string, stageList: readonly S
       );
       for (const r of records) expect(r["HostedZoneId"]).toBe(config.hostedZone.hostedZoneId);
     });
+  });
+
+  describe("S10 R26.1 each App stack deploys the built app from frontend/dist (D22)", () => {
+    type Resource = { Type: string; Properties?: Record<string, unknown> };
+    const appCases = cases.filter(([, e]) => e.kind === "app");
+
+    /** The stack's two BucketDeployments: assets/ is the one with that key prefix, the entry one has none. */
+    function deployments(id: string): { assets: Resource; entry: Resource } {
+      const all = Object.values((artifact(id).template as { Resources?: Record<string, Resource> }).Resources ?? {})
+        .filter((r: Resource) => r.Type === "Custom::CDKBucketDeployment");
+      const assets = all.filter((r: Resource) => r.Properties?.["DestinationBucketKeyPrefix"] === "assets/");
+      const entry = all.filter((r: Resource) => r.Properties?.["DestinationBucketKeyPrefix"] === undefined);
+      if (all.length !== 2 || assets[0] === undefined || entry[0] === undefined) {
+        throw new Error(`expected an assets and an entry deployment in ${id}`);
+      }
+      return { assets: assets[0], entry: entry[0] };
+    }
+
+    /** The files a deployment uploads, base64 by relative path, from the staged `asset.<hash>` directories. */
+    function deployedFiles(deployment: Resource): Record<string, string> {
+      const files: Record<string, string> = {};
+      for (const key of (deployment.Properties?.["SourceObjectKeys"] ?? []) as string[]) {
+        const dir = path.join(assembly.directory, `asset.${key.replace(/\.zip$/, "")}`);
+        for (const rel of filesUnder(dir)) files[rel] = readFileSync(path.join(dir, rel)).toString("base64");
+      }
+      return files;
+    }
+
+    it.each(appCases)("%s's AssetsDeployment uploads exactly frontend/dist/assets/", (_id, e) => {
+      const assetsDir = path.join(FRONTEND_DIST, "assets");
+      const expectedFiles = Object.fromEntries(
+        filesUnder(assetsDir).map((rel: string) => [rel, readFileSync(path.join(assetsDir, rel)).toString("base64")]),
+      );
+      expect(Object.keys(expectedFiles)).not.toEqual([]);
+      expect(deployedFiles(deployments(e.id).assets)).toEqual(expectedFiles);
+    });
+
+    it.each(appCases)("%s's index.html is frontend/dist/index.html with the stage's CSP in place of the placeholder", (_id, e) => {
+      const template = readFileSync(path.join(FRONTEND_DIST, "index.html"), "utf8");
+      const [before, after] = template.split(CSP_PLACEHOLDER);
+      if (before === undefined || after === undefined) throw new Error("frontend/dist/index.html has no placeholder");
+      const encoded = deployedFiles(deployments(e.id).entry)["index.html"] ?? "";
+      const deployed = Buffer.from(encoded, "base64").toString("utf8");
+      expect(deployed.startsWith(before)).toBe(true);
+      expect(deployed.endsWith(after)).toBe(true);
+      const policy = deployed.slice(before.length, deployed.length - after.length);
+      // The API origin is a deploy-time token, which BucketDeployment writes as markers; the rest is the S09 policy.
+      const apiOrigin = /connect-src 'self' (\S+) /.exec(policy)?.[1] ?? "";
+      expect(apiOrigin).toMatch(/<<marker:0xbaba:\d+>>/);
+      expect(policy).toBe(contentSecurityPolicy({ apiOrigin, region: e.env.region }));
+      expect(deployed).not.toContain(CSP_PLACEHOLDER);
+    });
+  });
+});
+
+describe("S10 R26.3 renderIndexHtml renders both built HTML files", () => {
+  const policy = contentSecurityPolicy({
+    apiOrigin: "https://abc123.execute-api.eu-west-2.amazonaws.com",
+    region: "eu-west-2",
+  });
+
+  it.each(["index.html", "app.html"])(
+    "frontend/dist/%s gets the policy as the CSP <meta> right after <meta charset>, and no placeholder",
+    (file: string) => {
+      const html = renderIndexHtml(readFileSync(path.join(FRONTEND_DIST, file), "utf8"), policy);
+      expect(html).not.toContain(CSP_PLACEHOLDER);
+      const csp = /<meta charset="utf-8" \/>\s*<meta http-equiv="Content-Security-Policy" content="([^"]*)" \/>/i;
+      expect(csp.exec(html)?.[1]).toBe(policy);
+      expect(html.match(/http-equiv="Content-Security-Policy"/g)).toHaveLength(1);
+    },
+  );
+});
+
+describe("S10 R26.5 builtSiteDirectory", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "built-site-"));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("throws R5.5's message, naming the missing index.html, when the directory has none", () => {
+    expect(() => builtSiteDirectory(dir)).toThrow("Run npm run build -w frontend first");
+    expect(() => builtSiteDirectory(dir)).toThrow(path.join(dir, "index.html"));
+  });
+
+  it("returns the directory when it holds index.html", () => {
+    writeFileSync(path.join(dir, "index.html"), "<!doctype html>");
+    expect(builtSiteDirectory(dir)).toBe(dir);
   });
 });
 

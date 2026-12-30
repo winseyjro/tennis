@@ -8,11 +8,12 @@
   },
   "workspaces": [
     "backend",
+    "frontend",
     "infrastructure",
     "packages/*"
   ],
   "scripts": {
-    "build": "tsc --noEmit -p backend && tsc --noEmit -p packages/api-contracts && tsc --noEmit -p scripts && tsc --noEmit -p infrastructure",
+    "build": "tsc --noEmit -p backend && tsc --noEmit -p packages/api-contracts && tsc --noEmit -p scripts && tsc --noEmit -p infrastructure && tsc --noEmit -p frontend",
     "test": "jest --selectProjects unit && npm test -w infrastructure",
     "test:unit": "jest --selectProjects unit",
     "test:integration": "jest --selectProjects integration --passWithNoTests",
@@ -29,6 +30,7 @@
     "dependency-cruiser": "18.9.1",
     "eslint": "10.17.0",
     "eslint-plugin-awscdk": "4.4.7",
+    "eslint-plugin-react-hooks": "7.1.1",
     "fast-check": "5.0.1",
     "jest": "30.5.2",
     "ts-jest": "29.4.16",

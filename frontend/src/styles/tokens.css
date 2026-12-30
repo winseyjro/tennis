@@ -1,0 +1,66 @@
+/*
+ * Design tokens (S10 design "Visual design system", R21.1 to R21.4). Colours are Tailwind 4 theme variables, so
+ * `bg-grass`, `text-ink` and `border-control-border` exist; the contrast test (Property 7) parses this file, so the
+ * values here are the source of truth for the ratios.
+ *
+ * `source("..")` limits class scanning to src/: test files name forbidden classes on purpose (the R21.4 detector's
+ * own examples), and scanning them would ship those rules.
+ */
+@import "tailwindcss" source("..");
+
+@theme {
+  --color-canvas: #F7F7F2;
+  --color-surface: #FFFFFF;
+  --color-ink: #0C1B16;
+  --color-ink-muted: #4B5B55;
+  --color-line: #E2E4DC;
+  --color-control-border: #6B7872;
+  --color-grass: #0E5A43;
+  --color-on-grass: #FFFFFF;
+  /* Fills only (heatmap, meter, "new" dot): 1.25:1 on white, so never text, a border or a focus ring (R21.4). */
+  --color-ball: #D7F34A;
+  /* Text on ball fills. Not `ink`, because dark ink on ball is 1.09:1; the same value in both modes. */
+  --color-on-ball: #0C1B16;
+  --color-clay: #B4532A;
+  --color-court-blue: #1F4E99;
+  --color-danger: #B42318;
+
+  /* "Inter Fallback" is Arial resized to Inter's metrics (base.css), so the swap doesn't shift the layout. */
+  --font-sans: "Inter Variable", "Inter Fallback", ui-sans-serif, system-ui, sans-serif;
+
+  /* The scale is Tailwind's 12 to 30 px steps plus the 40 px landing hero. */
+  --text-hero: 2.5rem;
+  --text-hero--line-height: 1.1;
+
+  --radius-control: 10px;
+  --radius-card: 16px;
+
+  --container-content: 60rem;
+
+  /* The one soft shadow, for floating layers (popovers, toasts, dialogs). */
+  --shadow-float: 0 8px 24px -8px rgb(12 27 22 / 0.25);
+
+  --ease-out-state: cubic-bezier(0.2, 0, 0, 1);
+  /* The switch thumb's small overshoot ("ball bounce"). */
+  --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/*
+ * Dark mode ("night session") follows the system setting only: no toggle and no script (R21.2, D15). Overriding the
+ * variables on :root re-themes every utility that reads them. `ball` and `on-ball` keep their light values.
+ */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-canvas: #08110E;
+    --color-surface: #0F1C17;
+    --color-ink: #EAF1EC;
+    --color-ink-muted: #9DB0A7;
+    --color-line: #20332B;
+    --color-control-border: #6E847A;
+    --color-grass: #4ADE9B;
+    --color-on-grass: #06140C;
+    --color-clay: #F08A5D;
+    --color-court-blue: #7AA7F0;
+    --color-danger: #F87171;
+  }
+}

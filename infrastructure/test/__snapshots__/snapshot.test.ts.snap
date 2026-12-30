@@ -1564,7 +1564,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "1ccae82f1991fab2515eb2b79f2e6c1d000a177dac70654929331139f236353d.zip",
+          "S3Key": "2cea38fe973d4903af53c1c4f86f8dbc005cee65c30c3662ca44a248a4f47e85.zip",
         },
         "Environment": {
           "Variables": {
@@ -1811,6 +1811,75 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
       },
       "Type": "AWS::ApiGatewayV2::Authorizer",
     },
+    "PreferencesApiGETcourts0EAB2284": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "PreferencesApiCognitoE33EA688",
+        },
+        "RouteKey": "GET /courts",
+        "Target": {
+          "Fn::Join": [
+            "",
+            [
+              "integrations/",
+              {
+                "Ref": "PreferencesApiGETcourtsListCourtsE0A75568",
+              },
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::ApiGatewayV2::Route",
+    },
+    "PreferencesApiGETcourtsListCourtsE0A75568": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationUri": {
+          "Fn::GetAtt": [
+            "PreferencesApiListCourtsFunction92FCEE66",
+            "Arn",
+          ],
+        },
+        "PayloadFormatVersion": "2.0",
+      },
+      "Type": "AWS::ApiGatewayV2::Integration",
+    },
+    "PreferencesApiGETcourtsListCourtsPermissionC6335647": {
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "PreferencesApiListCourtsFunction92FCEE66",
+            "Arn",
+          ],
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceArn": {
+          "Fn::Join": [
+            "",
+            [
+              "arn:",
+              {
+                "Ref": "AWS::Partition",
+              },
+              ":execute-api:eu-west-2:711801599713:",
+              {
+                "Ref": "PreferencesApi76527AEA",
+              },
+              "/*/GET/courts",
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::Lambda::Permission",
+    },
     "PreferencesApiGETmenotificationsAA0BCEC6": {
       "Properties": {
         "ApiId": {
@@ -1960,7 +2029,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "16677136ccfd28c8d55db8ccf287c45a8b7104595ee2c54977df83b8def7c85a.zip",
+          "S3Key": "ae223a567967ac58e753a7ceb81b6a19297e37a901c6dc53cc069f57b336d0d5.zip",
         },
         "Environment": {
           "Variables": {
@@ -2073,6 +2142,112 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
       "Type": "AWS::Logs::LogGroup",
       "UpdateReplacePolicy": "Delete",
     },
+    "PreferencesApiListCourtsFunction92FCEE66": {
+      "DependsOn": [
+        "PreferencesApiListCourtsFunctionServiceRoleDefaultPolicy19B7B6B2",
+        "PreferencesApiListCourtsFunctionServiceRoleA9EA6ACA",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "827c944502768c89d2f82a365cf5fec0d9f60cb6c6cc5c1e70a07e6182b96c9c.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "NODE_OPTIONS": "--enable-source-maps",
+            "POWERTOOLS_SERVICE_NAME": "ListCourts",
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "PreferencesApiListCourtsLogs87F2307B",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "PreferencesApiListCourtsFunctionServiceRoleA9EA6ACA",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 10,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "PreferencesApiListCourtsFunctionServiceRoleA9EA6ACA": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "PreferencesApiListCourtsFunctionServiceRoleDefaultPolicy19B7B6B2": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "PreferencesApiListCourtsFunctionServiceRoleDefaultPolicy19B7B6B2",
+        "Roles": [
+          {
+            "Ref": "PreferencesApiListCourtsFunctionServiceRoleA9EA6ACA",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "PreferencesApiListCourtsLogs87F2307B": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
     "PreferencesApiListNotificationsFunctionFB7340B8": {
       "DependsOn": [
         "PreferencesApiListNotificationsFunctionServiceRoleDefaultPolicy2B2B3499",
@@ -2084,7 +2259,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "88e3db13b7f205ce7c16d4fd4d19632d3bb1534e205a38105f79fc8dcaac410e.zip",
+          "S3Key": "e8ad4968e06c99816f05eb7fe7329c3eeb14f4d50f7de4ddfe8526d9f8f63552.zip",
         },
         "Environment": {
           "Variables": {
@@ -2277,7 +2452,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "4eb0901737fa812c577a4eff1593fa54cda87939101809af7c5de57cc6de267a.zip",
+          "S3Key": "d4c3fb13860e91d7291314dcc69615864f3b708ef0a1f31fe5faac6c519753a4.zip",
         },
         "Environment": {
           "Variables": {
@@ -2409,7 +2584,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
           "cdk-hnb659fds-assets-711801599713-eu-west-2",
         ],
         "SourceObjectKeys": [
-          "d89671e3f2c884752db42858862d307b966468fd495767993488f8837ab8dc01.zip",
+          "eb39d2f48e18850b4360a20f3fcde0917f87f24f0cc9add87f255088b177a669.zip",
         ],
         "SystemMetadata": {
           "cache-control": "public, max-age=31536000, immutable",
@@ -2689,8 +2864,10 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
           "Ref": "WebHostingDistributionD99A5BE6",
         },
         "DistributionPaths": [
-          "/index.html",
+          "/app.html",
           "/config.json",
+          "/index.html",
+          "/robots.txt",
         ],
         "OutputObjectKeys": true,
         "Prune": false,
@@ -2703,8 +2880,18 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         "SourceBucketNames": [
           "cdk-hnb659fds-assets-711801599713-eu-west-2",
           "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "cdk-hnb659fds-assets-711801599713-eu-west-2",
         ],
         "SourceMarkers": [
+          {
+            "<<marker:0xbaba:0>>": {
+              "Fn::GetAtt": [
+                "PreferencesApi76527AEA",
+                "ApiEndpoint",
+              ],
+            },
+          },
           {
             "<<marker:0xbaba:0>>": {
               "Fn::GetAtt": [
@@ -2738,13 +2925,16 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "SourceMarkersConfig": [
           {},
+          {},
           {
             "jsonEscape": true,
           },
         ],
         "SourceObjectKeys": [
-          "7335d86aac6ac7799b918b233f19d631b5c0a0938a137499c364d8e1a3af569b.zip",
+          "57b9d5b83b5bb07ba38d605a2e7411f991cb998ae404c9e256d500975926cdd1.zip",
+          "eabb97079a020f5e8f11de4b05d6962d364dbbc4ebf0411f5ef42e2076a4c3f0.zip",
           "020d9c6b764954493ba6d642ab960cc9eea081e95717e2d383954170786122ab.zip",
+          "c9196f6020c615e7931e1084ae78dee3d55a06c3ac7bba6f5950662be561e54e.zip",
         ],
         "SystemMetadata": {
           "cache-control": "no-cache",
@@ -2786,16 +2976,38 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         "AutoPublish": true,
         "FunctionCode": "var CANONICAL_HOST = "dev.courtping.net";
 var REDIRECT_HOSTS = [];
+var ROUTES = {"/":"/index.html","/account":"/app.html","/alerts":"/app.html","/confirm":"/app.html","/forgot-password":"/app.html","/history":"/app.html","/home":"/app.html","/reset-password":"/app.html","/setup":"/app.html","/sign-in":"/app.html","/sign-up":"/app.html"};
+var NOT_FOUND = "<!doctype html>\\n<html lang=\\"en-GB\\">\\n<head>\\n<meta charset=\\"utf-8\\">\\n<meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\">\\n<title>Page not found</title>\\n</head>\\n<body>\\n<h1>Page not found</h1>\\n<p>There's no page at this address.</p>\\n<p><a href=\\"/\\">Go to the home page</a></p>\\n</body>\\n</html>\\n";
+function known(path) { return Object.prototype.hasOwnProperty.call(ROUTES, path); }
+function redirect(target) {
+  return { statusCode: 301, statusDescription: 'Moved Permanently',
+    headers: { location: { value: 'https://' + CANONICAL_HOST + target } } };
+}
+function query(querystring) {
+  var parts = [];
+  var names = Object.keys(querystring || {});
+  for (var i = 0; i < names.length; i++) {
+    var entry = querystring[names[i]];
+    var values = entry.multiValue ? entry.multiValue : [entry];
+    for (var j = 0; j < values.length; j++) parts.push(names[i] + '=' + values[j].value);
+  }
+  return parts.length ? '?' + parts.join('&') : '';
+}
 function handler(event) {
   var request = event.request;
+  var uri = request.uri;
   var host = request.headers.host ? request.headers.host.value.toLowerCase() : '';
-  if (REDIRECT_HOSTS.indexOf(host) !== -1) {
-    return { statusCode: 301, statusDescription: 'Moved Permanently',
-      headers: { location: { value: 'https://' + CANONICAL_HOST + request.uri } } };
+  if (REDIRECT_HOSTS.indexOf(host) !== -1) return redirect(uri);
+  if (uri.substring(uri.lastIndexOf('/') + 1).indexOf('.') !== -1) return request;
+  if (known(uri)) {
+    request.uri = ROUTES[uri];
+    return request;
   }
-  var last = request.uri.substring(request.uri.lastIndexOf('/') + 1);
-  if (last.indexOf('.') === -1) request.uri = '/index.html';
-  return request;
+  var path = uri.toLowerCase().replace(/\\/+$/, '') || '/';
+  if (known(path)) return redirect(path + query(request.querystring));
+  return { statusCode: 404, statusDescription: 'Not Found',
+    headers: { 'content-type': { value: 'text/html; charset=utf-8' }, 'cache-control': { value: 'no-cache' } },
+    body: { encoding: 'text', data: NOT_FOUND } };
 }",
         "FunctionConfig": {
           "Comment": "eu-west-2TennisDevAppWebHostingRouting0DD6ED8F",
@@ -5081,7 +5293,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "1ccae82f1991fab2515eb2b79f2e6c1d000a177dac70654929331139f236353d.zip",
+          "S3Key": "2cea38fe973d4903af53c1c4f86f8dbc005cee65c30c3662ca44a248a4f47e85.zip",
         },
         "Environment": {
           "Variables": {
@@ -5327,6 +5539,75 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
       },
       "Type": "AWS::ApiGatewayV2::Authorizer",
     },
+    "PreferencesApiGETcourts0EAB2284": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "AuthorizationType": "JWT",
+        "AuthorizerId": {
+          "Ref": "PreferencesApiCognitoE33EA688",
+        },
+        "RouteKey": "GET /courts",
+        "Target": {
+          "Fn::Join": [
+            "",
+            [
+              "integrations/",
+              {
+                "Ref": "PreferencesApiGETcourtsListCourtsE0A75568",
+              },
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::ApiGatewayV2::Route",
+    },
+    "PreferencesApiGETcourtsListCourtsE0A75568": {
+      "Properties": {
+        "ApiId": {
+          "Ref": "PreferencesApi76527AEA",
+        },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationUri": {
+          "Fn::GetAtt": [
+            "PreferencesApiListCourtsFunction92FCEE66",
+            "Arn",
+          ],
+        },
+        "PayloadFormatVersion": "2.0",
+      },
+      "Type": "AWS::ApiGatewayV2::Integration",
+    },
+    "PreferencesApiGETcourtsListCourtsPermissionC6335647": {
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "PreferencesApiListCourtsFunction92FCEE66",
+            "Arn",
+          ],
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceArn": {
+          "Fn::Join": [
+            "",
+            [
+              "arn:",
+              {
+                "Ref": "AWS::Partition",
+              },
+              ":execute-api:eu-west-2:711801599713:",
+              {
+                "Ref": "PreferencesApi76527AEA",
+              },
+              "/*/GET/courts",
+            ],
+          ],
+        },
+      },
+      "Type": "AWS::Lambda::Permission",
+    },
     "PreferencesApiGETmenotificationsAA0BCEC6": {
       "Properties": {
         "ApiId": {
@@ -5476,7 +5757,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "16677136ccfd28c8d55db8ccf287c45a8b7104595ee2c54977df83b8def7c85a.zip",
+          "S3Key": "ae223a567967ac58e753a7ceb81b6a19297e37a901c6dc53cc069f57b336d0d5.zip",
         },
         "Environment": {
           "Variables": {
@@ -5589,6 +5870,112 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
       "Type": "AWS::Logs::LogGroup",
       "UpdateReplacePolicy": "Delete",
     },
+    "PreferencesApiListCourtsFunction92FCEE66": {
+      "DependsOn": [
+        "PreferencesApiListCourtsFunctionServiceRoleDefaultPolicy19B7B6B2",
+        "PreferencesApiListCourtsFunctionServiceRoleA9EA6ACA",
+      ],
+      "Properties": {
+        "Architectures": [
+          "arm64",
+        ],
+        "Code": {
+          "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "S3Key": "827c944502768c89d2f82a365cf5fec0d9f60cb6c6cc5c1e70a07e6182b96c9c.zip",
+        },
+        "Environment": {
+          "Variables": {
+            "NODE_OPTIONS": "--enable-source-maps",
+            "POWERTOOLS_SERVICE_NAME": "ListCourts",
+          },
+        },
+        "Handler": "index.handler",
+        "LoggingConfig": {
+          "ApplicationLogLevel": "INFO",
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "PreferencesApiListCourtsLogs87F2307B",
+          },
+          "SystemLogLevel": "WARN",
+        },
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "PreferencesApiListCourtsFunctionServiceRoleA9EA6ACA",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs26.x",
+        "Timeout": 10,
+        "TracingConfig": {
+          "Mode": "Active",
+        },
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "PreferencesApiListCourtsFunctionServiceRoleA9EA6ACA": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "PreferencesApiListCourtsFunctionServiceRoleDefaultPolicy19B7B6B2": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "xray:PutTelemetryRecords",
+                "xray:PutTraceSegments",
+              ],
+              "Effect": "Allow",
+              "Resource": "*",
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "PreferencesApiListCourtsFunctionServiceRoleDefaultPolicy19B7B6B2",
+        "Roles": [
+          {
+            "Ref": "PreferencesApiListCourtsFunctionServiceRoleA9EA6ACA",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "PreferencesApiListCourtsLogs87F2307B": {
+      "DeletionPolicy": "Delete",
+      "Properties": {
+        "RetentionInDays": 30,
+      },
+      "Type": "AWS::Logs::LogGroup",
+      "UpdateReplacePolicy": "Delete",
+    },
     "PreferencesApiListNotificationsFunctionFB7340B8": {
       "DependsOn": [
         "PreferencesApiListNotificationsFunctionServiceRoleDefaultPolicy2B2B3499",
@@ -5600,7 +5987,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "88e3db13b7f205ce7c16d4fd4d19632d3bb1534e205a38105f79fc8dcaac410e.zip",
+          "S3Key": "e8ad4968e06c99816f05eb7fe7329c3eeb14f4d50f7de4ddfe8526d9f8f63552.zip",
         },
         "Environment": {
           "Variables": {
@@ -5793,7 +6180,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "4eb0901737fa812c577a4eff1593fa54cda87939101809af7c5de57cc6de267a.zip",
+          "S3Key": "d4c3fb13860e91d7291314dcc69615864f3b708ef0a1f31fe5faac6c519753a4.zip",
         },
         "Environment": {
           "Variables": {
@@ -5925,7 +6312,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
           "cdk-hnb659fds-assets-711801599713-eu-west-2",
         ],
         "SourceObjectKeys": [
-          "d89671e3f2c884752db42858862d307b966468fd495767993488f8837ab8dc01.zip",
+          "eb39d2f48e18850b4360a20f3fcde0917f87f24f0cc9add87f255088b177a669.zip",
         ],
         "SystemMetadata": {
           "cache-control": "public, max-age=31536000, immutable",
@@ -6206,8 +6593,10 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
           "Ref": "WebHostingDistributionD99A5BE6",
         },
         "DistributionPaths": [
-          "/index.html",
+          "/app.html",
           "/config.json",
+          "/index.html",
+          "/robots.txt",
         ],
         "OutputObjectKeys": true,
         "Prune": false,
@@ -6220,8 +6609,18 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         "SourceBucketNames": [
           "cdk-hnb659fds-assets-711801599713-eu-west-2",
           "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "cdk-hnb659fds-assets-711801599713-eu-west-2",
+          "cdk-hnb659fds-assets-711801599713-eu-west-2",
         ],
         "SourceMarkers": [
+          {
+            "<<marker:0xbaba:0>>": {
+              "Fn::GetAtt": [
+                "PreferencesApi76527AEA",
+                "ApiEndpoint",
+              ],
+            },
+          },
           {
             "<<marker:0xbaba:0>>": {
               "Fn::GetAtt": [
@@ -6255,13 +6654,16 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "SourceMarkersConfig": [
           {},
+          {},
           {
             "jsonEscape": true,
           },
         ],
         "SourceObjectKeys": [
-          "7335d86aac6ac7799b918b233f19d631b5c0a0938a137499c364d8e1a3af569b.zip",
+          "57b9d5b83b5bb07ba38d605a2e7411f991cb998ae404c9e256d500975926cdd1.zip",
+          "eabb97079a020f5e8f11de4b05d6962d364dbbc4ebf0411f5ef42e2076a4c3f0.zip",
           "020d9c6b764954493ba6d642ab960cc9eea081e95717e2d383954170786122ab.zip",
+          "47fa9c58522e01314102eca82863aa2de6f3f9f6afb8ca10689acb3ff66cbd47.zip",
         ],
         "SystemMetadata": {
           "cache-control": "no-cache",
@@ -6303,16 +6705,38 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         "AutoPublish": true,
         "FunctionCode": "var CANONICAL_HOST = "courtping.net";
 var REDIRECT_HOSTS = ["www.courtping.net"];
+var ROUTES = {"/":"/index.html","/account":"/app.html","/alerts":"/app.html","/confirm":"/app.html","/forgot-password":"/app.html","/history":"/app.html","/home":"/app.html","/reset-password":"/app.html","/setup":"/app.html","/sign-in":"/app.html","/sign-up":"/app.html"};
+var NOT_FOUND = "<!doctype html>\\n<html lang=\\"en-GB\\">\\n<head>\\n<meta charset=\\"utf-8\\">\\n<meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\">\\n<title>Page not found</title>\\n</head>\\n<body>\\n<h1>Page not found</h1>\\n<p>There's no page at this address.</p>\\n<p><a href=\\"/\\">Go to the home page</a></p>\\n</body>\\n</html>\\n";
+function known(path) { return Object.prototype.hasOwnProperty.call(ROUTES, path); }
+function redirect(target) {
+  return { statusCode: 301, statusDescription: 'Moved Permanently',
+    headers: { location: { value: 'https://' + CANONICAL_HOST + target } } };
+}
+function query(querystring) {
+  var parts = [];
+  var names = Object.keys(querystring || {});
+  for (var i = 0; i < names.length; i++) {
+    var entry = querystring[names[i]];
+    var values = entry.multiValue ? entry.multiValue : [entry];
+    for (var j = 0; j < values.length; j++) parts.push(names[i] + '=' + values[j].value);
+  }
+  return parts.length ? '?' + parts.join('&') : '';
+}
 function handler(event) {
   var request = event.request;
+  var uri = request.uri;
   var host = request.headers.host ? request.headers.host.value.toLowerCase() : '';
-  if (REDIRECT_HOSTS.indexOf(host) !== -1) {
-    return { statusCode: 301, statusDescription: 'Moved Permanently',
-      headers: { location: { value: 'https://' + CANONICAL_HOST + request.uri } } };
+  if (REDIRECT_HOSTS.indexOf(host) !== -1) return redirect(uri);
+  if (uri.substring(uri.lastIndexOf('/') + 1).indexOf('.') !== -1) return request;
+  if (known(uri)) {
+    request.uri = ROUTES[uri];
+    return request;
   }
-  var last = request.uri.substring(request.uri.lastIndexOf('/') + 1);
-  if (last.indexOf('.') === -1) request.uri = '/index.html';
-  return request;
+  var path = uri.toLowerCase().replace(/\\/+$/, '') || '/';
+  if (known(path)) return redirect(path + query(request.querystring));
+  return { statusCode: 404, statusDescription: 'Not Found',
+    headers: { 'content-type': { value: 'text/html; charset=utf-8' }, 'cache-control': { value: 'no-cache' } },
+    body: { encoding: 'text', data: NOT_FOUND } };
 }",
         "FunctionConfig": {
           "Comment": "eu-west-2TennisProdAppWebHostingRoutingD620C9EA",

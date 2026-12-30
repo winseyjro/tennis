@@ -98,8 +98,8 @@ const courtDayArb: fc.Arbitrary<CourtDay> = fc
 const detector: SlotChangeDetector = new SlotChangeDetector();
 
 describe("Property 8 / R10.1–R10.4, R10.7 change detection writes the changes and closes exactly the vanished open slots", () => {
-  it("R10.1 toWrite is the S02 rule: fetched slots that are new or changed, as the fetched instances, in fetched order", () => {
-    fc.assert(
+  it("R10.1 toWrite is the S02 rule: fetched slots that are new or changed, as the fetched instances, in fetched order", async () => {
+    await fc.assert(
       fc.property(courtDayArb, ({ stored, fetched }: CourtDay): void => {
         const { toWrite } = detector.diff(stored, fetched);
         // Indices into `fetched` cover identity, no repeats and order in one assertion.
@@ -111,8 +111,8 @@ describe("Property 8 / R10.1–R10.4, R10.7 change detection writes the changes 
     );
   });
 
-  it("R10.2/R10.3 toClose is the stored open slots not fetched, as the stored instances, in stored order", () => {
-    fc.assert(
+  it("R10.2/R10.3 toClose is the stored open slots not fetched, as the stored instances, in stored order", async () => {
+    await fc.assert(
       fc.property(courtDayArb, ({ stored, fetched }: CourtDay): void => {
         const { toClose } = detector.diff(stored, fetched);
         // Indices into `stored`: S05 closes the stored instances, so identity matters, not just equal values.
@@ -124,8 +124,8 @@ describe("Property 8 / R10.1–R10.4, R10.7 change detection writes the changes 
     );
   });
 
-  it("R10.4 no SlotId is in both toWrite and toClose", () => {
-    fc.assert(
+  it("R10.4 no SlotId is in both toWrite and toClose", async () => {
+    await fc.assert(
       fc.property(courtDayArb, ({ stored, fetched }: CourtDay): void => {
         const { toWrite, toClose } = detector.diff(stored, fetched);
         const written: string[] = toWrite.map((slot: CourtSlot): string => slot.id.startTime);
@@ -136,8 +136,8 @@ describe("Property 8 / R10.1–R10.4, R10.7 change detection writes the changes 
     );
   });
 
-  it("R10.7 applying toWrite and toClose, then diffing again with the same fetched slots, gives two empty lists", () => {
-    fc.assert(
+  it("R10.7 applying toWrite and toClose, then diffing again with the same fetched slots, gives two empty lists", async () => {
+    await fc.assert(
       fc.property(courtDayArb, ({ stored, fetched }: CourtDay): void => {
         const { toWrite, toClose } = detector.diff(stored, fetched);
         const again = detector.diff(applyDiff(stored, toWrite, toClose), fetched);
@@ -150,8 +150,8 @@ describe("Property 8 / R10.1–R10.4, R10.7 change detection writes the changes 
 });
 
 describe("Property 8 / R10.5 a repeated stored SlotId is rejected", () => {
-  it("throws a ValidationError naming the SlotId, wherever the repeat sits and whatever its state", () => {
-    fc.assert(
+  it("throws a ValidationError naming the SlotId, wherever the repeat sits and whatever its state", async () => {
+    await fc.assert(
       fc.property(
         courtDayArb.filter((day: CourtDay): boolean => day.stored.length > 0),
         fc.nat(),

@@ -95,8 +95,8 @@ function view(notification: Notification): Record<string, unknown> {
 }
 
 describe("Feature: 04-persistence-adapters, Property 1: Items round trip through their mappers (notifications)", () => {
-  it("R11.2 toItem gives an item that passes NotificationHistoryItem with the §3.4 attributes", () => {
-    fc.assert(
+  it("R11.2 toItem gives an item that passes NotificationHistoryItem with the §3.4 attributes", async () => {
+    await fc.assert(
       fc.property(rawNotificationArb, (raw: RawNotification) => {
         const item: NotificationHistoryItem = toItem(notificationOf(raw));
         expect(NotificationHistoryItem.safeParse(item).success).toBe(true);
@@ -115,8 +115,8 @@ describe("Feature: 04-persistence-adapters, Property 1: Items round trip through
     );
   });
 
-  it("R11.2 / R11.3 toDomain(toItem(n)) equals n in every observable field", () => {
-    fc.assert(
+  it("R11.2 / R11.3 toDomain(toItem(n)) equals n in every observable field", async () => {
+    await fc.assert(
       fc.property(rawNotificationArb, (raw: RawNotification) => {
         const notification: Notification = notificationOf(raw);
         const read: Notification = toDomain(toItem(notification));

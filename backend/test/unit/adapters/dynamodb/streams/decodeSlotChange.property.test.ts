@@ -96,8 +96,8 @@ const removeImageArb = (id: SlotId): fc.Arbitrary<RemoveImage> =>
   );
 
 describe("Property 3 / R9.2–R9.7 stream decoding agrees with the mapper and detects openings exactly", () => {
-  it("INSERT and MODIFY records built from toItem decode to the same slots, opening exactly when after opens", () => {
-    fc.assert(
+  it("INSERT and MODIFY records built from toItem decode to the same slots, opening exactly when after opens", async () => {
+    await fc.assert(
       fc.property(changeArb, ({ before, after }: Change): void => {
         const record: DynamoDBRecord = buildRecord(before === undefined ? "INSERT" : "MODIFY", after.slot.id, {
           newImage: imageOf(after),
@@ -121,11 +121,11 @@ describe("Property 3 / R9.2–R9.7 stream decoding agrees with the mapper and de
     );
   });
 
-  it("REMOVE records decode to null whatever images they carry", () => {
+  it("REMOVE records decode to null whatever images they carry", async () => {
     const removeArb = slotIdArb.chain((id: SlotId) =>
       fc.record({ id: fc.constant(id), oldImage: removeImageArb(id), newImage: removeImageArb(id) }),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(
         removeArb,
         ({ id, oldImage, newImage }: { id: SlotId; oldImage: RemoveImage; newImage: RemoveImage }): void => {

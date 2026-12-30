@@ -59,9 +59,21 @@ export const steps: readonly VerifyStep[] = [
   // `build` is the per-workspace `tsc --noEmit` list (D22), so the two can't drift apart.
   { name: "typecheck", command: "npm", args: ["run", "build"] },
   { name: "lint", command: "npx", args: ["eslint", "."] },
-  { name: "layer-rules", command: "npx", args: ["depcruise", "backend/src", "--config", ".dependency-cruiser.cjs"] },
-  // --coverage enforces the domain coverage threshold in jest.config.mjs (S03 D23).
-  { name: "unit", command: "npx", args: ["jest", "--selectProjects", "unit", "--coverage"] },
+  // One run over both trees: the root config holds the backend and the frontend rule sets (S10 R5.3).
+  {
+    name: "layer-rules",
+    command: "npx",
+    args: ["depcruise", "backend/src", "frontend/src", "--config", ".dependency-cruiser.cjs"],
+  },
+  // --coverage enforces the coverage thresholds in jest.config.mjs (S03 D23, S10 R4.6) across both projects.
+  { name: "unit", command: "npx", args: ["jest", "--selectProjects", "unit", "frontend", "--coverage"] },
+  // Before infrastructure-tests and synth, which package frontend/dist (S10 R5.4). The tests of what the build wrote
+  // run straight after it, against this build rather than a stale one (S10 R30, your decision in task 15.1).
+  {
+    name: "frontend-build",
+    command: "sh",
+    args: ["-c", "npm run build -w frontend && npx jest --selectProjects frontend-build"],
+  },
   {
     name: "integration",
     command: "npx",
@@ -77,7 +89,9 @@ export const steps: readonly VerifyStep[] = [
     args: ["exec", "-w", "infrastructure", "--", "cdk", "synth", "--strict", "--quiet"],
     env: CREDENTIAL_FREE_ENV,
   },
-  { name: "audit", command: "npm", args: ["audit", "--audit-level=high"] },
+  // `npm audit --audit-level=high` through a wrapper that allows the reviewed exceptions listed in scripts/audit.ts
+  // and nothing else (S10 design "Audit exception").
+  { name: "audit", command: "npx", args: ["tsx", "scripts/audit.ts"] },
 ];
 
 function stepEnv(overrides: VerifyStep["env"]): NodeJS.ProcessEnv {

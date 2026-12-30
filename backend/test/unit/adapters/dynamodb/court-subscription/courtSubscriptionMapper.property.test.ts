@@ -43,8 +43,8 @@ function rowOf(parts: RowParts): { key: CourtDayHour; userId: UserId } {
 }
 
 describe("Property 1: Items round trip through their mappers (CourtSubscription)", () => {
-  it("R9.2 toItem writes exactly { courtDayHour, userId } and the item passes CourtSubscriptionItem", () => {
-    fc.assert(
+  it("R9.2 toItem writes exactly { courtDayHour, userId } and the item passes CourtSubscriptionItem", async () => {
+    await fc.assert(
       fc.property(rowPartsArb, (parts: RowParts) => {
         const { key, userId } = rowOf(parts);
         const item: CourtSubscriptionItem = toItem(key, userId);
@@ -59,8 +59,8 @@ describe("Property 1: Items round trip through their mappers (CourtSubscription)
     );
   });
 
-  it("R9.2 toDomain(toItem(key, userId)) gives the same key and user", () => {
-    fc.assert(
+  it("R9.2 toDomain(toItem(key, userId)) gives the same key and user", async () => {
+    await fc.assert(
       fc.property(rowPartsArb, (parts: RowParts) => {
         const { key, userId } = rowOf(parts);
         const row: { key: CourtDayHour; userId: UserId } = toDomain(toItem(key, userId));

@@ -77,8 +77,8 @@ const listAndRepeatsArb: fc.Arbitrary<{ list: string[]; argument: string[] }> = 
 );
 
 describe("Feature: 03-domain-model, Property 9: Notification dedupe ignores order and repeats", () => {
-  it("R11.2 create holds the distinct slot IDs sorted by their strings, with slotCount their number", () => {
-    fc.assert(
+  it("R11.2 create holds the distinct slot IDs sorted by their strings, with slotCount their number", async () => {
+    await fc.assert(
       fc.property(distinctSlotsArb, (list: string[]) => {
         const notification: Notification = notificationOf(list);
         const expected: string[] = [...list].sort(codeUnitOrder);
@@ -89,8 +89,8 @@ describe("Feature: 03-domain-model, Property 9: Notification dedupe ignores orde
     );
   });
 
-  it("R11.3 coversSameSlotsAs is true for any permutation of the list with repeats added", () => {
-    fc.assert(
+  it("R11.3 coversSameSlotsAs is true for any permutation of the list with repeats added", async () => {
+    await fc.assert(
       fc.property(listAndRepeatsArb, ({ list, argument }: { list: string[]; argument: string[] }) => {
         expect(notificationOf(list).coversSameSlotsAs(slotIdsOf(argument))).toBe(true);
       }),
@@ -98,9 +98,9 @@ describe("Feature: 03-domain-model, Property 9: Notification dedupe ignores orde
     );
   });
 
-  it("R11.4 adding one slot not in the list makes coversSameSlotsAs false", () => {
+  it("R11.4 adding one slot not in the list makes coversSameSlotsAs false", async () => {
     const arb = fc.tuple(listAndRepeatsArb, slotStringArb).filter(([{ list }, extra]) => !list.includes(extra));
-    fc.assert(
+    await fc.assert(
       fc.property(arb, ([{ list, argument }, extra]: [{ list: string[]; argument: string[] }, string]) => {
         expect(notificationOf(list).coversSameSlotsAs(slotIdsOf([...argument, extra]))).toBe(false);
       }),
@@ -108,11 +108,11 @@ describe("Feature: 03-domain-model, Property 9: Notification dedupe ignores orde
     );
   });
 
-  it("R11.4 removing one slot (every copy of it) makes coversSameSlotsAs false", () => {
+  it("R11.4 removing one slot (every copy of it) makes coversSameSlotsAs false", async () => {
     const arb = listAndRepeatsArb.chain(({ list, argument }: { list: string[]; argument: string[] }) =>
       fc.constantFrom(...list).map((removed: string) => ({ list, argument, removed })),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(arb, ({ list, argument, removed }: { list: string[]; argument: string[]; removed: string }) => {
         // Repeats of the removed slot must go too, or the argument would still hold it.
         const without: string[] = argument.filter((raw: string) => raw !== removed);
@@ -122,7 +122,7 @@ describe("Feature: 03-domain-model, Property 9: Notification dedupe ignores orde
     );
   });
 
-  it("R11.3 coversSameSlotsAs agrees with set equality of the strings for any argument", () => {
+  it("R11.3 coversSameSlotsAs agrees with set equality of the strings for any argument", async () => {
     // Argument members are drawn mostly from the list and sometimes from the pools, so equal, subset, superset and
     // disjoint sets all come up.
     const arb = distinctSlotsArb.chain((list: string[]) =>
@@ -134,7 +134,7 @@ describe("Feature: 03-domain-model, Property 9: Notification dedupe ignores orde
         ),
       ),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(arb, ([list, argument]: [string[], string[]]) => {
         expect(notificationOf(list).coversSameSlotsAs(slotIdsOf(argument))).toBe(sameSet(list, argument));
       }),

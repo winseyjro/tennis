@@ -13,6 +13,8 @@
 > §6.3, §7), so deployed code also calls AP-09 to AP-13. S06 (`06-matching-and-notification`) wired the stream
 > handler's subscriber lookup and the notifier (§5.1, §6.1, §7), and added the SQS and SES adapters, the send pacing
 > and the Better rule for entries that can't be booked yet (§8), so deployed code now calls every access pattern.
+> S10 (`10-frontend-app`) added the `GET /courts` route, which reads no table (§7), and the `frontend/` workspace
+> (§8), whose architecture is in [`FRONTEND.md`](./FRONTEND.md).
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where) and
 > [`DATA_MODEL.md`](./DATA_MODEL.md) (tables and access patterns `AP-01`…`AP-13`).
@@ -818,6 +820,7 @@ export function createWorkerHandler(deps: WorkerHandlerDeps): WorkerHandler { //
 | get-preferences | `entrypoints/api/get-preferences.ts` | HTTP API, `GET /me/preferences` | Powertools HTTP `Router` with one route (S07) |
 | put-preferences | `entrypoints/api/put-preferences.ts` | HTTP API, `PUT /me/preferences` | One-route Router; the body is checked with `PreferencesBody.safeParse`, not the Router's `validation` option (S07) |
 | list-notifications | `entrypoints/api/list-notifications.ts` | HTTP API, `GET /me/notifications` | One-route Router; the cursor is read from `event.queryStringParameters` (S07) |
+| list-courts | `entrypoints/api/list-courts.ts` | HTTP API, `GET /courts` | One-route Router; the catalogue and caps for the SPA, with no table read (S10, "Courts route" below) |
 
 Each Lambda has two files in its folder:
 - **The entry file** (`<name>.ts`, the path in the table and the `TennisFunction` entry) is wiring only: it imports its
@@ -827,9 +830,12 @@ Each Lambda has two files in its folder:
   `export const handler = create<Name>Handler({ <use case>: build<UseCase>(), logger })`. The worker also passes
   `clock: workerClock`, imported from the same composition module (§6.4), because its factory can't import the
   `systemClock` adapter. Composition runs at import, once per cold start, so a missing environment variable fails the
-  first invocation with its name. The three API entries annotate their handler as `ApiHandler`. That type is declared
-  in `createGetPreferencesHandler.ts` and re-exported by the put and list factories, so each entry imports it from its
-  own factory and the "only its factory, its builder and the logger" rule holds for all three.
+  first invocation with its name. The four API entries annotate their handler as `ApiHandler`. That type is declared
+  in `createGetPreferencesHandler.ts` and re-exported by the put, list-notifications and list-courts factories, so
+  each entry imports it from its own factory and the "only its factory, its builder and the logger" rule holds for
+  all four. list-courts spreads its builder's result instead of naming one use case:
+  `createListCourtsHandler({ ...buildListCourts(), logger })`, because the builder also hands over Better's
+  `bookingUrlTemplate` (S10).
 - **The factory** (`create<Name>Handler.ts`) takes its dependencies (the use case as `Pick<UseCase, "execute">`;
   for the stream handler and subscription-sync also the stream decoder; for the worker also a `Clock`) and a
   `LogSink`, and returns the handler. It holds the event parsing, logging and batch handling. Tests import the factory
@@ -839,7 +845,8 @@ Each Lambda has two files in its folder:
 
 A source-scan test in `backend/test/unit/architecture/entrypoint-layout.test.ts` enforces this layout. It also fixes
 each folder's file list: `entrypoints/engine/` holds exactly its five entries and their five factories (the notifier's
-pair joined in S06), and `entrypoints/api/` exactly the three entries, their three factories and `mappers.ts`. Code the
+pair joined in S06), and `entrypoints/api/` exactly the four entries, their four factories and `mappers.ts` (S10 added
+list-courts and `createListCourtsHandler`). Code the
 API factories share therefore goes into `mappers.ts` or `entrypoints/shared/`, never a new file next to them.
 
 **Queue message contracts live next to their ports.** A queue message's Zod schema and inferred type are exported
@@ -981,7 +988,8 @@ still gives event parsing and Web `Response` handling (S07 D8). The design choic
   client in the 400 body and never to the log (S07 D12).
 - **Private helpers.** `routeKeyOf` (the HTTP API route key, as the access log names it), `failureResponse` (the
   response and log line for a thrown error) and `describeError` (name, message and stack of anything thrown) are
-  private copies in each of the three factories. A change to the error log shape has to be made in all three.
+  private copies in each of the four factories (S10's list-courts factory has its own). A change to the error log
+  shape has to be made in all four.
 
 What each route handler does, in order:
 1. `identityFrom(reqCtx.event)`; on failure, 401 with the reason.
@@ -1010,6 +1018,8 @@ What each route handler does, in order:
   one `<path>: unknown field` detail per key, with the key as the path's last part (`email: unknown field`,
   `dayTimeWindows.0.x: unknown field`): each unknown key is a separate field the client must remove. An empty path is
   named `body` (`body: Invalid input: expected object, received array`), as `itemErrors.ts` names it `item`.
+- `toCourtsResponse(list, bookingUrlTemplate)` (S10) maps each catalogue `Court` to `{ id, name, bookingUrlTemplate }`
+  (the ID's value, its `displayName` and the template built from its venue) and copies the two limits.
 
 API log lines (S07):
 
@@ -1021,6 +1031,35 @@ API log lines (S07):
 
 No API line holds an email, a name, a token, a body or a `ValidationError`'s `details` array. User IDs are Cognito
 `sub`s, not personal data on their own.
+
+**Courts route (S10).** `GET /courts` gives the SPA the courts a user may choose and the caps a save is checked
+against, so the SPA copies neither. The pieces:
+- **Use case.** `ListCourts` (`application/use-cases/ListCourts.ts`) takes the same `PreferencePolicy` that
+  `SavePreferences` validates against and returns `{ courts: catalogue.all(), limits: { maxCourts,
+  maxSubscriptionRows } }`. `execute()` is synchronous, because the catalogue and caps are in memory.
+- **Composition.** `buildListCourts()` (`composition/listCourts.ts`) builds that policy from `COURTS`, `MAX_COURTS`
+  and `MAX_SUBSCRIPTION_ROWS` and returns it with Better's `bookingUrlTemplate`. It builds the policy itself instead
+  of importing it from `savePreferences.ts`, because that module pulls in the DynamoDB client;
+  `composition/listCourts.test.ts` checks the two policies agree. It reads no environment and imports no SDK client,
+  so the function can't reach DynamoDB, SQS or SES.
+- **Factory.** `createListCourtsHandler` takes `listCourts` (`Pick<ListCourts, "execute">`), `bookingUrlTemplate`
+  and a `LogSink`, and has the S07 shape: one Router on `ROUTES.courts`, a route handler that catches every error,
+  and the fixed 404 `notFound` handler.
+
+What the route handler does, in order:
+1. `identityFrom(reqCtx.event)`; on failure, 401 with the reason. The body is the same for every caller, but the
+   route still requires an ID token, like the S07 routes.
+2. `listCourts.execute()` and `toCourtsResponse`.
+3. 200 with `cache-control: private, max-age=3600`. The catalogue changes only with a deploy, so the SPA may reuse
+   the body for an hour. The header is `private` because a shared cache must not answer a caller who hasn't signed
+   in. Only the 200 carries it, because a cached 401 or 500 would outlive the sign-in or fix that should clear it.
+4. A thrown error goes through `failureResponse` and `toErrorResponse`, so an unexpected one is 500 `Internal
+   server error` with a `request failed` line.
+
+The route writes only the `request rejected` and `request failed` lines above, and none on success. A property test
+(`createListCourtsHandler.property.test.ts`) checks that the body is identical for any valid ID-token claims.
+`bookingUrlTemplate(venue)` sits next to `bookingUrl` in `BetterProvider.ts` and builds the same URL with `{date}` in
+place of the date. Property 9 checks the two agree for every catalogue court and London date.
 
 **Subscription-sync handler (S07).** `createSubscriptionSyncHandler` takes `decode`, the use case and a `LogSink`. Per
 record it decodes, runs `SyncSubscriptions.execute(userId, current)` and logs `subscriptions synced` (info: `userId`,
@@ -1037,8 +1076,9 @@ Retries, bisecting and the `SyncFailures` destination are set on the event sourc
 **API contracts (S07).** Request and response schemas live in the `packages/api-contracts` workspace, as Zod schemas
 plus inferred types under one name each: `ROUTES`, `PreferencesBody`, `DayTimeWindowBody`, `PreferencesResponse`,
 `DayTimeWindowView`, `NotificationsQuery`, `NotificationsResponse`, `NotificationView`, `NotificationSlot` and
-`ErrorResponse`. The backend validates against them and the SPA (S10) imports the same types, so the two can't drift
-apart. `ROUTES` (`/me/preferences`, `/me/notifications`) is what the handlers' Routers match. The HTTP API's routes in
+`ErrorResponse`, plus `CourtView` and `CourtsResponse` since S10 (`courts.ts`). The backend validates against them
+and the SPA (S10) imports the same types, so the two can't drift apart. `ROUTES` (`/me/preferences`,
+`/me/notifications` and, since S10, `/courts`) is what the handlers' Routers match. The HTTP API's routes in
 `PreferencesApi.ts` are written as literals, and `infrastructure/test/PreferencesApi.test.ts` reads `routes.ts` with the
 TypeScript parser and checks they are equal, so a path changed on one side fails the infrastructure tests until the
 other follows. The package depends only on `zod` 4.6.7 and its `src/` imports no `node:` module, so the SPA can bundle
@@ -1066,14 +1106,14 @@ tennis_app/
 ├── package-lock.json             # the one committed lockfile; NodejsFunction bundles from it
 ├── tsconfig.base.json            # strict, ES2022, NodeNext, shared by every workspace
 ├── eslint.config.mjs             # typescript-eslint everywhere, eslint-plugin-awscdk in infrastructure/
-├── jest.config.mjs               # Jest projects: unit, integration; coverage collection and the domain threshold (§9)
+├── jest.config.mjs               # Jest projects: unit, integration, frontend, frontend-build (S10); coverage and thresholds (§9)
 ├── .dependency-cruiser.cjs       # enforces the layer dependency rule
 ├── scripts/
 │   ├── verify.ts                 # npm run verify (AGENTIC_WORKFLOW.md §3)
 │   ├── synth.ts                  # npm run synth: credential-free cdk synth --strict
 │   └── test/
 ├── docs/
-│   ├── architecture/             # this file, DATA_MODEL.md, component diagram
+│   ├── architecture/             # this file, DATA_MODEL.md, INFRASTRUCTURE.md, FRONTEND.md, component diagram
 │   └── reference/                # research notes
 │
 ├── backend/
@@ -1109,7 +1149,7 @@ tennis_app/
 │   │   │   ├── sqs/                       # SqsCourtCheckQueue, SqsUserNotificationQueue (S06)
 │   │   │   └── clock/                     # systemClock
 │   │   ├── entrypoints/
-│   │   │   ├── api/                       # get-preferences, put-preferences, list-notifications
+│   │   │   ├── api/                       # get-preferences, put-preferences, list-notifications, list-courts (S10)
 │   │   │   ├── engine/                    # orchestrator, worker, stream-handler, notifier, subscription-sync
 │   │   │   └── shared/                    # observability, auth, httpErrors
 │   │   ├── composition/                   # one builder per use case + shared client factories
@@ -1127,13 +1167,22 @@ tennis_app/
 ├── infrastructure/                        # CDK app; full layout in INFRASTRUCTURE.md §4
 │   ├── bin/app.ts
 │   ├── lib/{config.ts, stacks/, constructs/, aspects/}
-│   └── test/
+│   └── test/                              # fixtures/site/ is S09's placeholder site, used only by tests
 │
 ├── legacy/                                # the live TennisNotifierStack until cut-over (S11); not a workspace
 │   ├── infrastructure/                    # old CDK app (CDK 2.172, own node_modules)
 │   └── lambda/                            # old Lambda code
 │
-└── frontend/                              # later
+└── frontend/                              # the SPA (S10); full layout and its layer rules in FRONTEND.md §3
+    ├── package.json                       # exact pins; scripts dev, build, preview, config:dev, test:e2e:dev
+    ├── vite.config.ts, index.html         # Vite config with the build-only plugins; the page template
+    ├── playwright.config.ts
+    ├── public/assets/                     # versioned icons, manifest and og-image
+    ├── scripts/                           # prerender.ts (index.html, app.html, route-manifest.json), checks/
+    ├── src/                               # main.tsx, app/, config/, content/, lib/{auth,api,format}/, features/, ui/, styles/
+    ├── test/                              # Jest projects frontend and frontend-build
+    ├── e2e/                               # Playwright smoke and search suites, run by the user against dev
+    └── dist/                              # build output (git-ignored), deployed by WebHosting (INFRASTRUCTURE.md §6.6)
 ```
 
 **Adapters added in S06.** The SQS and SES adapters take their SDK client as `Pick<Client, "send">` and their
@@ -1192,13 +1241,13 @@ Root scripts (none of them touch `legacy/`):
 
 | Script | Runs |
 |---|---|
-| `build` | `tsc --noEmit -p <project>` for `backend`, `packages/api-contracts`, `scripts` and `infrastructure`. Nothing is compiled ahead of time: esbuild and ts-jest read the TypeScript source, and internal packages point `main`/`types` at `src/index.ts`. |
+| `build` | `tsc --noEmit -p <project>` for `backend`, `packages/api-contracts`, `scripts`, `infrastructure` and, since S10, `frontend` (last). Nothing is compiled ahead of time: esbuild and ts-jest read the TypeScript source, and internal packages point `main`/`types` at `src/index.ts`. The SPA's bundle is built separately, by `npm run build -w frontend` (Vite, then the prerender step). |
 | `test` | `jest --selectProjects unit`, then `npm test -w infrastructure` |
 | `test:unit` | Jest `unit` project: `backend/test/{unit,contract}`, `packages/*/test`, `scripts/test` |
 | `test:integration` | Jest `integration` project: `backend/test/integration` |
 | `lint` | `eslint .` |
 | `synth` | `cdk synth --strict` in `infrastructure/` with AWS credentials removed |
-| `verify` | Every check, in order ([AGENTIC_WORKFLOW.md §3](../development/AGENTIC_WORKFLOW.md#3-verification)) |
+| `verify` | Every check, in order ([AGENTIC_WORKFLOW.md §3](../development/AGENTIC_WORKFLOW.md#3-verification)). Nine steps since S10: `typecheck`, `lint`, `layer-rules` (over `backend/src` and `frontend/src`), `unit` (Jest `unit` and `frontend` with coverage), `frontend-build` (the SPA build, then Jest `frontend-build`), `integration`, `infrastructure-tests`, `synth`, `audit`. `infrastructure-tests` and `synth` read `frontend/dist`, which `frontend-build` writes earlier in the run. |
 
 `legacy/` keeps its own toolchain until its code has moved (§10); run its tests with `npm test` inside
 `legacy/lambda/` or `legacy/infrastructure/`.
@@ -1219,6 +1268,9 @@ Infrastructure is planned in [`INFRASTRUCTURE.md`](./INFRASTRUCTURE.md):
   constructor calls, so this is enforced as "`entrypoints` may not import `adapters`", with one exception:
   `entrypoints` may import the stream decoders in `adapters/dynamodb/streams/` (§6.3).
 - `no-circular`: no circular imports anywhere in `backend/src`.
+
+The frontend has its own set, `frontendRules` in the same file, run over `frontend/src` by the same step and listed in
+[FRONTEND.md §3](./FRONTEND.md#3-layout-and-layer-rules) (S10). S10 left the backend rules unchanged.
 
 These rules would still let a domain file import `zod`, a `node:` module or any other package. The stricter rule that
 the domain imports only the domain (§4) is a source-scan test, `backend/test/unit/architecture/domain-imports.test.ts`

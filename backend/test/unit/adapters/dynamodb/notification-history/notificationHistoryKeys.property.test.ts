@@ -131,8 +131,8 @@ function attempt(cursor: string, caller: UserId): NotificationHistoryKey | Valid
 }
 
 describe("Property 2: Cursors round trip and only open the caller's history", () => {
-  it("R4.1 / R4.2 returns the key of a cursor issued for its owner", () => {
-    fc.assert(
+  it("R4.1 / R4.2 returns the key of a cursor issued for its owner", async () => {
+    await fc.assert(
       fc.property(keyArb, (key: NotificationHistoryKey) => {
         expect(startKeyFor(cursorFor(key), UserId.of(key.userId))).toEqual({
           userId: key.userId,
@@ -143,8 +143,8 @@ describe("Property 2: Cursors round trip and only open the caller's history", ()
     );
   });
 
-  it("R4.4 rejects a cursor issued for another user", () => {
-    fc.assert(
+  it("R4.4 rejects a cursor issued for another user", async () => {
+    await fc.assert(
       fc.property(
         fc.uniqueArray(uuidArb, { minLength: 2, maxLength: 2 }),
         sentAtArb,
@@ -160,8 +160,8 @@ describe("Property 2: Cursors round trip and only open the caller's history", ()
     );
   });
 
-  it("R4.3 / R4.4 any other string is rejected with one cursor reason, or opens only the caller's own key", () => {
-    fc.assert(
+  it("R4.3 / R4.4 any other string is rejected with one cursor reason, or opens only the caller's own key", async () => {
+    await fc.assert(
       fc.property(
         uuidArb.chain((caller: string) => fc.tuple(fc.constant(caller), candidateArb(caller))),
         ([caller, cursor]: [string, string]) => {

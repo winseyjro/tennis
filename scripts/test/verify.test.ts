@@ -13,11 +13,27 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { AUDIT_ARGS, AUDIT_COMMAND, AUDIT_EXCEPTIONS, formatVerdict, judgeAudit } from "../audit";
 import { formatSummary, runSteps, steps, type Exec, type StepResult, type VerifyStep } from "../verify";
 
 const REPO_ROOT: string = path.resolve(__dirname, "..", "..");
 
+// S10 R5.1: nine steps, with frontend-build after unit (S10 design "Existing tests that change").
 const STEP_NAMES: readonly string[] = [
+  "typecheck",
+  "lint",
+  "layer-rules",
+  "unit",
+  "frontend-build",
+  "integration",
+  "infrastructure-tests",
+  "synth",
+  "audit",
+];
+
+// The synthetic steps the Property 5 harness drives through runSteps. They keep the eight names Property 5 was
+// written for, because the property is about runSteps, not the real list (S10 kept it unchanged).
+const HARNESS_STEP_NAMES: readonly string[] = [
   "typecheck",
   "lint",
   "layer-rules",
@@ -113,6 +129,15 @@ function stepNamed(name: string): VerifyStep {
   return step;
 }
 
+/** The Jest projects named after `--selectProjects` (Jest takes several, up to the next option), sorted. */
+function selectedProjects(tokens: readonly string[]): string[] {
+  const start = tokens.indexOf("--selectProjects");
+  if (start < 0) return [];
+  const rest = tokens.slice(start + 1);
+  const end = rest.findIndex((t) => t.startsWith("-"));
+  return (end < 0 ? rest : rest.slice(0, end)).sort();
+}
+
 /** The segment that runs `tool`, or undefined. */
 function segmentRunning(step: VerifyStep, tool: string): string[] | undefined {
   return commandSegments(step).find((segment) => segment.includes(tool));
@@ -123,7 +148,7 @@ function segmentRunning(step: VerifyStep, tool: string): string[] | undefined {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe("R11.1 verify step order", () => {
-  it("lists the eight steps in order", () => {
+  it("S10 R5.1 lists the nine steps in order", () => {
     expect(steps.map((s) => s.name)).toEqual(STEP_NAMES);
   });
 
@@ -164,6 +189,14 @@ describe("R5.7 layer-rules step", () => {
     expect(segment).toContain("backend/src");
     expect(hasOption(segment ?? [], "--config", ".dependency-cruiser.cjs")).toBe(true);
   });
+
+  it("S10 R5.3 runs depcruise on backend/src and frontend/src in one run with the root config", () => {
+    const step = stepNamed("layer-rules");
+    const segment = segmentRunning(step, "depcruise");
+    if (segment === undefined) throw new Error(`no depcruise: ${describeStep(step)}`);
+    expect(segment).toEqual(expect.arrayContaining(["backend/src", "frontend/src"]));
+    expect(hasOption(segment, "--config", ".dependency-cruiser.cjs")).toBe(true);
+  });
 });
 
 describe("unit and integration steps", () => {
@@ -172,6 +205,14 @@ describe("unit and integration steps", () => {
     expect(segment).toBeDefined();
     expect(hasOption(segment ?? [], "--selectProjects", "unit")).toBe(true);
     // S03 R23.3 / D23: with --coverage, Jest exits non-zero when the domain coverage threshold isn't met.
+    expect(segment).toContain("--coverage");
+  });
+
+  it("S10 R5.2 unit runs jest --selectProjects unit frontend --coverage", () => {
+    const step = stepNamed("unit");
+    const segment = segmentRunning(step, "jest");
+    if (segment === undefined) throw new Error(`no jest: ${describeStep(step)}`);
+    expect(selectedProjects(segment)).toEqual(["frontend", "unit"]);
     expect(segment).toContain("--coverage");
   });
 
@@ -189,6 +230,61 @@ describe("unit and integration steps", () => {
     expect(hasOption(segment, "-w", "infrastructure") || hasOption(segment, "--workspace", "infrastructure")).toBe(
       true,
     );
+  });
+});
+
+describe("S10 R5.4 frontend-build step", () => {
+  it("runs npm run build in the frontend workspace", () => {
+    const step = stepNamed("frontend-build");
+    const segment = commandSegments(step).find((s) => includesSequence(s, ["npm", "run", "build"]));
+    if (segment === undefined) throw new Error(`no "npm run build": ${describeStep(step)}`);
+    const inFrontend =
+      hasOption(segment, "-w", "frontend") ||
+      hasOption(segment, "--workspace", "frontend") ||
+      hasOption(segment, "--prefix", "frontend");
+    if (!inFrontend) throw new Error(`frontend-build does not build the frontend workspace: ${describeStep(step)}`);
+  });
+});
+
+// The tests of frontend/dist run in their own Jest project, straight after the build, so verify checks the build it
+// has just made and `unit` (before the build, R5.1) never reads a missing or stale dist (your decision in task 15.1).
+describe("S10 R5.4 R30 frontend-build step runs the build-output tests", () => {
+  const JEST_BIN: string = path.join(REPO_ROOT, "node_modules", "jest", "bin", "jest.js");
+
+  function listTests(project: string): string[] {
+    const child = spawnSync(process.execPath, [JEST_BIN, "--selectProjects", project, "--listTests"], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    if (child.status !== 0) throw new Error(`jest --listTests failed for ${project}: ${child.stderr}`);
+    return child.stdout
+      .split("\n")
+      .map((line: string) => line.trim())
+      // Jest also prints "Running one project: …" to stdout; the test files are the absolute paths.
+      .filter((line: string) => path.isAbsolute(line))
+      .map((file: string) => path.relative(REPO_ROOT, file).split(path.sep).join("/"));
+  }
+
+  it("runs jest --selectProjects frontend-build after npm run build -w frontend, failing when it finds no test", () => {
+    const step = stepNamed("frontend-build");
+    const segments = commandSegments(step);
+    const build = segments.findIndex(
+      (s) => includesSequence(s, ["npm", "run", "build"]) && hasOption(s, "-w", "frontend"),
+    );
+    const tests = segments.findIndex((s) => s.includes("jest") && selectedProjects(s).includes("frontend-build"));
+    if (build < 0 || tests < 0) throw new Error(`no build then build-output tests: ${describeStep(step)}`);
+    expect(tests).toBeGreaterThan(build);
+    const segment = segments[tests] ?? [];
+    expect(selectedProjects(segment)).toEqual(["frontend-build"]);
+    expect(segment).not.toContain("--passWithNoTests");
+  });
+
+  it("puts frontend/test/build/ in the frontend-build project and nowhere in the frontend project", () => {
+    const buildTests: string[] = listTests("frontend-build");
+    expect(buildTests.length).toBeGreaterThan(0);
+    expect(buildTests.filter((file: string) => !file.startsWith("frontend/test/build/"))).toEqual([]);
+    expect(listTests("frontend").filter((file: string) => file.startsWith("frontend/test/build/"))).toEqual([]);
   });
 });
 
@@ -274,11 +370,91 @@ describe("R11.5 synth step", () => {
 });
 
 describe("R11.7 audit step", () => {
+  // S10 design "Audit exception": the step runs npm audit through scripts/audit.ts, so the npm audit command line
+  // is read from there (S10 design "Existing tests that change").
   it("runs npm audit at the high level", () => {
     const step = stepNamed("audit");
-    const segment = commandSegments(step).find((s) => includesSequence(s, ["npm", "audit"]));
-    if (segment === undefined) throw new Error(`no "npm audit": ${describeStep(step)}`);
+    if (!commandSegments(step).some((s) => s.includes("scripts/audit.ts"))) {
+      throw new Error(`audit does not run scripts/audit.ts: ${describeStep(step)}`);
+    }
+    const segment = [AUDIT_COMMAND, ...AUDIT_ARGS];
+    expect(includesSequence(segment, ["npm", "audit"])).toBe(true);
     expect(hasOption(segment, "--audit-level", "high")).toBe(true);
+  });
+});
+
+// An npm audit report (version 2) shaped like the real one: an advisory sits in its own package's `via`, and the
+// packages it reaches name that package as a string.
+function auditReport(advisories: readonly { pkg: string; id: string; severity: string }[]): string {
+  const vulnerabilities: Record<string, unknown> = {};
+  advisories.forEach(({ pkg, id, severity }, i) => {
+    vulnerabilities[pkg] = {
+      name: pkg,
+      severity,
+      via: [
+        {
+          source: 1000 + i,
+          name: pkg,
+          dependency: pkg,
+          title: `${pkg} advisory`,
+          url: `https://github.com/advisories/${id}`,
+          severity,
+        },
+      ],
+    };
+  });
+  if (vulnerabilities["parse5"] !== undefined) {
+    vulnerabilities["jsdom"] = { name: "jsdom", severity: "high", via: ["parse5"] };
+    vulnerabilities["jest-environment-jsdom"] = { name: "jest-environment-jsdom", severity: "high", via: ["jsdom"] };
+  }
+  return JSON.stringify({ auditReportVersion: 2, vulnerabilities, metadata: {} });
+}
+
+const PARSE5 = { pkg: "parse5", id: "GHSA-wp8c-jm64-5g84", severity: "high" } as const;
+const OTHER_HIGH = { pkg: "left-pad", id: "GHSA-aaaa-bbbb-cccc", severity: "high" } as const;
+
+describe("S10 audit exception (scripts/audit.ts)", () => {
+  it("allows exactly GHSA-wp8c-jm64-5g84 on parse5, with a reason", () => {
+    expect(AUDIT_EXCEPTIONS.map((e) => ({ id: e.id, package: e.package }))).toEqual([
+      { id: "GHSA-wp8c-jm64-5g84", package: "parse5" },
+    ]);
+    expect(AUDIT_EXCEPTIONS[0]?.reason.trim()).not.toBe("");
+  });
+
+  it("passes when the only high advisory is the excepted one", () => {
+    const verdict = judgeAudit(1, auditReport([PARSE5, { pkg: "glob", id: "GHSA-3g3m-2fjr-6pw4", severity: "moderate" }]));
+    expect(verdict).toMatchObject({ passed: true, blocking: [], unused: [] });
+    expect(verdict.excepted.map((f) => f.id)).toEqual([PARSE5.id]);
+  });
+
+  it.each(["high", "critical"])("fails on any other %s advisory and names it", (severity) => {
+    const verdict = judgeAudit(1, auditReport([PARSE5, { ...OTHER_HIGH, severity }]));
+    expect(verdict.passed).toBe(false);
+    expect(verdict.blocking.map((f) => `${f.package} ${f.id}`)).toEqual([`left-pad ${OTHER_HIGH.id}`]);
+    expect(formatVerdict(verdict)).toContain(OTHER_HIGH.id);
+  });
+
+  it("fails on the excepted advisory ID when it is reported for another package", () => {
+    const verdict = judgeAudit(1, auditReport([{ ...PARSE5, pkg: "other-parser" }]));
+    expect(verdict.passed).toBe(false);
+    expect(verdict.blocking.map((f) => f.package)).toEqual(["other-parser"]);
+  });
+
+  it("passes with moderate advisories only, and notes the exception is no longer needed", () => {
+    const verdict = judgeAudit(0, auditReport([{ pkg: "glob", id: "GHSA-3g3m-2fjr-6pw4", severity: "moderate" }]));
+    expect(verdict).toMatchObject({ passed: true, blocking: [], excepted: [] });
+    expect(verdict.unused.map((e) => e.id)).toEqual([PARSE5.id]);
+    expect(formatVerdict(verdict)).toContain("remove its exception");
+  });
+
+  it.each([
+    ["output that isn't JSON", 1, "npm ERR! network"],
+    ["an npm error report", 1, JSON.stringify({ error: { code: "ENOTFOUND", summary: "registry unreachable" } })],
+    ["a non-zero exit with no high advisory", 1, auditReport([])],
+  ])("fails on %s", (_label, code, stdout) => {
+    const verdict = judgeAudit(code, stdout);
+    expect(verdict.passed).toBe(false);
+    expect(verdict.error).toBeDefined();
   });
 });
 
@@ -295,7 +471,7 @@ function exitCodeFor(index: number): number {
 
 // Reasons never contain a step name, so finding a name and a reason on the same summary line means the row is right.
 function precheckReasonFor(index: number): string {
-  return STEP_NAMES[index] === "integration" ? DOCKER_DOWN : `precheck reason #${index}`;
+  return HARNESS_STEP_NAMES[index] === "integration" ? DOCKER_DOWN : `precheck reason #${index}`;
 }
 
 interface Harness {
@@ -309,7 +485,7 @@ function buildHarness(outcomes: readonly Outcome[]): Harness {
   const log: string[] = [];
   const execReceivedWrongStep: string[] = [];
   const built: VerifyStep[] = outcomes.map((outcome, i) => {
-    const name = STEP_NAMES[i] ?? `step-${i}`;
+    const name = HARNESS_STEP_NAMES[i] ?? `step-${i}`;
     // Odd-indexed steps carry a precheck that passes, so "precheck passed, exec ran" is covered too.
     const hasPrecheck = outcome === "precheck" || i % 2 === 1;
     const step: VerifyStep = {
@@ -342,7 +518,7 @@ function buildHarness(outcomes: readonly Outcome[]): Harness {
 function expectedLog(outcomes: readonly Outcome[]): string[] {
   const log: string[] = [];
   outcomes.forEach((outcome, i) => {
-    const name = STEP_NAMES[i] ?? "";
+    const name = HARNESS_STEP_NAMES[i] ?? "";
     if (outcome === "precheck" || i % 2 === 1) log.push(`precheck:${name}`);
     if (outcome !== "precheck") log.push(`exec-start:${name}`, `exec-end:${name}`);
   });
@@ -382,7 +558,7 @@ function checkCase(outcomes: readonly Outcome[], harness: Harness, results: read
   const lines = summary.split("\n");
   outcomes.forEach((outcome, i) => {
     const r = results[i];
-    const name = STEP_NAMES[i] ?? "";
+    const name = HARNESS_STEP_NAMES[i] ?? "";
     if (r === undefined) return;
     if (r.name !== name) problems.push(`result ${i} is named "${r.name}", expected "${name}"`);
     if (!Number.isFinite(r.durationMs) || r.durationMs < 0) problems.push(`${name}: durationMs ${r.durationMs}`);
@@ -418,7 +594,7 @@ describe("Property 5: verify fails if and only if some step fails, and names eve
   it("holds for every pass / non-zero exit / failed precheck combination over eight steps", async () => {
     const failures: string[] = [];
     let cases = 0;
-    for (const outcomes of allOutcomes(STEP_NAMES.length)) {
+    for (const outcomes of allOutcomes(HARNESS_STEP_NAMES.length)) {
       cases++;
       const harness = buildHarness(outcomes);
       let problems: string[];

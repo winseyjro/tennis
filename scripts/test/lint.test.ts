@@ -34,6 +34,18 @@ const NON_INFRASTRUCTURE_FILES: readonly string[] = LINTED_FILES.filter((f) => !
 const PROCESS_ENV_RESTRICTED_FILES: readonly string[] = ["backend/src/domain/x.ts", "backend/src/entrypoints/x.ts"];
 const PROCESS_ENV_ALLOWED_FILES: readonly string[] = ["backend/src/config/env.ts"];
 
+// S10 R4.7: the frontend's source, tests and Vite config.
+const FRONTEND_FILES: readonly string[] = [
+  "frontend/src/app/Example.tsx",
+  "frontend/src/lib/example.ts",
+  "frontend/test/example.test.tsx",
+  "frontend/vite.config.ts",
+];
+const REPRESENTATIVE_REACT_HOOKS_RULES: RuleSeverities = {
+  "react-hooks/rules-of-hooks": 2,
+  "react-hooks/exhaustive-deps": 1,
+};
+
 // One or more paths per ignore pattern in D5.
 const IGNORED_FILES: readonly string[] = [
   "legacy/infrastructure/lib/tennis-notifier-stack.ts",
@@ -170,6 +182,7 @@ beforeAll(() => {
       ...IGNORED_FILES,
       ...PROCESS_ENV_RESTRICTED_FILES,
       ...PROCESS_ENV_ALLOWED_FILES,
+      ...FRONTEND_FILES,
     ]),
   ]);
 }, 60_000);
@@ -267,6 +280,124 @@ function processEnvRestriction(file: string): { readonly severity: Severity; rea
   });
   return { severity, restrictsProcessEnv };
 }
+
+interface LintedSample {
+  readonly ruleIds: readonly (string | null)[];
+  readonly error?: string;
+}
+
+interface SampleProbeOutput {
+  readonly reactHooks: DerivedRules;
+  readonly samples: Readonly<Record<string, LintedSample>>;
+}
+
+// Lints code samples as if they were files at the given paths, and reads the react-hooks recommended set, in a child
+// process for the same reason as PROBE.
+const SAMPLE_PROBE = `
+import { ESLint } from "eslint";
+const input = await new Promise((resolve) => {
+  let text = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => { text += chunk; });
+  process.stdin.on("end", () => resolve(text));
+});
+const samples = JSON.parse(input);
+const message = (e) => (e && e.message) || String(e);
+const severity = (value) => {
+  const s = Array.isArray(value) ? value[0] : value;
+  return s === "error" ? 2 : s === "warn" ? 1 : s === "off" ? 0 : Number(s);
+};
+let reactHooks;
+try {
+  const mod = await import("eslint-plugin-react-hooks");
+  const rules = (mod.default || mod).configs.flat.recommended.rules;
+  reactHooks = { rules: Object.fromEntries(Object.entries(rules).map(([k, v]) => [k, severity(v)])) };
+} catch (e) {
+  reactHooks = { error: message(e) };
+}
+const eslint = new ESLint({ cwd: process.cwd() });
+const results = {};
+for (const [name, { filePath, code }] of Object.entries(samples)) {
+  try {
+    const [result] = await eslint.lintText(code, { filePath });
+    results[name] = { ruleIds: result.messages.filter((m) => m.severity === 2).map((m) => m.ruleId) };
+  } catch (e) {
+    results[name] = { ruleIds: [], error: message(e) };
+  }
+}
+process.stdout.write(JSON.stringify({ reactHooks, samples: results }));
+`;
+
+const DANGEROUS_HTML_SAMPLES: Readonly<Record<string, string>> = {
+  "a JSX attribute": `export const A = () => <div dangerouslySetInnerHTML={{ __html: "x" }} />;\n`,
+  "a createElement prop": `import { createElement } from "react";\nexport const B = () => createElement("div", { dangerouslySetInnerHTML: { __html: "x" } });\n`,
+  "a quoted key": `export const props = { "dangerouslySetInnerHTML": { __html: "x" } };\n`,
+};
+const CLEAN_SAMPLE = `export const C = ({ text }: { text: string }) => <p>{text}</p>;\n`;
+
+describe("S10 R4.7 the frontend lint rules", () => {
+  let samples: SampleProbeOutput;
+
+  beforeAll(() => {
+    const filePath = path.join(REPO_ROOT, "frontend", "src", "app", "Sample.tsx");
+    const input = Object.fromEntries(
+      [...Object.entries(DANGEROUS_HTML_SAMPLES), ["clean", CLEAN_SAMPLE]].map(([name, code]) => [
+        name,
+        { filePath, code },
+      ]),
+    );
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e", SAMPLE_PROBE], {
+      cwd: REPO_ROOT,
+      input: JSON.stringify(input),
+      encoding: "utf8",
+    });
+    if (child.status !== 0) throw new Error(`ESLint sample probe exited with ${String(child.status)}:\n${child.stderr}`);
+    samples = JSON.parse(child.stdout) as SampleProbeOutput;
+  }, 60_000);
+
+  function errorsFor(name: string): readonly (string | null)[] {
+    const sample = samples.samples[name];
+    if (sample === undefined) throw new Error(`${name} was not linted`);
+    if (sample.error !== undefined) throw new Error(`ESLint failed for ${name}: ${sample.error}`);
+    return sample.ruleIds;
+  }
+
+  describe.each(FRONTEND_FILES)("%s", (file: string) => {
+    it("is linted with every @eslint/js and typescript-eslint recommended rule", () => {
+      expect(resultFor(file).ignored).toBe(false);
+      const expected: RuleSeverities = {
+        ...derived(probe.expected.eslintJs, "@eslint/js"),
+        ...derived(probe.expected.typescriptEslint, "typescript-eslint"),
+      };
+      expect(pick(rulesFor(file), Object.keys(expected))).toEqual(expected);
+    });
+
+    it("gets every eslint-plugin-react-hooks recommended rule", () => {
+      const expected = derived(samples.reactHooks, "eslint-plugin-react-hooks");
+      expect(pick(rulesFor(file), Object.keys(expected))).toEqual(expected);
+      expect(pick(rulesFor(file), Object.keys(REPRESENTATIVE_REACT_HOOKS_RULES))).toEqual(
+        REPRESENTATIVE_REACT_HOOKS_RULES,
+      );
+    });
+  });
+
+  it.each(Object.keys(DANGEROUS_HTML_SAMPLES))("reports dangerouslySetInnerHTML as an error in %s", (name: string) => {
+    expect(errorsFor(name)).toContain("no-restricted-syntax");
+  });
+
+  it("reports nothing for a component that renders text", () => {
+    expect(errorsFor("clean")).toEqual([]);
+  });
+
+  it("enables no react-hooks rule outside the frontend", () => {
+    const enabled = LINTED_FILES.flatMap((file: string) =>
+      Object.entries(rulesFor(file))
+        .filter(([name, severity]) => name.startsWith("react-hooks/") && severity > 0)
+        .map(([name]) => `${file}: ${name}`),
+    );
+    expect(enabled).toEqual([]);
+  });
+});
 
 describe("S02 R10.1 process.env is read only under backend/src/config", () => {
   it.each(PROCESS_ENV_RESTRICTED_FILES)("reports process.env as an error in %s", (file: string) => {

@@ -61,8 +61,8 @@ const nearMidnightUtc: fc.Arbitrary<Date> = fc
 const instant: fc.Arbitrary<Date> = fc.oneof(anyInstant, nearClockChange, nearMidnightUtc);
 
 describe("Property 9: London dates are consecutive across clock changes (R4.2, R4.3)", () => {
-  it("today(now).next(n) is n consecutive calendar days starting at the London date of now", () => {
-    fc.assert(
+  it("today(now).next(n) is n consecutive calendar days starting at the London date of now", async () => {
+    await fc.assert(
       fc.property(instant, fc.integer({ min: 1, max: 14 }), (now: Date, n: number) => {
         const dates: string[] = LondonDate.today(now)
           .next(n)

@@ -69,8 +69,8 @@ const removeArb: fc.Arbitrary<Remove> = fc.record({
 });
 
 describe("Property 4 / R14.1 / R14.2 preferences stream records decode to what was stored", () => {
-  it("INSERT and MODIFY records built from toItem decode to the key's user and the stored preferences", () => {
-    fc.assert(
+  it("INSERT and MODIFY records built from toItem decode to the key's user and the stored preferences", async () => {
+    await fc.assert(
       fc.property(changeArb, ({ after, before }: Change): void => {
         const preferences: Preferences = after.generated.preferences;
         const userId: string = preferences.userId.value;
@@ -90,8 +90,8 @@ describe("Property 4 / R14.1 / R14.2 preferences stream records decode to what w
     );
   });
 
-  it("REMOVE records with the same keys decode to the key's user and current null, whatever images they carry", () => {
-    fc.assert(
+  it("REMOVE records with the same keys decode to the key's user and current null, whatever images they carry", async () => {
+    await fc.assert(
       fc.property(removeArb, ({ stored, oldImage, newImage }: Remove): void => {
         const userId: string = stored.generated.preferences.userId.value;
         const record: DynamoDBRecord = buildRecord("REMOVE", userId, {

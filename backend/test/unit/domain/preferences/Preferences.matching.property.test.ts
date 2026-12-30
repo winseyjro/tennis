@@ -46,8 +46,8 @@ function oracleWants(generated: GeneratedPreferences, slot: SlotLiteral): boolea
 }
 
 describe("Feature: 03-domain-model, Property 3: Matching and subscription keys agree", () => {
-  it("R7.5 / R7.2 wants(slot) ⇔ subscriptionKeys() contains CourtDayHour.fromSlot(slot), also after pause()", () => {
-    fc.assert(
+  it("R7.5 / R7.2 wants(slot) ⇔ subscriptionKeys() contains CourtDayHour.fromSlot(slot), also after pause()", async () => {
+    await fc.assert(
       fc.property(preferencesAndSlotArb(), ({ generated, slot }): void => {
         const { preferences } = generated;
         expect(preferences.wants(slot.slotId)).toBe(keysContainSlot(preferences, slot));
@@ -60,8 +60,8 @@ describe("Feature: 03-domain-model, Property 3: Matching and subscription keys a
     );
   });
 
-  it("R7.3 / R7.4 / R7.6 / R4.4 wants(slot) ⇔ active, court listed and a window holds the slot's weekday and HH", () => {
-    fc.assert(
+  it("R7.3 / R7.4 / R7.6 / R4.4 wants(slot) ⇔ active, court listed and a window holds the slot's weekday and HH", async () => {
+    await fc.assert(
       fc.property(preferencesAndSlotArb(), ({ generated, slot }): void => {
         const expected: boolean = oracleWants(generated, slot);
         expect(generated.preferences.wants(slot.slotId)).toBe(expected);

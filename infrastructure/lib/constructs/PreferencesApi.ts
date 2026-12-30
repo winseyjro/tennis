@@ -77,9 +77,10 @@ class RouteScopedLambdaIntegration extends HttpLambdaIntegration {
 
 /**
  * The HTTP API (INFRASTRUCTURE.md §6.3, S07 design "PreferencesApi"): a throttled, logged `$default` stage, a Cognito
- * JWT authorizer pinned to the SPA client, and one function per route, each holding only its own table action.
+ * JWT authorizer pinned to the SPA client, and one function per route, each holding only its own table action (S10's
+ * ListCourts holds none).
  *
- * Construct IDs (this one, `Api`, `Default`, `AccessLogs`, `Cognito` and the three functions) are part of the logical
+ * Construct IDs (this one, `Api`, `Default`, `AccessLogs`, `Cognito` and the four functions) are part of the logical
  * IDs and are never renamed.
  */
 export class PreferencesApi extends Construct {
@@ -104,6 +105,12 @@ export class PreferencesApi extends Construct {
       entry: entry("api/list-notifications"),
       timeout: Duration.seconds(10),
       environment: { NOTIFICATION_HISTORY_TABLE: props.notificationHistory.tableName },
+    });
+    // S10 R3.1, R3.4: the catalogue and caps are compiled into the bundle, so this function reads no table and gets
+    // no environment and no grant.
+    const listCourts = new TennisFunction(this, "ListCourts", {
+      entry: entry("api/list-courts"),
+      timeout: Duration.seconds(10),
     });
 
     // --- Grants (R13.1–R13.3): one action each (AP-09, AP-10, AP-11). Neither table has an index, so table.grant
@@ -164,6 +171,12 @@ export class PreferencesApi extends Construct {
       path: "/me/notifications",
       methods: [HttpMethod.GET],
       integration: new RouteScopedLambdaIntegration("ListNotifications", listNotifications.fn),
+    });
+    // S10 R3.2, R3.3: behind the default authorizer like the others (APIG4), and invocable only from GET /courts.
+    api.addRoutes({
+      path: "/courts",
+      methods: [HttpMethod.GET],
+      integration: new RouteScopedLambdaIntegration("ListCourts", listCourts.fn),
     });
 
     this.apiEndpoint = api.apiEndpoint;

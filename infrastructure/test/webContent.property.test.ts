@@ -216,8 +216,8 @@ const property1CaseArb: fc.Arbitrary<Property1Case> = routingOptionsArb.chain(
 );
 
 describe("Property 1 / R7.2 / R7.3 / R7.9 the deep-link rewrite", () => {
-  it("sets the URI to /index.html exactly when the last segment has no `.`, and changes no other field", () => {
-    fc.assert(
+  it("sets the URI to /index.html exactly when the last segment has no `.`, and changes no other field", async () => {
+    await fc.assert(
       fc.property(property1CaseArb, ({ options, host, uri, parts }: Property1Case): void => {
         const result: unknown = loadHandler(options)(viewerRequest(parts, uri.uri, host));
         const expectedUri: string = uri.extensionless ? "/index.html" : uri.uri;
@@ -288,8 +288,8 @@ const property2CaseArb: fc.Arbitrary<Property2Case> = redirectOptionsArb.chain(
 );
 
 describe("Property 2 / R7.4 / R7.5 / R7.10 the www redirect", () => {
-  it("returns a 301 to https://<canonical host><uri> exactly when the lower-cased host is listed", () => {
-    fc.assert(
+  it("returns a 301 to https://<canonical host><uri> exactly when the lower-cased host is listed", async () => {
+    await fc.assert(
       fc.property(property2CaseArb, ({ options, kind, host, uri, parts }: Property2Case): void => {
         const result: unknown = structuredClone(loadHandler(options)(viewerRequest(parts, uri.uri, host)));
         if (kind === "listed") {
@@ -312,7 +312,7 @@ describe("Property 2 / R7.4 / R7.5 / R7.10 the www redirect", () => {
 // Feature: 09-web-hosting, Property 3: The rendered page carries exactly the expected CSP
 // **Validates: Requirements 10.2, 10.3, 10.4, 10.5**
 //
-// The template is the real infrastructure/site/index.html, so a change to it that broke the placeholder or added a
+// The template is S09's test/fixtures/site/index.html, so a change to it that broke the placeholder or added a
 // second CSP shows up here. API origins are of three kinds, recorded with each case: execute-api origins as the stack
 // produces them, CDK-token-shaped strings (`${Token[...]}`, what PreferencesApi.apiEndpoint is at synth), and `.test`
 // origins holding `&` or `"` among entity-like text (`amp;`, `quot;`), so a wrong escape or unescape order shows up.
@@ -322,7 +322,7 @@ describe("Property 2 / R7.4 / R7.5 / R7.10 the www redirect", () => {
 // string. Plain and token origins hold neither character, so their `content` must equal the CSP as it is (R10.4).
 // ---------------------------------------------------------------------------------------------------------------
 
-const SITE_TEMPLATE: string = readFileSync(path.resolve(__dirname, "..", "site", "index.html"), "utf8");
+const SITE_TEMPLATE: string = readFileSync(path.resolve(__dirname, "fixtures", "site", "index.html"), "utf8");
 const PLACEHOLDER = "{{CONTENT_SECURITY_POLICY}}";
 
 type OriginKind = "api" | "token" | "escaped";
@@ -365,9 +365,11 @@ const property3CaseArb: fc.Arbitrary<Property3Case> = fc
     region,
   }));
 
-/** D12's ten directives for this origin and region, written out. */
+/** D12's ten directives for this origin and region, written out; style-src gains S10 D43's two React Aria hashes. */
 const expectedCsp = (apiOrigin: string, region: string): string =>
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; " +
+  "default-src 'self'; script-src 'self'; style-src 'self' " +
+  "'sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o=' 'sha256-gYiS/BvZvRcK27JIXTuwhZ3hs2+VJ1X+2gUlE+farlg='; " +
+  "img-src 'self' data:; font-src 'self'; " +
   `connect-src 'self' ${apiOrigin} https://cognito-idp.${region}.amazonaws.com; ` +
   "base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests";
 
@@ -376,8 +378,8 @@ const CSP_META = /<meta http-equiv="Content-Security-Policy" content="([^"]*)" \
 const EMPTY_CSP_META = '<meta http-equiv="Content-Security-Policy" content="" />';
 
 describe("Property 3 / R10.2 / R10.3 / R10.4 / R10.5 the rendered CSP", () => {
-  it("renders one CSP <meta> whose unescaped content is the expected CSP, and the rest of the page is the template", () => {
-    fc.assert(
+  it("renders one CSP <meta> whose unescaped content is the expected CSP, and the rest of the page is the template", async () => {
+    await fc.assert(
       fc.property(property3CaseArb, ({ kind, apiOrigin, region }: Property3Case): void => {
         const rendered: string = renderIndexHtml(SITE_TEMPLATE, contentSecurityPolicy({ apiOrigin, region }));
         const expected: string = expectedCsp(apiOrigin, region);

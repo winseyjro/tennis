@@ -73,8 +73,8 @@ function build({ courtId, date }: CourtDay): string {
 }
 
 describe("Property 2 / R7.2 / R7.3 key builders round trip", () => {
-  it("parseCourtDate(courtDate(courtId, date)) returns the same court ID and date", () => {
-    fc.assert(
+  it("parseCourtDate(courtDate(courtId, date)) returns the same court ID and date", async () => {
+    await fc.assert(
       fc.property(courtDayArb, (day: CourtDay): void => {
         const parsed: { courtId: CourtId; date: LondonDate } = parseCourtDate(build(day));
         // Rebuilt as a plain object: fast-check 5's fc.record yields null-prototype objects, which toStrictEqual
@@ -88,8 +88,8 @@ describe("Property 2 / R7.2 / R7.3 key builders round trip", () => {
     );
   });
 
-  it("two different court-days never produce the same courtDate", () => {
-    fc.assert(
+  it("two different court-days never produce the same courtDate", async () => {
+    await fc.assert(
       fc.property(courtDayPairArb, ([a, b]: [CourtDay, CourtDay]): void => {
         const same: boolean = a.courtId === b.courtId && a.date === b.date;
         expect(build(a) === build(b)).toBe(same);
@@ -100,8 +100,8 @@ describe("Property 2 / R7.2 / R7.3 key builders round trip", () => {
 
   // primaryKey is the item key AP-01 and AP-02 address, so its partition part must be the same courtDate AP-01
   // queries for that court-day, and its sort part the slot's own start time.
-  it("primaryKey of a slot is that court-day's courtDate plus the start time", () => {
-    fc.assert(
+  it("primaryKey of a slot is that court-day's courtDate plus the start time", async () => {
+    await fc.assert(
       fc.property(courtDayArb, startTimeArb, (day: CourtDay, startTime: string): void => {
         const id: SlotId = SlotId.of(CourtId.of(day.courtId), LondonDate.parse(day.date), startTime);
         expect(primaryKey(id)).toStrictEqual({ courtDate: build(day), startTime });

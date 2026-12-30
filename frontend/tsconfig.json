@@ -1,0 +1,42 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // Vite bundles the app, so resolution follows the bundler rather than Node's NodeNext rules (S10 R4.3).
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "jsx": "react-jsx",
+    // TypeScript 6 always behaves this way; set explicitly because ts-jest, which emits CommonJS for Jest, warns
+    // when it reads the option as unset.
+    "esModuleInterop": true,
+    // vite/client types the CSS and asset imports; jest types the tests under test/, and jest-dom adds its matchers
+    // to jest's expect (the frontend Jest project loads them in setupFilesAfterEnv).
+    "types": [
+      "vite/client",
+      "jest",
+      "@testing-library/jest-dom"
+    ]
+  },
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "test/**/*.ts",
+    "test/**/*.tsx",
+    // The prerender step, run by tsx after vite build (S10 R30.1).
+    "scripts/**/*.ts",
+    "vite.config.ts",
+    // The Playwright suites, run by the user against a deployed stage (S10 task 19.1); Jest doesn't run them.
+    "e2e/**/*.ts",
+    "playwright.config.ts"
+  ],
+  // Deliberate layer-rule violations for the dependency-cruiser tests; they import backend/, infrastructure/ and node:
+  // modules on purpose (S10 task 4.4).
+  "exclude": [
+    "test/fixtures/layers/**"
+  ]
+}

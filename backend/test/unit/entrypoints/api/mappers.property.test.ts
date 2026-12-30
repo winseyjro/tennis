@@ -71,8 +71,8 @@ describe("Feature: 07-auth-and-preferences-api, Property 6: A preferences respon
     g.courts.every((id: string) => PREFERENCES_COURT_IDS.includes(id)),
   );
 
-  it("R10.4 toPreferencesResponse passes the schema, and its fields sent back with the same claims save equal preferences", () => {
-    fc.assert(
+  it("R10.4 toPreferencesResponse passes the schema, and its fields sent back with the same claims save equal preferences", async () => {
+    await fc.assert(
       fc.property(savableArb, (generated: GeneratedPreferences) => {
         const original: Preferences = generated.preferences;
         const response: PreferencesResponse = toPreferencesResponse(original);
@@ -188,8 +188,8 @@ function messageIdLeaks(value: unknown, messageIds: ReadonlySet<string>, path: s
 }
 
 describe("Feature: 07-auth-and-preferences-api, Property 7: A notifications response round-trips to the stored slots", () => {
-  it("R8.5 R8.6 R10.5 toNotificationsResponse passes the schema, keeps the page as stored, and each slot rebuilds the notification's SlotId", () => {
-    fc.assert(
+  it("R8.5 R8.6 R10.5 toNotificationsResponse passes the schema, keeps the page as stored, and each slot rebuilds the notification's SlotId", async () => {
+    await fc.assert(
       fc.property(rawPageArb, (raw: RawPage) => {
         const page: Page<Notification> = { items: raw.items.map(notificationOf), nextCursor: raw.nextCursor };
         const response: NotificationsResponse = toNotificationsResponse(page);

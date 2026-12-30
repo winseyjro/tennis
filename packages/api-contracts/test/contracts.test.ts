@@ -48,6 +48,9 @@ const EXPECTED_EXPORTS: readonly string[] = [
   "NotificationsResponse",
   "NotificationsQuery",
   "ErrorResponse",
+  // S10 R1.4 (design "Existing tests that change").
+  "CourtView",
+  "CourtsResponse",
 ];
 
 /** Every Zod schema has this method; the tables below need nothing else. */
@@ -134,8 +137,9 @@ describe("R10.1 the package entry", () => {
     expect(Object.keys(contracts).sort()).toEqual([...EXPECTED_EXPORTS].sort());
   });
 
+  // S10 R1.3 adds /courts and leaves the two /me paths as they were (design "Existing tests that change").
   it("ROUTES holds the two /me paths", () => {
-    expect(ROUTES).toEqual({ preferences: "/me/preferences", notifications: "/me/notifications" });
+    expect(ROUTES).toEqual({ preferences: "/me/preferences", notifications: "/me/notifications", courts: "/courts" });
   });
 });
 
@@ -327,6 +331,124 @@ describe("R10.2 PreferencesResponse and the DATA_MODEL.md §3.1 example", () => 
 
   it("rejects the stored item itself, whose userId and timestamps aren't response fields", () => {
     expect(PreferencesResponse.safeParse(STORED_ITEM).success).toBe(false);
+  });
+});
+
+// The courts schemas are read from the namespace import, not imported by name, so that a missing export fails only
+// the S10 cases below instead of failing this file's type check and with it every case above.
+type CourtsSchemaName = "CourtView" | "CourtsResponse";
+function courtsSchema(name: CourtsSchemaName): SafeParser {
+  const value: unknown = Reflect.get(contracts, name);
+  if (typeof value !== "object" || value === null || typeof Reflect.get(value, "safeParse") !== "function") {
+    throw new Error(`@tennis/api-contracts exports no schema named ${name}`);
+  }
+  return value as SafeParser;
+}
+
+// Highbury's Better page with the date left as a placeholder (design "Courts route").
+const VALID_TEMPLATE = "https://bookings.better.org.uk/location/islington-tennis-centre/highbury-tennis/{date}/by-time";
+const VALID_COURT = { id: "highbury-tennis", name: "Highbury Fields Tennis", bookingUrlTemplate: VALID_TEMPLATE };
+const VALID_LIMITS = { maxCourts: 10, maxSubscriptionRows: 50 };
+const VALID_COURTS = {
+  courts: [
+    VALID_COURT,
+    {
+      id: "tufnell-park-tennis",
+      name: "Tufnell Park Tennis",
+      bookingUrlTemplate:
+        "https://bookings.better.org.uk/location/islington-tennis-centre/tufnell-park-tennis/{date}/by-time",
+    },
+  ],
+  limits: VALID_LIMITS,
+};
+
+/** A template of exactly `length` characters that is otherwise valid. */
+const templateOfLength = (length: number): string =>
+  `${VALID_TEMPLATE}${"a".repeat(length - VALID_TEMPLATE.length)}`;
+
+interface CourtsRow {
+  readonly label: string;
+  readonly schema: CourtsSchemaName;
+  readonly value: unknown;
+  readonly accepted: boolean;
+}
+
+describe("S10 R1.1 CourtView", () => {
+  const court = (key: string, value: unknown): unknown => withKey(VALID_COURT, key, value);
+  const row = (label: string, value: unknown, accepted: boolean): CourtsRow => ({
+    label: `${label} is ${accepted ? "accepted" : "rejected"}`,
+    schema: "CourtView",
+    value,
+    accepted,
+  });
+
+  it("accepts a valid court and keeps it unchanged", () => {
+    expect(courtsSchema("CourtView").safeParse(VALID_COURT)).toEqual({ success: true, data: VALID_COURT });
+  });
+
+  it.each<CourtsRow>([
+    row("an extra key", { ...VALID_COURT, extra: 1 }, false),
+    row("a missing bookingUrlTemplate", court("bookingUrlTemplate", undefined), false),
+    row("a 1-character id", court("id", chars(1)), true),
+    row("an empty id", court("id", ""), false),
+    row("a 64-character id", court("id", chars(64)), true),
+    row("a 65-character id", court("id", chars(65)), false),
+    row("a 1-character name", court("name", chars(1)), true),
+    row("an empty name", court("name", ""), false),
+    row("a 100-character name", court("name", chars(100)), true),
+    row("a 101-character name", court("name", chars(101)), false),
+    row("a 512-character template", court("bookingUrlTemplate", templateOfLength(512)), true),
+    row("a 513-character template", court("bookingUrlTemplate", templateOfLength(513)), false),
+    row(
+      "a template without {date}",
+      court("bookingUrlTemplate", VALID_TEMPLATE.replace("{date}", "2027-01-12")),
+      false,
+    ),
+    row("an http:// template", court("bookingUrlTemplate", VALID_TEMPLATE.replace("https://", "http://")), false),
+    row("a template with no scheme", court("bookingUrlTemplate", VALID_TEMPLATE.replace("https://", "")), false),
+  ])("$label", ({ schema, value, accepted }) => {
+    expect(courtsSchema(schema).safeParse(value).success).toBe(accepted);
+  });
+});
+
+describe("S10 R1.2 CourtsResponse", () => {
+  const response = (key: string, value: unknown): unknown => withKey(VALID_COURTS, key, value);
+  const limits = (key: string, value: unknown): unknown => response("limits", withKey(VALID_LIMITS, key, value));
+  const row = (label: string, value: unknown, accepted: boolean): CourtsRow => ({
+    label: `${label} is ${accepted ? "accepted" : "rejected"}`,
+    schema: "CourtsResponse",
+    value,
+    accepted,
+  });
+
+  it("accepts a valid response and keeps it unchanged", () => {
+    expect(courtsSchema("CourtsResponse").safeParse(VALID_COURTS)).toEqual({ success: true, data: VALID_COURTS });
+  });
+
+  it.each<CourtsRow>([
+    row("an extra key", { ...VALID_COURTS, extra: 1 }, false),
+    row("an extra key in limits", response("limits", { ...VALID_LIMITS, extra: 1 }), false),
+    row("a court with an extra key", response("courts", [{ ...VALID_COURT, extra: 1 }]), false),
+    row(
+      "a court without {date} in its template",
+      response("courts", [{ ...VALID_COURT, bookingUrlTemplate: "https://x" }]),
+      false,
+    ),
+    row("no limits", response("limits", undefined), false),
+    row("1 court", response("courts", [VALID_COURT]), true),
+    row("no courts", response("courts", []), false),
+    row("50 courts", response("courts", times(50, VALID_COURT)), true),
+    row("51 courts", response("courts", times(51, VALID_COURT)), false),
+    row("maxCourts 1", limits("maxCourts", 1), true),
+    row("maxCourts 0", limits("maxCourts", 0), false),
+    row("maxCourts 1.5", limits("maxCourts", 1.5), false),
+    row("a string maxCourts", limits("maxCourts", "10"), false),
+    row("maxSubscriptionRows 1", limits("maxSubscriptionRows", 1), true),
+    row("maxSubscriptionRows 0", limits("maxSubscriptionRows", 0), false),
+    row("maxSubscriptionRows 2.5", limits("maxSubscriptionRows", 2.5), false),
+    row("no maxSubscriptionRows", limits("maxSubscriptionRows", undefined), false),
+  ])("$label", ({ schema, value, accepted }) => {
+    expect(courtsSchema(schema).safeParse(value).success).toBe(accepted);
   });
 });
 

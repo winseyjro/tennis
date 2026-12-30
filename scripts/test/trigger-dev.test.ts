@@ -1384,8 +1384,8 @@ describe("R19.2 / R19.19 running trigger-dev as the entry script", () => {
 
 describe("Feature: 02-walking-skeleton, Property 10: The dev trigger's payload is the invoke time in whole UTC seconds", () => {
   // **Validates: Requirements 19.10**
-  it("holds for any instant from 2000 to 2100", () => {
-    fc.assert(
+  it("holds for any instant from 2000 to 2100", async () => {
+    await fc.assert(
       fc.property(
         fc.date({ min: new Date("2000-01-01T00:00:00.000Z"), max: new Date("2100-12-31T23:59:59.999Z"), noInvalidDate: true }),
         (now: Date) => {
@@ -1621,8 +1621,8 @@ function matchesEntry(line: string, e: WorkerEntry): boolean {
 
 describe("Feature: 02-walking-skeleton, Property 12: The dev trigger's summary is complete and its exit code follows the failures", () => {
   // **Validates: Requirements 19.13, 19.14, 19.15, 19.16**
-  it("holds for any observations", () => {
-    fc.assert(
+  it("holds for any observations", async () => {
+    await fc.assert(
       fc.property(summaryCaseArb, (c: SummaryCase) => {
         const { lines, exitCode }: { readonly lines: readonly string[]; readonly exitCode: number } = summarise(
           toObservations(c),

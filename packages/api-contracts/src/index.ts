@@ -4,3 +4,4 @@ export { ROUTES } from "./routes";
 export { DayTimeWindowBody, DayTimeWindowView, PreferencesBody, PreferencesResponse } from "./preferences";
 export { NotificationSlot, NotificationView, NotificationsQuery, NotificationsResponse } from "./notifications";
 export { ErrorResponse } from "./errors";
+export { CourtView, CourtsResponse } from "./courts";

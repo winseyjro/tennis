@@ -4,7 +4,12 @@
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 import { loadEventFixture } from "../handlerFixtures";
 
-export type HttpFixture = "http-get-preferences" | "http-put-preferences" | "http-list-notifications";
+export type HttpFixture =
+  | "http-get-preferences"
+  | "http-put-preferences"
+  | "http-list-notifications"
+  // S10: GET /courts, with the same caller as the other fixtures.
+  | "http-list-courts";
 
 /** The caller behind every fixture: their `sub`, `email` and `name` claims. */
 export const FIXTURE_SUB: string = "8c1f2e9a-3b4d-4a6e-9f10-2d7c5b8e1a23";

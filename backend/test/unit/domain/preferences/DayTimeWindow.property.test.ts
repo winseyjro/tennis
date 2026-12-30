@@ -111,8 +111,8 @@ function slotIdOf(courtId: string, date: string, startTime: string): SlotId {
 }
 
 describe("Feature: 03-domain-model, Property 2: A window contains exactly the slots that start inside it", () => {
-  it("R3.2 / R3.3 / R3.4 / R3.5 contains(slot) ⇔ same London weekday and hourStart ≤ HH < hourEnd", () => {
-    fc.assert(
+  it("R3.2 / R3.3 / R3.4 / R3.5 contains(slot) ⇔ same London weekday and hourStart ≤ HH < hourEnd", async () => {
+    await fc.assert(
       fc.property(caseArb, ({ window, courtId, date, startTime }: Case): void => {
         const expected: boolean =
           oracleWeekday(date) === window.day &&
@@ -124,8 +124,8 @@ describe("Feature: 03-domain-model, Property 2: A window contains exactly the sl
     );
   });
 
-  it("R3.8 on a Clock_Change_Sunday, 00:00/01:00/01:30/02:00 starts match as on the Sunday a week earlier", () => {
-    fc.assert(
+  it("R3.8 on a Clock_Change_Sunday, 00:00/01:00/01:30/02:00 starts match as on the Sunday a week earlier", async () => {
+    await fc.assert(
       fc.property(
         windowPropsArb,
         courtIdArb,

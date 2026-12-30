@@ -11,7 +11,8 @@ import ts from "typescript";
 const REPO_ROOT: string = path.resolve(__dirname, "..", "..");
 const BASE_TSCONFIG: string = path.join(REPO_ROOT, "tsconfig.base.json");
 
-const EXPECTED_WORKSPACES: readonly string[] = ["backend", "infrastructure", "packages/*"];
+// S10 R4.1 adds `frontend` (S10 design "Existing tests that change").
+const EXPECTED_WORKSPACES: readonly string[] = ["backend", "frontend", "infrastructure", "packages/*"];
 const EXPECTED_ROOT_SCRIPTS: readonly string[] = [
   "build",
   "test",
@@ -70,6 +71,9 @@ const API_CONTRACTS_EXPORTS: readonly string[] = [
   "NotificationsResponse",
   "NotificationsQuery",
   "ErrorResponse",
+  // S10 R1.4 adds the courts schemas (S10 design "Existing tests that change").
+  "CourtView",
+  "CourtsResponse",
 ];
 
 // The root devDependencies as S01 left them; S02 may add only S02_ROOT_DEV_DEPENDENCIES (R10.7).
@@ -87,6 +91,114 @@ const S01_ROOT_DEV_DEPENDENCIES: readonly string[] = [
   "typescript-eslint",
 ];
 const S02_ROOT_DEV_DEPENDENCIES: readonly string[] = ["@types/aws-lambda", "fast-check"];
+// S10 R4.7 and R27.9: the root ESLint config lints the frontend with react-hooks (S10 design "Existing tests that
+// change"; agreed in task 4.1).
+const S10_ROOT_DEV_DEPENDENCIES: readonly string[] = ["eslint-plugin-react-hooks"];
+
+// S10 task 4.2: the frontend's runtime dependencies (design D4, D29 and Confirmed facts). As for the backend, the
+// names are checked here and the versions only for exactness. `@tennis/api-contracts` is the workspace link at "0.0.0".
+// `zod` is declared directly for the Runtime_Config schema, at the version api-contracts uses (your decision, 7.2).
+const FRONTEND_RUNTIME_DEPENDENCIES: readonly string[] = [
+  "react",
+  "react-dom",
+  "react-router",
+  "@tanstack/react-query",
+  "react-aria-components",
+  "amazon-cognito-identity-js",
+  "@fontsource-variable/inter",
+  "lucide-react",
+  "@tennis/api-contracts",
+  "zod",
+];
+
+// S10 R6.4: Amplify, AWS SDK clients and any other authentication, OIDC, JWT or SRP package. The Auth_Library is the
+// one auth package the frontend may declare.
+const AUTH_LIBRARY = "amazon-cognito-identity-js";
+const FORBIDDEN_FRONTEND_PACKAGES: readonly RegExp[] = [
+  /^aws-amplify$/,
+  /^@aws-amplify\//,
+  /^aws-sdk$/,
+  /^@aws-sdk\/client-/,
+  /srp/i,
+  /cognito/i,
+  /^@?auth0(\/|$)/,
+  /^@auth\//,
+  /^next-auth$/,
+  /^@okta\//,
+  /^@?firebase(\/|$)/,
+  /^@supabase\//,
+  /^@clerk\//,
+  /^passport(-|$)/,
+  /oidc/i,
+  /^openid-client$/,
+  /^jose$/,
+  /^jsonwebtoken$/,
+  /^jwt-decode$/,
+  /^aws-jwt-verify$/,
+];
+
+function forbiddenFrontendPackages(names: readonly string[]): string[] {
+  return names.filter((name) => name !== AUTH_LIBRARY && FORBIDDEN_FRONTEND_PACKAGES.some((p) => p.test(name)));
+}
+
+// S10 R6.2 (design D29): the only packages allowed in the Auth_Library's production tree. `tslib` is the approved
+// non-AWS exception (Q-S4); `buffer`, `base64-js` and `ieee754` are installed but not shipped (R6.3 checks that).
+const AUTH_TREE_ALLOWLIST: readonly RegExp[] = [
+  /^amazon-cognito-identity-js$/,
+  /^@aws-crypto\//,
+  /^@aws-sdk\//,
+  /^aws-jwt-verify$/,
+  /^@smithy\//,
+  /^tslib$/,
+  /^buffer$/,
+  /^base64-js$/,
+  /^ieee754$/,
+];
+
+// The shape of `npm ls --json`: each node's dependencies are keyed by the installed name. `name` appears when an
+// alias installs a package under another name, so both are checked.
+interface NpmLsNode {
+  readonly name?: string;
+  readonly version?: string;
+  readonly dependencies?: Readonly<Record<string, NpmLsNode>>;
+}
+
+// Every package (name@version) under each Auth_Library node, the library included. The whole tree is searched, so a
+// second copy nested under another package is checked too.
+function authLibraryTree(root: NpmLsNode): string[] {
+  const found = new Set<string>();
+  const collect = (key: string, node: NpmLsNode): void => {
+    for (const name of new Set([key, node.name ?? key])) found.add(`${name}@${node.version ?? "?"}`);
+    for (const [childKey, child] of Object.entries(node.dependencies ?? {})) collect(childKey, child);
+  };
+  const search = (node: NpmLsNode): void => {
+    for (const [key, child] of Object.entries(node.dependencies ?? {})) {
+      if (key === AUTH_LIBRARY || child.name === AUTH_LIBRARY) collect(key, child);
+      else search(child);
+    }
+  };
+  search(root);
+  return [...found].sort();
+}
+
+function outsideAuthAllowlist(packages: readonly string[]): string[] {
+  return packages.filter((p) => {
+    const name = p.slice(0, p.lastIndexOf("@"));
+    return !AUTH_TREE_ALLOWLIST.some((pattern) => pattern.test(name));
+  });
+}
+
+// The task names `npm ls ... amazon-cognito-identity-js -w frontend`, but on npm 11 that filtered form prints only the
+// path to the library, not its dependencies, so the check would pass vacuously. The unfiltered workspace tree holds
+// the library's full subtree. npm ls reads the local tree only (no network).
+function frontendProductionTree(): NpmLsNode {
+  const result = spawnSync("npm", ["ls", "--all", "--omit=dev", "--json", "-w", "frontend"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+  });
+  if (result.status !== 0) throw new Error(`npm ls failed (${String(result.status)}): ${result.stderr}`);
+  return JSON.parse(result.stdout) as NpmLsNode;
+}
 
 interface PackageJson {
   readonly dependencies?: Readonly<Record<string, string>>;
@@ -135,6 +247,14 @@ function workspaceDirs(patterns: readonly string[]): string[] {
   return dirs.sort();
 }
 
+// The folders of the workspace packages npm itself resolves (`npm query` reads the local tree; no network).
+function npmWorkspaceLocations(): string[] {
+  const result = spawnSync("npm", ["query", ".workspace"], { cwd: REPO_ROOT, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`npm query .workspace failed: ${result.stderr}`);
+  const packages = JSON.parse(result.stdout) as readonly { readonly location?: string }[];
+  return packages.map((p) => p.location ?? "").sort();
+}
+
 function readPackageJson(file: string): PackageJson {
   return JSON.parse(readFileSync(file, "utf8")) as PackageJson;
 }
@@ -174,6 +294,11 @@ describe("R2.1 npm workspaces", () => {
       expect.arrayContaining(["backend", "infrastructure", "packages/api-contracts"]),
     );
   });
+
+  // workspaceDirs keeps a plain pattern even when the folder is missing, so ask npm which packages it resolves.
+  it("S10 R4.1 npm resolves the frontend package", () => {
+    expect(npmWorkspaceLocations()).toContain("frontend");
+  });
 });
 
 describe("R2.2 root lockfile tracked", () => {
@@ -207,6 +332,17 @@ describe("R2.4 tsconfig base", () => {
     const parents = extendsValue === undefined ? [] : [extendsValue].flat();
     expect(parents.map((p) => path.resolve(path.dirname(file), p))).toContain(BASE_TSCONFIG);
   });
+
+  it("S10 R4.3 frontend/tsconfig.json uses ESNext, Bundler resolution, the DOM libs and react-jsx", () => {
+    const options = readTsConfig(path.join(REPO_ROOT, "frontend", "tsconfig.json")).compilerOptions ?? {};
+    const lib = (Array.isArray(options["lib"]) ? (options["lib"] as unknown[]) : []).map((l) => String(l).toLowerCase());
+    expect({
+      module: String(options["module"]).toLowerCase(),
+      moduleResolution: String(options["moduleResolution"]).toLowerCase(),
+      jsx: String(options["jsx"]).toLowerCase(),
+    }).toEqual({ module: "esnext", moduleResolution: "bundler", jsx: "react-jsx" });
+    expect(lib).toEqual(expect.arrayContaining(["dom", "dom.iterable"]));
+  });
 });
 
 describe("R2.5 backend layout", () => {
@@ -233,7 +369,7 @@ describe("R10.7 runtime and dev dependencies", () => {
 
   it("root adds only @types/aws-lambda and fast-check to the S01 devDependencies", () => {
     expect(Object.keys(rootPackage.devDependencies ?? {}).sort()).toEqual(
-      [...S01_ROOT_DEV_DEPENDENCIES, ...S02_ROOT_DEV_DEPENDENCIES].sort(),
+      [...S01_ROOT_DEV_DEPENDENCIES, ...S02_ROOT_DEV_DEPENDENCIES, ...S10_ROOT_DEV_DEPENDENCIES].sort(),
     );
   });
 
@@ -244,6 +380,107 @@ describe("R10.7 runtime and dev dependencies", () => {
   it("root declares no runtime dependencies", () => {
     // Lambda code is bundled from backend/, so a root runtime dependency would be unused or a misplaced install.
     expect(rootPackage.dependencies ?? {}).toEqual({});
+  });
+});
+
+describe("S10 frontend dependencies", () => {
+  // Read inside each case: until the workspace exists, a read at collection time would fail every case in this file.
+  const frontendPackage = (): PackageJson => readPackageJson(path.join(REPO_ROOT, "frontend", "package.json"));
+
+  it("R4.1 pins every frontend dependency and devDependency to an exact version", () => {
+    const { dependencies = {}, devDependencies = {} } = frontendPackage();
+    expect([...notExact(dependencies), ...notExact(devDependencies)]).toEqual([]);
+  });
+
+  it("R6.4 declares exactly the approved runtime dependencies", () => {
+    expect(Object.keys(frontendPackage().dependencies ?? {}).sort()).toEqual([...FRONTEND_RUNTIME_DEPENDENCIES].sort());
+  });
+
+  it("R6.4 links @tennis/api-contracts at 0.0.0", () => {
+    expect(frontendPackage().dependencies?.["@tennis/api-contracts"]).toBe("0.0.0");
+  });
+
+  it("R6.4 declares no Amplify package, AWS SDK client or other auth package", () => {
+    const { dependencies = {}, devDependencies = {} } = frontendPackage();
+    expect(forbiddenFrontendPackages([...Object.keys(dependencies), ...Object.keys(devDependencies)])).toEqual([]);
+  });
+
+  // Guards the R6.4 case against passing vacuously if the patterns stop matching.
+  it("R6.4 the forbidden patterns catch known auth packages and spare the Auth_Library", () => {
+    const known = [
+      "aws-amplify",
+      "@aws-amplify/auth",
+      "@aws-sdk/client-cognito-identity-provider",
+      "cognito-srp-helper",
+      "amazon-cognito-auth-js",
+      "oidc-client-ts",
+      "@auth0/auth0-react",
+    ];
+    expect(forbiddenFrontendPackages([...known, AUTH_LIBRARY, "react", "@tennis/api-contracts"])).toEqual(known);
+  });
+
+  describe("R6.2 Auth_Library production tree", () => {
+    // One npm ls run for the cases below; read lazily so a missing workspace fails these cases, not the file.
+    let tree: string[] | undefined;
+    const installedAuthTree = (): string[] => (tree ??= authLibraryTree(frontendProductionTree()));
+
+    it("contains only allowlisted packages", () => {
+      expect(outsideAuthAllowlist(installedAuthTree())).toEqual([]);
+    });
+
+    // Guards the case above against passing vacuously on an empty or path-only tree: the library's known direct and
+    // transitive dependencies must all be found.
+    it("finds the Auth_Library and its known dependencies", () => {
+      const names = new Set(installedAuthTree().map((p) => p.slice(0, p.lastIndexOf("@"))));
+      expect([...names]).toEqual(
+        expect.arrayContaining([AUTH_LIBRARY, "@aws-crypto/sha256-js", "aws-jwt-verify", "buffer", "tslib"]),
+      );
+    });
+
+    it("rejects an outsider nested anywhere under the Auth_Library, and ignores packages outside it", () => {
+      const synthetic: NpmLsNode = {
+        dependencies: {
+          "@tennis/frontend": {
+            version: "0.0.0",
+            dependencies: {
+              react: { version: "19.3.1", dependencies: { scheduler: { version: "0.27.0" } } },
+              [AUTH_LIBRARY]: {
+                version: "10.1.0",
+                dependencies: {
+                  "@aws-crypto/sha256-js": {
+                    version: "5.2.0",
+                    dependencies: {
+                      "@smithy/util-utf8": { version: "2.3.0", dependencies: { "left-pad": { version: "1.3.0" } } },
+                      tslib: { version: "2.9.1" },
+                    },
+                  },
+                  "js-cookie": { version: "3.0.5" },
+                  // An alias: installed as `buffer`, but really another package.
+                  buffer: { name: "evil-buffer", version: "1.0.0" },
+                },
+              },
+            },
+          },
+        },
+      };
+      expect(outsideAuthAllowlist(authLibraryTree(synthetic))).toEqual([
+        "evil-buffer@1.0.0",
+        "js-cookie@3.0.5",
+        "left-pad@1.3.0",
+      ]);
+    });
+
+    it("rejects look-alike names that only share a prefix with an allowlisted package", () => {
+      expect(
+        outsideAuthAllowlist([
+          "tslib-evil@1.0.0",
+          "@aws-sdkx/types@1.0.0",
+          "aws-crypto@1.0.0",
+          "@smithy/types@4.21.0",
+          "@aws-sdk/types@3.975.2",
+        ]),
+      ).toEqual(["tslib-evil@1.0.0", "@aws-sdkx/types@1.0.0", "aws-crypto@1.0.0"]);
+    });
   });
 });
 
@@ -282,6 +519,11 @@ describe("R2.7 root scripts", () => {
 
   it.each(EXPECTED_ROOT_SCRIPTS)("defines a non-empty %s script", (name: string) => {
     expect(scripts[name]?.trim() ?? "").not.toBe("");
+  });
+
+  it("S10 R4.3 build ends with tsc --noEmit -p frontend", () => {
+    const commands = (scripts["build"] ?? "").split("&&").map((c) => c.trim().split(/\s+/).join(" "));
+    expect(commands[commands.length - 1]).toBe("tsc --noEmit -p frontend");
   });
 });
 

@@ -80,8 +80,8 @@ const instantArb: fc.Arbitrary<Date> = fc.date({
 });
 
 describe("Property 1 / R7.1 / R7.2 / R7.5 slot item round trip", () => {
-  it("toItem writes exactly the §3.3 attributes with the expected values, and the item passes the schema", () => {
-    fc.assert(
+  it("toItem writes exactly the §3.3 attributes with the expected values, and the item passes the schema", async () => {
+    await fc.assert(
       fc.property(slotArb, instantArb, (slot: CourtSlot, at: Date): void => {
         const item: CourtAvailabilityItem = toItem(slot, at);
         const courtId: string = slot.id.courtId.value;
@@ -107,8 +107,8 @@ describe("Property 1 / R7.1 / R7.2 / R7.5 slot item round trip", () => {
     );
   });
 
-  it("toDomain(toItem(slot, at)) equals the original slot", () => {
-    fc.assert(
+  it("toDomain(toItem(slot, at)) equals the original slot", async () => {
+    await fc.assert(
       fc.property(slotArb, instantArb, (slot: CourtSlot, at: Date): void => {
         const back: CourtSlot = toDomain(toItem(slot, at));
         expect(back).toBeInstanceOf(CourtSlot);

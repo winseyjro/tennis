@@ -49,8 +49,8 @@ function oracleKeys(generated: GeneratedPreferences): string[] {
 }
 
 describe("Feature: 03-domain-model, Property 4: Subscription keys are the court × hour expansion, each once", () => {
-  it("R7.1 active: the keys are courts × distinct (day, hour), each once, sorted, with matching fields", () => {
-    fc.assert(
+  it("R7.1 active: the keys are courts × distinct (day, hour), each once, sorted, with matching fields", async () => {
+    await fc.assert(
       fc.property(preferencesArb({ active: true }), (generated: GeneratedPreferences): void => {
         const keys: readonly CourtDayHour[] = generated.preferences.subscriptionKeys();
         const texts: string[] = keys.map((key: CourtDayHour): string => key.toString());
@@ -72,8 +72,8 @@ describe("Feature: 03-domain-model, Property 4: Subscription keys are the court 
     );
   });
 
-  it("R7.2 inactive, and pause() of active: no keys", () => {
-    fc.assert(
+  it("R7.2 inactive, and pause() of active: no keys", async () => {
+    await fc.assert(
       fc.property(preferencesArb(), (generated: GeneratedPreferences): void => {
         if (!generated.active) {
           expect(generated.preferences.subscriptionKeys()).toEqual([]);
