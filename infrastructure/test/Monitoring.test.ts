@@ -28,6 +28,9 @@ const SENDING = {
   // S09 fields, also unread by Monitoring (mechanical, S09 R15.6).
   siteDomain: "site.monitoring-test.test",
   siteWwwRedirect: false,
+  // S13 StageConfig fields (mechanical): no sender for the pool, no allow-list.
+  authSenderAddress: null,
+  allowedRecipients: null,
 } as const;
 
 interface ConfigCase {

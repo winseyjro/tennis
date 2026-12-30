@@ -138,12 +138,16 @@ const USER_NOTIFICATION_QUEUE_URL: string =
 const SENDER_ADDRESS: string = "courts@example.com";
 const CONFIGURATION_SET: string = "TennisDev-App-EmailSending-ConfigurationSet";
 
-// EVERY_VARIABLE plus the variables only S06 functions read.
+// S13 R7.1: the Notifier's site URL, for the alerts link.
+const SITE_URL: string = "https://dev.courtping.net";
+
+// EVERY_VARIABLE plus the variables only S06 functions read, and S13's required SITE_URL.
 const S06_EVERY_VARIABLE: NodeJS.ProcessEnv = {
   ...EVERY_VARIABLE,
   USER_NOTIFICATION_QUEUE_URL,
   SENDER_ADDRESS,
   SES_CONFIGURATION_SET: CONFIGURATION_SET,
+  SITE_URL,
 };
 
 describe.each<[string, string, Readonly<Record<string, string>>]>([
@@ -161,6 +165,8 @@ describe.each<[string, string, Readonly<Record<string, string>>]>([
       NOTIFICATION_HISTORY_TABLE: NOTIFICATIONS_TABLE,
       SENDER_ADDRESS,
       SES_CONFIGURATION_SET: CONFIGURATION_SET,
+      // S13 R7.1: required, so it is one of the Notifier's own variables.
+      SITE_URL,
     },
   ],
 ])("S06 %s %s", (_requirement: string, schemaName: string, own: Readonly<Record<string, string>>) => {
@@ -211,4 +217,98 @@ describe("S06 R8.4 NotifierEnv SENDER_ADDRESS", () => {
     expect(message).not.toContain("not-an-address");
     for (const value of Object.values(S06_EVERY_VARIABLE)) expect(message).not.toContain(value);
   });
+});
+
+// S13 D14: the dev recipient guard. ALLOWED_RECIPIENTS is optional; when set it is a comma-separated list of email
+// addresses, at least one, parsed into a Set of lower-case addresses.
+describe("S13 R6.3 NotifierEnv ALLOWED_RECIPIENTS", () => {
+  const NOTIFIER_OWN: Readonly<Record<string, string>> = {
+    USER_PREFERENCES_TABLE: PREFERENCES_TABLE,
+    COURT_AVAILABILITY_TABLE: TABLE_NAME,
+    NOTIFICATION_HISTORY_TABLE: NOTIFICATIONS_TABLE,
+    SENDER_ADDRESS,
+    SES_CONFIGURATION_SET: CONFIGURATION_SET,
+    SITE_URL,
+  };
+
+  function load(allowedRecipients: string | undefined): Record<string, unknown> {
+    const env: NodeJS.ProcessEnv = { ...S06_EVERY_VARIABLE };
+    if (allowedRecipients !== undefined) env["ALLOWED_RECIPIENTS"] = allowedRecipients;
+    return loadEnv(s07Schema("NotifierEnv"), env) as Record<string, unknown>;
+  }
+
+  it("is valid when unset, and then the result has no list", () => {
+    const result: Record<string, unknown> = load(undefined);
+    expect(result["ALLOWED_RECIPIENTS"]).toBeUndefined();
+    expect(result).toEqual(NOTIFIER_OWN);
+  });
+
+  it("parses one address into a Set holding it", () => {
+    expect(load("winseyjro@googlemail.com")["ALLOWED_RECIPIENTS"]).toStrictEqual(
+      new Set(["winseyjro@googlemail.com"]),
+    );
+  });
+
+  it("lower-cases every entry into a Set", () => {
+    expect(load("Winseyjro@GoogleMail.com,ALEX@example.COM")["ALLOWED_RECIPIENTS"]).toStrictEqual(
+      new Set(["winseyjro@googlemail.com", "alex@example.com"]),
+    );
+  });
+
+  it("returns the other variables unchanged alongside the list", () => {
+    const result: Record<string, unknown> = load("alex@example.com");
+    expect(result).toEqual({ ...NOTIFIER_OWN, ALLOWED_RECIPIENTS: new Set(["alex@example.com"]) });
+  });
+
+  it.each<[string, string, readonly string[]]>([
+    ["empty", "", []],
+    ["a single entry that isn't an address", "not-an-address", ["not-an-address"]],
+    ["one bad entry after a good one", "alex@example.com,not-an-address", ["alex@example.com", "not-an-address"]],
+    ["an empty entry between commas", "alex@example.com,,sam@example.com", ["alex@example.com", "sam@example.com"]],
+  ])(
+    "throws a ValidationError naming ALLOWED_RECIPIENTS, and no value, when it is %s",
+    (_case: string, value: string, entries: readonly string[]) => {
+      const error: unknown = thrownBy(() => load(value));
+      expect(error).toBeInstanceOf(ValidationError);
+      const message: string = (error as ValidationError).message;
+      expect(message).toContain("ALLOWED_RECIPIENTS");
+      for (const entry of entries) expect(message).not.toContain(entry);
+      for (const other of Object.values(S06_EVERY_VARIABLE)) expect(message).not.toContain(other);
+    },
+  );
+});
+
+// S13 Q8: SITE_URL is the base of the alerts link, so it must be an https URL that "/alerts" can be appended to.
+describe("S13 R7.1 NotifierEnv SITE_URL", () => {
+  function load(siteUrl: string | undefined): Record<string, unknown> {
+    const env: NodeJS.ProcessEnv = { ...S06_EVERY_VARIABLE };
+    if (siteUrl === undefined) delete env["SITE_URL"];
+    else env["SITE_URL"] = siteUrl;
+    return loadEnv(s07Schema("NotifierEnv"), env) as Record<string, unknown>;
+  }
+
+  it.each(["https://dev.courtping.net", "https://courtping.net"])("returns %s as it is", (siteUrl: string) => {
+    expect(load(siteUrl)["SITE_URL"]).toBe(siteUrl);
+  });
+
+  it.each<[string, string | undefined]>([
+    ["missing", undefined],
+    ["empty", ""],
+    ["not a URL", "dev.courtping.net"],
+    ["http", "http://dev.courtping.net"],
+    ["another protocol", "ftp://dev.courtping.net"],
+    ["ending in a slash", "https://dev.courtping.net/"],
+    ["a path ending in a slash", "https://dev.courtping.net/app/"],
+  ])(
+    "throws a ValidationError naming SITE_URL, and not its value, when it is %s",
+    (_case: string, value: string | undefined) => {
+      const error: unknown = thrownBy(() => load(value));
+      expect(error).toBeInstanceOf(ValidationError);
+      const message: string = (error as ValidationError).message;
+      expect(message).toContain("SITE_URL");
+      // The host is the part every bad value shares, so a message quoting any of them contains it.
+      expect(message).not.toContain("courtping.net");
+      for (const other of Object.values(S06_EVERY_VARIABLE)) expect(message).not.toContain(other);
+    },
+  );
 });

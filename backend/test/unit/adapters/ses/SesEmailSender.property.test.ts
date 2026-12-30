@@ -4,7 +4,8 @@
 // SesEmailSender.test.ts pins the one-slot email and SES's real not-verified message. This test covers any email,
 // any configuration and any SES outcome: the SendEmail input must be exactly the R8.1 mapping, an accepted send
 // resolves to the MessageId, and a failed one rejects with an EmailSendError that names the SES error and holds none
-// of the addresses from the input or the SES message (D18).
+// of the addresses from the input or the SES message (D18). Since S13 (R4.1, R4.2) an SES error named
+// MessageRejected rejects with a PermanentEmailRejection instead, held to the same message rules.
 // fast-check 5 has no default export; the root Jest config transpiles it to CommonJS, so use the namespace import.
 import * as fc from "fast-check";
 import {
@@ -15,7 +16,7 @@ import {
   type SendEmailCommandOutput,
 } from "@aws-sdk/client-sesv2";
 import { EmailSendError, SesEmailSender, type SesEmailSenderConfig } from "../../../../src/adapters/ses/SesEmailSender";
-import type { OutgoingEmail } from "../../../../src/application/ports/EmailSender";
+import { type OutgoingEmail, PermanentEmailRejection } from "../../../../src/application/ports/EmailSender";
 
 const RUNS = 100;
 
@@ -95,6 +96,8 @@ const emailArb: fc.Arbitrary<OutgoingEmail> = fc.record({
 
 const configArb: fc.Arbitrary<SesEmailSenderConfig> = fc.record({
   senderAddress: fc.emailAddress(),
+  // S13 D19: a display name. Letters, digits and spaces only, so no quoting or escaping rule is assumed.
+  senderName: fc.stringMatching(/^[A-Za-z][A-Za-z0-9 ]{0,29}$/),
   configurationSetName: fc.stringMatching(/^[A-Za-z0-9_-]{1,64}$/),
 });
 
@@ -193,7 +196,8 @@ describe("R8.1 / R8.2 / R8.3 SesEmailSender for any email, configuration and SES
         expect(commands).toEqual(["SendEmailCommand"]);
         expect(inputs).toStrictEqual([
           {
-            FromEmailAddress: scenario.config.senderAddress,
+            // S13 R7.6: the quoted display name, then the bare sender address.
+            FromEmailAddress: `"${scenario.config.senderName}" <${scenario.config.senderAddress}>`,
             Destination: { ToAddresses: [scenario.email.to] },
             Content: {
               Simple: {
@@ -214,9 +218,11 @@ describe("R8.1 / R8.2 / R8.3 SesEmailSender for any email, configuration and SES
         }
         if (!("rejected" in settled)) throw new Error(`Expected a rejection, got ${JSON.stringify(settled)}`);
         const error: unknown = settled.rejected;
-        expect(error).toBeInstanceOf(EmailSendError);
+        // S13 R4.1/R4.2: only an SES error named MessageRejected is permanent; everything else is retried as before.
+        const permanent: boolean = scenario.outcome.kind === "rejected" && scenario.outcome.errorName === "MessageRejected";
+        expect(error).toBeInstanceOf(permanent ? PermanentEmailRejection : EmailSendError);
         const { name, message } = error as Error;
-        expect(name).toBe("EmailSendError");
+        expect(name).toBe(permanent ? "PermanentEmailRejection" : "EmailSendError");
         if (scenario.outcome.kind === "rejected") expect(message).toContain(scenario.outcome.errorName);
         for (const address of addressesOf(scenario)) {
           expect(message).not.toContain(address);

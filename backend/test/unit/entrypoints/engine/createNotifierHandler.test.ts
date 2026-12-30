@@ -1,6 +1,6 @@
 import { FullBatchFailureError } from "@aws-lambda-powertools/batch";
 import type { SQSBatchResponse, SQSEvent, SQSRecord } from "aws-lambda";
-import type { OutgoingEmail } from "../../../../src/application/ports/EmailSender";
+import { type OutgoingEmail, PermanentEmailRejection } from "../../../../src/application/ports/EmailSender";
 import { EmailComposer } from "../../../../src/application/services/EmailComposer";
 import { NotifyUser } from "../../../../src/application/use-cases/NotifyUser";
 import { CourtCatalogue } from "../../../../src/domain/courts/CourtCatalogue";
@@ -100,8 +100,9 @@ function harness(options: HarnessOptions = {}): Harness {
     new InMemorySlotRepository({ journal, initial: options.slots ?? [OPEN_SLOT] }),
     notifications,
     sender,
-    new EmailComposer(new CourtCatalogue(COURTS)),
+    new EmailComposer(new CourtCatalogue(COURTS), "https://dev.courtping.net"),
     new FixedClock(NOW),
+    { allowedRecipients: null },
   );
   return { journal, notifications, sender, logger, handler: createNotifierHandler({ notifyUser, logger }) };
 }
@@ -258,6 +259,63 @@ describe("R6.9 a notification AP-08 doesn't store logs `notification not recorde
     const line: LogEntry = onlyLine(h.logger, "notification not recorded");
     expect(line.level).toBe("warn");
     expect(line.attributes).toStrictEqual({ userId: ALEX, sesMessageId: "msg-1" });
+  });
+});
+
+describe("S13 R4.4 a permanent rejection logs `notification rejected` and the record succeeds", () => {
+  // What SesEmailSender throws for MessageRejected, with the recipient as an own property as SDK metadata could be:
+  // the line must carry only the result's redacted message (S06 D17, D18).
+  const REJECTION_MESSAGE: string =
+    "MessageRejected: Email address is not verified. The following identities failed the check in region EU-WEST-2: <address>";
+  function permanentRejection(): Error {
+    return Object.assign(new PermanentEmailRejection(REJECTION_MESSAGE), { recipient: EMAILS[ALEX] });
+  }
+
+  it("logs warn with userId, slotCount and error, reports no batch item failure, and goes on to the next user", async () => {
+    const h: Harness = harness({ preferences: [preferencesFor(ALEX), preferencesFor(SAM)] });
+    h.sender.failNext(permanentRejection());
+
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("m-1", bodyFor(ALEX)), sqsRecord("m-2", bodyFor(SAM))),
+      lambdaContext(CONTEXT_NAME),
+    );
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(recipients(h.sender)).toEqual([EMAILS[SAM]]);
+    const failed: Notification | null = await h.notifications.latestFor(UserId.of(ALEX));
+    expect(failed?.deliveryStatus).toBe("failed");
+    expect(failed?.messageId).toBeUndefined();
+    expect(messages(h.logger)).toEqual(["notification rejected", "user notified"]);
+    const line: LogEntry = onlyLine(h.logger, "notification rejected");
+    expect(line.level).toBe("warn");
+    expect(line.attributes).toStrictEqual({ userId: ALEX, slotCount: 1, error: REJECTION_MESSAGE });
+    expect(JSON.stringify(h.logger.entries)).not.toContain(EMAILS[ALEX]);
+  });
+
+  it("a batch whose only record is rejected succeeds instead of throwing FullBatchFailureError", async () => {
+    const h: Harness = harness();
+    h.sender.failNext(permanentRejection());
+
+    const response: SQSBatchResponse = await h.handler(FIXTURE, lambdaContext(CONTEXT_NAME));
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(recordCalls(h.journal)).toEqual([`record ${ALEX} ${NOW.toISOString()}`]);
+  });
+
+  it("also logs `notification not recorded` with the userId when AP-08 doesn't store the failed notification", async () => {
+    // Stored at NOW for other slots: the send is attempted (the slots differ), then the record at NOW finds the key
+    // taken, so the result's recorded is false.
+    const h: Harness = harness({ notifications: [notification(ALEX, NOW, [slotId("11:00")])] });
+    h.sender.failNext(permanentRejection());
+
+    const response: SQSBatchResponse = await h.handler(FIXTURE, lambdaContext(CONTEXT_NAME));
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(messages(h.logger)).toEqual(["notification rejected", "notification not recorded"]);
+    const line: LogEntry = onlyLine(h.logger, "notification not recorded");
+    expect(line.level).toBe("warn");
+    // A failed notification has no SES message ID to name.
+    expect(line.attributes).toStrictEqual({ userId: ALEX });
   });
 });
 

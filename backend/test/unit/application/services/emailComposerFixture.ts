@@ -44,7 +44,7 @@ export function composeFixtureEmail(): FixtureEmail {
     windows: [DayTimeWindow.of({ day: 0, hourStart: 0, hourEnd: 24 })],
     active: true,
   });
-  return new EmailComposer(catalogue).compose(recipient, [
+  return new EmailComposer(catalogue, "https://dev.courtping.net").compose(recipient, [
     slot("highbury-tennis", "2026-12-27", "00:00", 1285, 1),
     slot("highbury-tennis", "2027-01-02", "23:30", 123456, 2),
     slot("tennis-court-outdoor", "2026-10-25", "01:30", 5, 3),

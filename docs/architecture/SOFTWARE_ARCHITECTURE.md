@@ -14,7 +14,10 @@
 > handler's subscriber lookup and the notifier (§5.1, §6.1, §7), and added the SQS and SES adapters, the send pacing
 > and the Better rule for entries that can't be booked yet (§8), so deployed code now calls every access pattern.
 > S10 (`10-frontend-app`) added the `GET /courts` route, which reads no table (§7), and the `frontend/` workspace
-> (§8), whose architecture is in [`FRONTEND.md`](./FRONTEND.md).
+> (§8), whose architecture is in [`FRONTEND.md`](./FRONTEND.md). S13 (`13-auth-email-from-domain`) gave `NotifyUser`
+> the dev recipient guard, the daily cap and the permanent-rejection outcome, gave the alert email the CourtPing
+> sender name, sign-off and alerts link (§5.1, §5.2, §6.1, §7, §8), and moved the user pool's emails onto SES, which
+> is infrastructure only.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where) and
 > [`DATA_MODEL.md`](./DATA_MODEL.md) (tables and access patterns `AP-01`…`AP-13`).
@@ -211,7 +214,7 @@ changed in S06 apart from a comment in `NotifyUser.ts`.
 | `QueueCourtChecks` | `engine/orchestrator` | `CourtCheckQueue` | none | `{ courtsQueued }` |
 | `CheckCourtAvailability` | `engine/worker` | `BookingProviders`, `SlotRepository` (AP-01, AP-02, AP-03), `Clock` | AP-01, AP-02, AP-03 | `{ courtId, dates, slotsFetched, slotsWritten, slotsClosed }`; throws `CourtCheckError` if any date failed |
 | `FindSubscribersForOpenedSlots` | `engine/stream-handler` | `SubscriptionRepository`, `UserNotificationQueue` | AP-04 | `{ slotsOpened, keysQueried, usersQueued }` |
-| `NotifyUser` | `engine/notifier` | `PreferencesRepository`, `SlotRepository` (AP-06 only), `NotificationRepository`, `EmailSender`, `Clock`; uses `EmailComposer` | AP-05, AP-06, AP-07, AP-08 | `{ userId, outcome: "sent", slotCount, messageId, recorded }` or `{ userId, outcome: "skipped", reason, slotCount }` |
+| `NotifyUser` | `engine/notifier` | `PreferencesRepository`, `SlotRepository` (AP-06 only), `NotificationRepository`, `EmailSender`, `Clock`; uses `EmailComposer`; takes `NotifyUserLimits` (S13) | AP-05, AP-06, AP-07, AP-11 (S13), AP-08 | `{ userId, outcome: "sent", slotCount, messageId, recorded }`, `{ userId, outcome: "skipped", reason, slotCount }` or, since S13, `{ userId, outcome: "failed", reason: "rejected", slotCount, error, recorded }` |
 | `SyncSubscriptions` | `engine/subscription-sync` | `SubscriptionRepository` | AP-12, AP-13 | `{ userId, added, removed }` |
 | `GetPreferences` | `api/get-preferences` (`GET /me/preferences`) | `PreferencesRepository` | AP-09 | `Preferences`; `NotFoundError` if never saved |
 | `SavePreferences` | `api/put-preferences` (`PUT /me/preferences`) | `PreferencesRepository`, `Clock` (plus a `PreferencePolicy`) | AP-10 | the saved `Preferences` |
@@ -254,6 +257,18 @@ How the S03 use cases behave:
   sends, and records a `sent` notification after the send. `recorded: false` means `record` found a notification
   with the same `sentAt`. Port errors propagate, so a failed record after a successful send can repeat the email on
   retry, as `DATA_MODEL.md` AP-08 accepts.
+- **`NotifyUser` since S13** takes `NotifyUserLimits` (`{ allowedRecipients: ReadonlySet<string> | null }`) as its
+  seventh constructor argument, and runs three more checks (S13 D12 to D14):
+  - **Guard.** After AP-05, when `allowedRecipients` isn't `null` and the preferences' email in lower case isn't in
+    it, it skips with `recipient-not-allowed` and `slotCount` 0, before any slot read.
+  - **Cap.** After the AP-07 check passes, it reads AP-11 (`listFor(userId, { limit: DAILY_EMAIL_CAP })`). When all
+    `DAILY_EMAIL_CAP` (20) are `sent` with `sentAt` strictly after `now − DAILY_CAP_WINDOW_MS` (24 hours), it skips
+    with `daily-cap`. Only `sent` counts, so the worst case is 2 × 20 − 1 = 39 emails in 24 hours.
+  - **Rejection.** When the send throws `PermanentEmailRejection` (§5.2), it records a `failed` notification with
+    the matched slot IDs and no message ID, and returns `outcome: "failed"`, `reason: "rejected"`, the slot count,
+    the error's (already redacted) message and `recorded`. Any other send error is rethrown, as before. A failing
+    record of the `failed` notification is rethrown too. A latest `failed` notification with the same set makes the
+    next run skip with `already-notified`.
 - **`SyncSubscriptions.execute(userId, current)`** reconciles `current?.subscriptionKeys() ?? []` (empty when paused
   or deleted) against `keysFor(userId)` and calls `apply` only when there is something to add or remove. `current`
   for another user is a `ValidationError`.
@@ -292,7 +307,9 @@ How S06 wired its two use cases (builders in §6.1, handlers in §7, adapters in
 - **`NotifyUser`** runs once per user-notification message. `composition/notifyUser.ts` gives it
   `DynamoPreferencesRepository` (AP-05), `DynamoSlotRepository` (AP-06), `DynamoNotificationRepository` (AP-07,
   AP-08), all on one shared `documentClient()`, then `PacedEmailSender` wrapped around `SesEmailSender` as its
-  `EmailSender`, `new EmailComposer(new CourtCatalogue(COURTS))` and `systemClock`. The dedupe stays set equality
+  `EmailSender`, `new EmailComposer(new CourtCatalogue(COURTS), env.SITE_URL)` (the URL since S13), `systemClock`
+  and, since S13, `{ allowedRecipients: env.ALLOWED_RECIPIENTS ?? null }`. `SesEmailSender` gets
+  `senderName: SENDER_NAME` (`"CourtPing"`, a constant beside `SEND_INTERVAL_MS`). The dedupe stays set equality
   against the latest notification (S06 D2): a slot that is booked and freed again isn't sent a second time, and
   `DATA_MODEL.md` §8 Q7 records that gap for a later spec. The notifier runs its records one after another, so a
   second message for the same user sees the first one's AP-08 write and is skipped as `already-notified` (S06 D16).
@@ -310,6 +327,10 @@ from pence and weekdays from a fixed English table (no `Intl` or locale call), a
 value, which the legacy notifier didn't. S03 built it with structural and escaping tests. S06 kept S03's wording and
 locked it with golden files: `EmailComposer.golden.test.ts` compares the subject, text and HTML of five cases byte
 for byte with the files in `backend/test/fixtures/emails/`, and rewrites them only when run with `UPDATE_GOLDEN=1`.
+S13 changed only the footer (S13 D15, D18): the constructor takes `siteUrl`, and after "Book quickly before they're
+gone!" both bodies have `Change or pause these alerts: <siteUrl>/alerts` (a link in HTML, the URL escaped) and the
+sign-off "The CourtPing team", replacing "Best regards, Tennis Court Notifier". The subject, heading, greeting,
+summary and slot list are unchanged, and the golden files changed only in their footer lines.
 
 ### 5.2 Ports
 
@@ -400,7 +421,11 @@ Signatures that S03 fixed (each port is one file in `application/ports/`):
 - `SubscriptionRepository.userIdsFor` and `keysFor` return each value once, in any order. `apply(userId, add, remove)`
   is idempotent, and a key in both lists is a `ValidationError`.
 - `EmailSender.send(email: OutgoingEmail)` resolves to the provider's message ID and throws when the email isn't
-  accepted. `OutgoingEmail` is `{ to, subject, text, html }`; the sender address is adapter configuration.
+  accepted. `OutgoingEmail` is `{ to, subject, text, html }`; the sender address is adapter configuration. Since S13
+  the port file also exports `PermanentEmailRejection`: the provider refused this one email for good, so a retry
+  won't help, and `NotifyUser` records it as `failed`. Any other rejection may succeed later, so `NotifyUser`
+  rethrows it. The class lives in the port so the use case can catch it without importing an adapter, and its
+  message must already be safe to log.
 - `UserNotificationQueue.enqueue(userIds)` sends one message per user. Its message contract `UserNotificationMessage`
   (`{ userId }`, strict Zod) lives in the port file, like `CourtCheckMessage` (§7).
 
@@ -529,7 +554,7 @@ with an explicit env and no AWS call.
 | `buildListNotifications` | list-notifications | `DynamoNotificationRepository` | `NotificationsApiEnv` | `NOTIFICATION_HISTORY_TABLE` | AP-11 |
 | `buildSyncSubscriptions` | subscription-sync | `DynamoSubscriptionRepository` | `SubscriptionSyncEnv` | `COURT_SUBSCRIPTION_TABLE` | AP-12, AP-13 |
 | `buildFindSubscribers` | stream-handler | `DynamoSubscriptionRepository` | `StreamHandlerEnv` | `COURT_SUBSCRIPTION_TABLE` (and `USER_NOTIFICATION_QUEUE_URL` for `SqsUserNotificationQueue`) | AP-04 |
-| `buildNotifyUser` | notifier | `DynamoPreferencesRepository`, `DynamoSlotRepository`, `DynamoNotificationRepository` | `NotifierEnv` | `USER_PREFERENCES_TABLE`, `COURT_AVAILABILITY_TABLE`, `NOTIFICATION_HISTORY_TABLE` (and `SENDER_ADDRESS`, `SES_CONFIGURATION_SET` for `SesEmailSender`) | AP-05, AP-06, AP-07, AP-08 |
+| `buildNotifyUser` | notifier | `DynamoPreferencesRepository`, `DynamoSlotRepository`, `DynamoNotificationRepository` | `NotifierEnv` | `USER_PREFERENCES_TABLE`, `COURT_AVAILABILITY_TABLE`, `NOTIFICATION_HISTORY_TABLE` (and `SENDER_ADDRESS`, `SES_CONFIGURATION_SET` for `SesEmailSender`; since S13 `SITE_URL` for `EmailComposer` and the optional `ALLOWED_RECIPIENTS` for the guard) | AP-05, AP-06, AP-07, AP-11 (S13), AP-08 |
 
 The get and put functions share `PreferencesApiEnv`, but each is its own Lambda with its own builder, because each
 role grants one action (`GetItem` or `UpdateItem`). The sync's env names only CourtSubscription: it never receives the
@@ -537,7 +562,10 @@ UserPreferences table name, and its role can only read that table's stream, so i
 to and start a loop. The stream handler's env names only CourtSubscription and the queue, so it can read
 subscriptions but can't touch the CourtAvailability table whose stream it reads. `NotifierEnv` checks
 `SENDER_ADDRESS` as an email address, so a bad deploy fails at cold start instead of at the first send; the address
-appears in no backend file (S06 D21).
+appears in no backend file (S06 D21). Since S13 it also checks `SITE_URL` (an `https` URL with no trailing slash)
+and, when set, `ALLOWED_RECIPIENTS` (comma-separated email addresses, at least one, lower-cased into a set); a bad
+value fails at cold start naming the variable but not its value. The new Zod schemas are module-level calls that
+esbuild can't drop, so every bundle that includes `config/env.ts` changed in S13, not only the notifier's.
 
 ### 6.2 Rules for repositories
 
@@ -924,7 +952,10 @@ record:
    of the body.
 2. **Use case.** `notifyUser.execute(userId)`, then `user notified` for a send or `notification skipped` for a skip.
    When the send succeeded but `record` returned `false`, it also logs `notification not recorded` at warn and the
-   record still succeeds, because the email has gone and a retry would send it again (S06 R6.9).
+   record still succeeds, because the email has gone and a retry would send it again (S06 R6.9). Since S13 a
+   `failed` result (a permanent rejection) logs `notification rejected` at warn with the redacted `error`, plus
+   `notification not recorded` with only the `userId` when `recorded` is false, and the record succeeds, because a
+   retry can't help (S13 D12).
 3. **Errors.** Any error is logged as `notification failed` and rethrown, so Powertools reports the record in
    `batchItemFailures` and SQS retries only that user. When every record fails, Powertools rejects with
    `FullBatchFailureError` instead.
@@ -940,12 +971,14 @@ Stream handler and notifier log lines:
 | stream-handler | `subscribers queued` | info | `slotsOpened`, `keysQueried`, `usersQueued` |
 | stream-handler | `subscribers lookup failed` | error | `records` (the number of decoded records failed), `error` (`{ name, message }`) |
 | notifier | `user notified` | info | `userId`, `slotCount`, `sesMessageId` |
-| notifier | `notification skipped` | info | `userId`, `reason` (`no-preferences`, `inactive`, `no-matching-slots`, `already-notified`), `slotCount` |
-| notifier | `notification not recorded` | warn | `userId`, `sesMessageId` |
+| notifier | `notification skipped` | info | `userId`, `reason` (`no-preferences`, `inactive`, `no-matching-slots`, `already-notified`; since S13 `recipient-not-allowed`, `daily-cap`), `slotCount` |
+| notifier | `notification rejected` (S13) | warn | `userId`, `slotCount`, `error` (the redacted `<name>: <message>`) |
+| notifier | `notification not recorded` | warn | `userId`, `sesMessageId` (only `userId` after a rejection, which has no message ID) |
 | notifier | `notification failed` | error | `messageId` (SQS), `userId` (when the body parsed), `error` (`{ name, message }`) |
 
-No line holds an email address, a name, a message body or validation details. An `EmailSendError`'s message has
-every address replaced by `<address>` (§8), so `notification failed` can't carry a recipient either. A thrown
+No line holds an email address, a name, a message body or validation details. An `EmailSendError`'s or
+`PermanentEmailRejection`'s message has every address replaced by `<address>` (§8), so neither `notification failed`
+nor `notification rejected` can carry a recipient. A thrown
 non-`Error` is logged with the name `Error`.
 
 Shared entrypoint code lives in `entrypoints/shared/`:
@@ -1202,6 +1235,12 @@ throttled send is retried inside the invocation before SQS retries the record (S
   tags or list options. It resolves to SES's `MessageId`. A rejected call becomes an `EmailSendError` whose message
   is `describeSesError(error)`; a response with no or an empty `MessageId` becomes
   `EmailSendError("MissingMessageId: …")`, because AP-08 can't record a notification without it.
+- **Since S13** (S13 D12, D19), `FromEmailAddress` is `"<senderName>" <SENDER_ADDRESS>`, with the name in double
+  quotes and not escaped, so `senderName` must not contain `"` or `\`; production passes `"CourtPing"`.
+  `SENDER_ADDRESS` stays the bare address, because it is also the IAM grant's `ses:FromAddress` value. An SDK error
+  whose `name` is `MessageRejected` becomes `PermanentEmailRejection(describeSesError(error))`, with no `cause`; every
+  other error stays `EmailSendError`. It checks the name rather than the SDK's `MessageRejected` class, because the
+  client builds a generic `SESv2ServiceException` for a code it has no class for.
 - **Address redaction.** `EmailSendError` has no `cause`, because SES messages can name the recipient (for example
   "Email address is not verified. The following identities failed the check in region EU-WEST-2: <address>"), and
   Lambda's runtime and Powertools would serialise a cause into the logs (S06 D18). `describeSesError` builds

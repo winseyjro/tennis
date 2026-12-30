@@ -4,11 +4,19 @@ import { DynamoNotificationRepository } from "../../../src/adapters/dynamodb/not
 import { DynamoPreferencesRepository } from "../../../src/adapters/dynamodb/user-preferences/DynamoPreferencesRepository";
 import { PacedEmailSender } from "../../../src/adapters/ses/PacedEmailSender";
 import { SesEmailSender } from "../../../src/adapters/ses/SesEmailSender";
+import type { OutgoingEmail } from "../../../src/application/ports/EmailSender";
 import { EmailComposer } from "../../../src/application/services/EmailComposer";
 import { NotifyUser } from "../../../src/application/use-cases/NotifyUser";
 import { sesClient } from "../../../src/composition/clients";
 import { buildNotifyUser, SEND_INTERVAL_MS } from "../../../src/composition/notifyUser";
+import { CourtId } from "../../../src/domain/courts/CourtId";
+import { DayTimeWindow } from "../../../src/domain/preferences/DayTimeWindow";
+import { Preferences } from "../../../src/domain/preferences/Preferences";
 import { ValidationError } from "../../../src/domain/shared/errors";
+import { LondonDate } from "../../../src/domain/shared/LondonDate";
+import { UserId } from "../../../src/domain/shared/UserId";
+import { CourtSlot } from "../../../src/domain/slots/CourtSlot";
+import { SlotId } from "../../../src/domain/slots/SlotId";
 
 // Building wires adapters and SDK clients but sends nothing; no case here calls execute, which would reach DynamoDB
 // and SES (R15.1).
@@ -19,6 +27,8 @@ const ENV = {
   NOTIFICATION_HISTORY_TABLE: "TennisDev-Stateful-NotificationHistory-ABC123",
   SENDER_ADDRESS: "alerts@mail.dev.example.com",
   SES_CONFIGURATION_SET: "TennisDev-App-EmailSending",
+  // S13 R7.1: the base of the alerts link.
+  SITE_URL: "https://dev.example.com",
 } as const;
 
 const NAMES: readonly (keyof typeof ENV)[] = [
@@ -27,6 +37,7 @@ const NAMES: readonly (keyof typeof ENV)[] = [
   "NOTIFICATION_HISTORY_TABLE",
   "SENDER_ADDRESS",
   "SES_CONFIGURATION_SET",
+  "SITE_URL",
 ];
 
 describe("R13.1 buildNotifyUser", () => {
@@ -67,8 +78,45 @@ describe("R13.1 buildNotifyUser", () => {
     const paced: PacedEmailSender = buildNotifyUser(ENV)["sender"] as PacedEmailSender;
     expect((paced["inner"] as SesEmailSender)["config"]).toStrictEqual({
       senderAddress: ENV.SENDER_ADDRESS,
+      // S13 R7.6, D19: the display name is a constant in the builder, not a variable.
+      senderName: "CourtPing",
       configurationSetName: ENV.SES_CONFIGURATION_SET,
     });
+  });
+
+  it("S13 R7.1 gives the EmailComposer SITE_URL, so its alerts link is SITE_URL/alerts", () => {
+    const composer: EmailComposer = buildNotifyUser(ENV)["composer"];
+    const email: OutgoingEmail = composer.compose(
+      Preferences.restore({
+        userId: UserId.of("8c1f2e9a-3b4d-4a6e-9f10-2d7c5b8e1a23"),
+        email: "alex@example.com",
+        name: "Alex",
+        courts: [CourtId.of("highbury-tennis")],
+        windows: [DayTimeWindow.of({ day: 0, hourStart: 0, hourEnd: 24 })],
+        active: true,
+      }),
+      [
+        CourtSlot.create({
+          id: SlotId.of(CourtId.of("highbury-tennis"), LondonDate.parse("2026-12-27"), "10:00"),
+          isOpen: true,
+          spaces: 1,
+          costPence: 1285,
+          bookingUrl: "https://bookings.example/highbury",
+        }),
+      ],
+    );
+    expect(email.text).toContain(`Change or pause these alerts: ${ENV.SITE_URL}/alerts`);
+  });
+
+  // S13 D14: NotifierEnv parses ALLOWED_RECIPIENTS into a Set of lower-case addresses; the builder hands it on.
+  it("S13 R6.4 passes the env's ALLOWED_RECIPIENTS set to the use case as its allow-list", () => {
+    const allowed: ReadonlySet<string> = new Set(["winseyjro@googlemail.com", "alex@example.com"]);
+    const env = { ...ENV, ALLOWED_RECIPIENTS: allowed };
+    expect(buildNotifyUser(env)["limits"]).toStrictEqual({ allowedRecipients: allowed });
+  });
+
+  it("S13 R6.5 passes a null allow-list when the env has no ALLOWED_RECIPIENTS", () => {
+    expect(buildNotifyUser(ENV)["limits"]).toStrictEqual({ allowedRecipients: null });
   });
 
   it.each(NAMES)("throws a ValidationError naming %s when built from an environment without it", (name: string) => {

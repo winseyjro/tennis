@@ -31,7 +31,7 @@ import { Queue } from "aws-cdk-lib/aws-sqs";
 import type { CloudAssembly } from "aws-cdk-lib/cx-api";
 import type { IConstruct } from "constructs";
 import { buildApp, type BuiltApp } from "../lib/app";
-import { stages, type StageConfig, type StageName } from "../lib/config";
+import { BUDGET_ALERT_EMAIL, stages, type StageConfig, type StageName } from "../lib/config";
 import { EmailSending } from "../lib/constructs/EmailSending";
 import { Monitoring } from "../lib/constructs/Monitoring";
 import { entry, NotificationEngine } from "../lib/constructs/NotificationEngine";
@@ -58,6 +58,9 @@ const CONFIG: StageConfig = {
   // S09 StageConfig fields (mechanical, S09 R15.6); the engine reads neither.
   siteDomain: "site.engine-test.test",
   siteWwwRedirect: false,
+  // S13 StageConfig fields (mechanical): no sender for the pool, no allow-list.
+  authSenderAddress: null,
+  allowedRecipients: null,
 };
 const STATEFUL_ID = "EngineTest-Stateful";
 const ENGINE_STACK_ID = "EngineTest-App";
@@ -222,6 +225,9 @@ function buildEngine(): EngineBuild {
     courtSubscription: stateful.tables.courtSubscription,
     notificationHistory: stateful.tables.notificationHistory,
     email,
+    allowedRecipients: CONFIG.allowedRecipients,
+    // S13 R7.1: as AppStack passes it, from the stage's siteDomain.
+    siteUrl: `https://${CONFIG.siteDomain}`,
   });
   const template = Template.fromStack(stack);
   const statefulJson = Template.fromStack(stateful).toJSON() as { Outputs?: Record<string, { Value: unknown }> };
@@ -565,7 +571,14 @@ describe("NotificationEngine (construct in a bare stack)", () => {
       const variables = Object.keys((props["Environment"] as { Variables: Json }).Variables)
         .filter((k: string) => k !== "POWERTOOLS_SERVICE_NAME" && k !== "NODE_OPTIONS")
         .sort();
-      expect(variables).toEqual(f.envSchema === undefined ? [] : envSchemaKeys(f.envSchema));
+      // S13 R6.2: ALLOWED_RECIPIENTS is optional in NotifierEnv and set only for a stage with an allow-list; CONFIG
+      // has none, so the Notifier must not set it.
+      const unsetOptional: readonly string[] = CONFIG.allowedRecipients === null ? ["ALLOWED_RECIPIENTS"] : [];
+      expect(variables).toEqual(
+        f.envSchema === undefined
+          ? []
+          : envSchemaKeys(f.envSchema).filter((k: string) => !unsetOptional.includes(k)),
+      );
     });
 
     it.each(FUNCTIONS)("$id bundles its own entry file and no other engine entry", (f: FunctionCase) => {
@@ -1429,7 +1442,7 @@ describe("NotificationEngine (construct in a bare stack)", () => {
       props = (build.resources[fnLogicalId(build.engine, "Notifier")] as CfnResource).Properties;
     });
 
-    it("is the TennisFunction defaults plus exactly USER_PREFERENCES_TABLE, COURT_AVAILABILITY_TABLE, NOTIFICATION_HISTORY_TABLE (the three tables' names), SENDER_ADDRESS (the stage's sender) and SES_CONFIGURATION_SET (the set's name)", () => {
+    it("is the TennisFunction defaults plus exactly USER_PREFERENCES_TABLE, COURT_AVAILABILITY_TABLE, NOTIFICATION_HISTORY_TABLE (the three tables' names), SENDER_ADDRESS (the stage's sender), SES_CONFIGURATION_SET (the set's name) and S13's SITE_URL (the siteUrl prop)", () => {
       expect(resolveWeakRefs(props["Environment"], build.statefulOutputs)).toEqual({
         Variables: {
           POWERTOOLS_SERVICE_NAME: "Notifier",
@@ -1439,6 +1452,8 @@ describe("NotificationEngine (construct in a bare stack)", () => {
           NOTIFICATION_HISTORY_TABLE: { Ref: NOTIFICATION_HISTORY_TABLE_ID },
           SENDER_ADDRESS: CONFIG.senderAddress,
           SES_CONFIGURATION_SET: { Ref: configurationSetLogicalId(build) },
+          // S13 R7.1. No ALLOWED_RECIPIENTS: CONFIG has no allow-list (S13 R6.2).
+          SITE_URL: "https://site.engine-test.test",
         },
       });
     });
@@ -1582,6 +1597,19 @@ describe("NotificationEngine (construct in a bare stack)", () => {
     });
   });
 
+  // A guard: the daily cap reads AP-11 with the Query that AP-07 already uses, so S13 adds no IAM action (D13).
+  describe("S13 R5.4 the daily cap adds no NotificationHistory permission", () => {
+    it("the Notifier has exactly one statement on NotificationHistory, with exactly dynamodb:Query and dynamodb:PutItem", () => {
+      const roleId = functionRoleId(build, fnLogicalId(build.engine, "Notifier"));
+      const onHistory = rolePolicyStatements(build, roleId)
+        .map((s: Statement) => ({ ...s, Resource: flattenResource(s.Resource) }))
+        .filter((s: Statement) => JSON.stringify(s.Resource).includes(NOTIFICATION_HISTORY_TABLE_ID));
+      expect(onHistory).toEqual([
+        { Action: ["dynamodb:PutItem", "dynamodb:Query"], Effect: "Allow", Resource: `<${NOTIFICATION_HISTORY_TABLE_ID}.Arn>` },
+      ]);
+    });
+  });
+
   describe("S06 R11.9 the engine keeps every S05 and S07 logical ID", () => {
     it.each([...S05_ENGINE_RESOURCES, ...S07_ENGINE_RESOURCES])("%s is still there as %s", (id: string, type: string) => {
       // The bare stack's IDs equal AppStack's, because the engine sits at the stack root under the same construct ID.
@@ -1648,7 +1676,7 @@ describe("buildApp(config.ts stages): NotificationEngine in AppStack", () => {
 
   beforeAll(() => {
     const app: App = newCliLikeApp();
-    built = buildApp(app, stages);
+    built = buildApp(app, stages, { budgetAlertEmail: BUDGET_ALERT_EMAIL });
     ({ threw, violations } = synthViolations(app));
     // App.synth caches its assembly, so this returns the one synthViolations built.
     assembly = threw ? undefined : app.synth();

@@ -520,8 +520,9 @@ function harnessFor(state: StoredState, failingSends: ReadonlySet<number> = new 
     new InMemorySlotRepository({ journal, initial: slots }),
     notifications,
     sender,
-    new EmailComposer(PREFERENCES_CATALOGUE),
+    new EmailComposer(PREFERENCES_CATALOGUE, "https://dev.courtping.net"),
     new FixedClock(state.now),
+    { allowedRecipients: null },
   );
   return {
     journal,
@@ -656,6 +657,9 @@ function expectedJournal(state: StoredState, records: readonly RecordPlan[], mod
     journal.push(`latestFor ${user.userId}`);
     // R6.6: no send and no AP-08 for the same set.
     if (outcome.kind === "skipped") return;
+    // S13 R5.3: the daily cap's AP-11 read, only once AP-07 has passed. A user here has at most three notifications
+    // (two seeded, one from this batch), so the cap itself never skips.
+    journal.push(`listFor ${user.userId}`);
     journal.push(`send ${user.email}`);
     // R6.7, R6.8: AP-08 after, and only after, a send that resolved.
     if (outcome.kind === "sent") journal.push(`record ${user.userId} ${state.now.toISOString()}`);
@@ -779,7 +783,7 @@ describe("Feature: 06-matching-and-notification, Property 6: A notifier batch em
           const recipients: string[] = h.sender.sent.map((email: OutgoingEmail) => email.to);
           expect(new Set(recipients).size).toBe(recipients.length);
           const sends: SentOutcome[] = sentOutcomes(model);
-          const composer: EmailComposer = new EmailComposer(PREFERENCES_CATALOGUE);
+          const composer: EmailComposer = new EmailComposer(PREFERENCES_CATALOGUE, "https://dev.courtping.net");
           expect(h.sender.sent).toEqual(
             sends.map((outcome: SentOutcome): OutgoingEmail => {
               const slots: CourtSlot[] = matchingAt(state, outcome.user).map((id: string): CourtSlot => {

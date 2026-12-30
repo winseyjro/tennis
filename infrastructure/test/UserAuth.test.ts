@@ -1,5 +1,7 @@
 // Tests for the UserAuth construct: S07 Requirements 1.1–1.17 and 2.1–2.9 (design "UserAuth (StatefulStack)",
-// "Settings fixed at creation", D1, D2, D5, D6, D26; INFRASTRUCTURE.md §6.2, §8).
+// "Settings fixed at creation", D1, D2, D5, D6, D26; INFRASTRUCTURE.md §6.2, §8). Blocks prefixed S13 use
+// 13-auth-email-from-domain's requirement numbers (R1.1–R1.7, R2.1–R2.4; S13 design "UserAuth", D1–D8), and replace
+// S07's R1.13 case, which pinned the Cognito default sender.
 //
 // The construct is built alone in a bare stack, so every resource in the template belongs to it. Four stage configs
 // are used: `retainData` and `adminPasswordAuth` are each set both ways for each stage name, so a construct that keys
@@ -47,6 +49,10 @@ const S06 = {
   // S09 added siteDomain and siteWwwRedirect; UserAuth reads neither (mechanical, S09 R15.6).
   siteDomain: "site.auth-test.test",
   siteWwwRedirect: false,
+  // S13 added authSenderAddress (read here) and allowedRecipients (not read). The four configs send through SES;
+  // the S13 R1.3 block below covers null.
+  authSenderAddress: "no-reply@mail.auth-test.test",
+  allowedRecipients: null,
 } as const;
 const CONFIGS: readonly ConfigCase[] = [
   {
@@ -160,6 +166,30 @@ function sorted(values: unknown): string[] {
   return [...(values as string[])].sort();
 }
 
+/** S13 R2.2 and R2.3, written from the requirements rather than read from UserAuth.ts. */
+const EXPECTED_SUBJECT = "Your CourtPing verification code";
+const EXPECTED_BODY =
+  "Your CourtPing verification code is {####}. Enter it in CourtPing to continue. If you didn't ask for this code, " +
+  "you can ignore this email.";
+
+/**
+ * An ARN as a plain string. CDK's formatArn writes `{ "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ...]] }`,
+ * and the stack's partition is `aws` in every region this app uses.
+ */
+function arnString(value: unknown): string {
+  if (typeof value === "string") return value;
+  const join = (value as { "Fn::Join"?: [string, unknown[]] } | undefined)?.["Fn::Join"];
+  if (join === undefined) throw new Error(`not an ARN: ${JSON.stringify(value)}`);
+  const [separator, parts] = join;
+  return parts
+    .map((part: unknown) => {
+      if (typeof part === "string") return part;
+      if (JSON.stringify(part) === JSON.stringify({ Ref: "AWS::Partition" })) return "aws";
+      throw new Error(`unexpected ARN part ${JSON.stringify(part)}`);
+    })
+    .join(separator);
+}
+
 describe.each(CONFIGS)("UserAuth ($name)", ({ config }: ConfigCase) => {
   let build: ConstructBuild;
   let poolId: string;
@@ -249,7 +279,8 @@ describe.each(CONFIGS)("UserAuth ($name)", ({ config }: ConfigCase) => {
     });
   });
 
-  describe("R1.6–R1.13 pool settings", () => {
+  // R1.13 (the Cognito default sender) moved to the S13 blocks below.
+  describe("R1.6–R1.11 pool settings", () => {
     it("R1.6 uses the Essentials feature plan", () => {
       expect(pool["UserPoolTier"]).toBe("ESSENTIALS");
     });
@@ -287,8 +318,47 @@ describe.each(CONFIGS)("UserAuth ($name)", ({ config }: ConfigCase) => {
       expect(pool["EnabledMfas"]).toEqual(["SOFTWARE_TOKEN_MFA"]);
     });
 
-    it("R1.13 sends email with the Cognito default sender", () => {
-      expect(pool["EmailConfiguration"]).toEqual({ EmailSendingAccount: "COGNITO_DEFAULT" });
+  });
+
+  describe("S13 R1.1 / R1.2 the pool sends from the stage's SES identity", () => {
+    it("R1.1 EmailConfiguration is DEVELOPER, From `CourtPing <authSenderAddress>`, SourceArn the sesIdentity", () => {
+      const email = pool["EmailConfiguration"] as Json;
+      expect(email["EmailSendingAccount"]).toBe("DEVELOPER");
+      expect(email["From"]).toBe(`CourtPing <${config.authSenderAddress ?? ""}>`);
+      expect(arnString(email["SourceArn"])).toBe(
+        `arn:aws:ses:${ENV.region}:${ENV.account}:identity/${config.sesIdentity}`,
+      );
+    });
+
+    it("R1.2 EmailConfiguration has no ReplyToEmailAddress and no ConfigurationSet", () => {
+      const email = pool["EmailConfiguration"] as Json;
+      expect(Object.keys(email).sort()).toEqual(["EmailSendingAccount", "From", "SourceArn"]);
+    });
+  });
+
+  describe("S13 R1.7 / R2.1–R2.4 second factors and the verification email", () => {
+    it("R1.7 keeps TOTP as the only second factor and has no Lambda trigger", () => {
+      expect(pool["EnabledMfas"]).toEqual(["SOFTWARE_TOKEN_MFA"]);
+      expect(pool["LambdaConfig"]).toBeUndefined();
+    });
+
+    it("R2.1 sends verification messages as codes (CONFIRM_WITH_CODE)", () => {
+      expect((pool["VerificationMessageTemplate"] as Json)["DefaultEmailOption"]).toBe("CONFIRM_WITH_CODE");
+    });
+
+    it("R2.2 the subject is `Your CourtPing verification code`", () => {
+      expect((pool["VerificationMessageTemplate"] as Json)["EmailSubject"]).toBe(EXPECTED_SUBJECT);
+      expect(pool["EmailVerificationSubject"]).toBe(EXPECTED_SUBJECT);
+    });
+
+    it("R2.3 the body is the CourtPing code text", () => {
+      expect((pool["VerificationMessageTemplate"] as Json)["EmailMessage"]).toBe(EXPECTED_BODY);
+      expect(pool["EmailVerificationMessage"]).toBe(EXPECTED_BODY);
+    });
+
+    it("R2.4 the body states no expiry time", () => {
+      const body = String((pool["VerificationMessageTemplate"] as Json)["EmailMessage"]).toLowerCase();
+      for (const word of ["hour", "minute", "day", "expire"]) expect(body).not.toContain(word);
     });
   });
 
@@ -399,4 +469,36 @@ describe.each(CONFIGS)("UserAuth ($name)", ({ config }: ConfigCase) => {
       for (const ack of acks) expect(ack.reason.trim()).not.toBe("");
     });
   });
+});
+
+// S13 R1.3 / R1.4 / R1.6: the other value of authSenderAddress, and a From outside the identity. The configs are the
+// first of CONFIGS with one field changed, so everything else is covered above.
+describe("S13 UserAuth with authSenderAddress null or outside sesIdentity", () => {
+  const base: StageConfig = (CONFIGS[0] as ConfigCase).config;
+
+  it("R1.3 a null authSenderAddress keeps the Cognito default sender, exactly", () => {
+    const build = buildConstruct({ ...base, authSenderAddress: null });
+    const [poolId, poolResource] = only(build, USER_POOL);
+    expect(poolResource.Properties["EmailConfiguration"]).toEqual({ EmailSendingAccount: "COGNITO_DEFAULT" });
+    // R1.6: the logical IDs don't depend on the sender either.
+    expect(poolId).toBe(USER_POOL_LOGICAL_ID);
+    expect(only(build, USER_POOL_CLIENT)[0]).toBe(SPA_CLIENT_LOGICAL_ID);
+  });
+
+  it("R1.3 / R2.1–R2.3 a null authSenderAddress still sends the CourtPing verification text", () => {
+    const build = buildConstruct({ ...base, authSenderAddress: null });
+    const template = only(build, USER_POOL)[1].Properties["VerificationMessageTemplate"] as Json;
+    expect(template).toMatchObject({
+      DefaultEmailOption: "CONFIRM_WITH_CODE",
+      EmailSubject: EXPECTED_SUBJECT,
+      EmailMessage: EXPECTED_BODY,
+    });
+  });
+
+  it.each(["no-reply@auth-test.test", "no-reply@other.mail.auth-test.test", "no-reply@mail.elsewhere.test"])(
+    "R1.4 synthesis fails when authSenderAddress is %s, outside sesIdentity mail.auth-test.test",
+    (address: string) => {
+      expect(() => buildConstruct({ ...base, authSenderAddress: address })).toThrow(/sesVerifiedDomain/);
+    },
+  );
 });

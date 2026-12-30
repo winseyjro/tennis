@@ -75,6 +75,8 @@ Build a serverless notification system that:
   - Time slots with spaces available and price
   - Direct booking URL
 - From address must be SES-verified
+- Account emails (sign-up, email-change and password-reset codes) come from `no-reply@mail.courtping.net` (S13)
+- Alert emails are capped at 20 per user in any 24 hours (S13)
 
 ### FR4: Infrastructure
 - Single AWS account deployment

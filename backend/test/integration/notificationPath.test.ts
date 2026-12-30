@@ -103,7 +103,7 @@ const HIGHBURY_1100_CLOSED: CourtSlot = buildSlot({
 });
 const HIGHBURY_LAST_WEEK: CourtSlot = buildSlot({ courtId: "highbury-tennis", date: "2026-12-20", startTime: "10:00" });
 
-const COMPOSER: EmailComposer = new EmailComposer(new CourtCatalogue(COURTS));
+const COMPOSER: EmailComposer = new EmailComposer(new CourtCatalogue(COURTS), "https://dev.courtping.net");
 
 let client: DynamoDBDocumentClient;
 let availabilityTable: string;
@@ -216,6 +216,7 @@ function notify(
     emailSender,
     COMPOSER,
     new FixedClock(at),
+    { allowedRecipients: null },
   );
   const template: SQSRecord = (loadEventFixture("sqs-user-notification") as SQSEvent).Records[0] as SQSRecord;
   const event: SQSEvent = {

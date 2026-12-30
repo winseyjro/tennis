@@ -73,6 +73,9 @@ export class AppStack extends Stack {
       courtSubscription: props.tables.courtSubscription,
       notificationHistory: props.tables.notificationHistory,
       email,
+      allowedRecipients: props.config.allowedRecipients,
+      // The site WebHosting serves for this stage, so the alerts link opens the same stage's app (S13 D15).
+      siteUrl: `https://${props.config.siteDomain}`,
     });
 
     // Construct ID fixed for the same reason (S07 design "PreferencesApi").
