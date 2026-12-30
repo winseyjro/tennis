@@ -5,9 +5,10 @@
 // WebHosting is built alone in a bare eu-west-2 stack, so every resource in the template belongs to it or to CDK's
 // shared deployment handler, which BucketDeployment creates at stack scope. Its inputs are stubs: an imported
 // certificate and a web ACL ARN as the Edge stack would export them, a literal API endpoint, and an imported pool and
-// client, so the expected index.html and config.json are plain strings. `siteDirectory` is the real
-// infrastructure/site. The App-stack wiring (Fn::GetStackOutput for the Edge and Stateful values, the API's
-// ApiEndpoint in config.json's marker) is checked by app.test.ts and the App snapshot in task 5.
+// client, so the expected index.html and config.json are plain strings. `siteDirectory` is S09's placeholder site,
+// moved to infrastructure/test/fixtures/site by S10 (D22). The App-stack wiring (Fn::GetStackOutput for the Edge
+// and Stateful values, the API's ApiEndpoint in config.json's marker) is checked by app.test.ts and the App
+// snapshot in task 5.
 //
 // Five configs: the two config.ts stages, each with `retainData` flipped, and prod with `siteWwwRedirect` false
 // (allowed on the zone apex by R1.6). In config.ts prod has `retainData`, `siteWwwRedirect` and the zone apex
@@ -20,6 +21,11 @@
 //
 // Expected values are written from the requirements and the design, not read from the implementation. The managed
 // policy IDs and CloudFront's alias hosted zone ID are AWS's published constants.
+//
+// The `S10` block at the end (S10 R31.4, R31.5, R26.4, design D38, D42) builds the same five configs from a second
+// fixture Site_Dir, test/fixtures/site-s10, shaped like frontend/dist: index.html and app.html (each holding the CSP
+// placeholder), assets/ and a route-manifest.json that the routing function reads at synthesis and nothing deploys.
+// The robots.txt bodies are R31.5's literals rather than robotsTxt's output, so the block also pins that function.
 import { type Dirent, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { type App, CfnResource, Stack, Validations } from "aws-cdk-lib";
@@ -28,14 +34,32 @@ import { Certificate } from "aws-cdk-lib/aws-certificatemanager";
 import { UserPool, UserPoolClient } from "aws-cdk-lib/aws-cognito";
 import { AwsSolutionsChecks } from "cdk-nag";
 import type { IConstruct } from "constructs";
-import { stages, type StageConfig } from "../lib/config";
+import { stages, type StageConfig, type StageName } from "../lib/config";
 import { WebHosting } from "../lib/constructs/WebHosting";
-import { contentSecurityPolicy, renderIndexHtml, routingFunctionCode, siteConfig } from "../lib/constructs/webContent";
+import {
+  contentSecurityPolicy,
+  renderIndexHtml,
+  routingFunctionCode,
+  siteConfig,
+  type RouteManifest,
+} from "../lib/constructs/webContent";
 import { type Acknowledgement, acknowledgements, newCliLikeApp, synthViolations } from "./helpers/cdkApp";
 
 const STACK_ID = "WebHostingTest";
 const CONSTRUCT_ID = "WebHosting";
-const SITE_DIRECTORY: string = path.resolve(__dirname, "..", "site");
+const SITE_DIRECTORY: string = path.resolve(__dirname, "fixtures", "site");
+/** S10's fixture Site_Dir with two HTML files, like frontend/dist (R31.4, D42). */
+const S10_SITE_DIRECTORY: string = path.resolve(__dirname, "fixtures", "site-s10");
+/** The Route_Manifest prop every build here passes (S10 task 18.3): the site-s10 fixture's, as AppStack reads it. */
+const ROUTE_MANIFEST = JSON.parse(
+  readFileSync(path.join(S10_SITE_DIRECTORY, "route-manifest.json"), "utf8"),
+) as RouteManifest;
+
+/** R31.5, D38: prod lets every crawler fetch everything; dev keeps every crawler out. No sitemap. */
+const ROBOTS_TXT: Readonly<Record<StageName, string>> = {
+  prod: "User-agent: *\nAllow: /\n",
+  dev: "User-agent: *\nDisallow: /\n",
+};
 
 /** CloudFront's managed cache policy CachingOptimized and response headers policy SecurityHeadersPolicy (R6.3). */
 const CACHING_OPTIMIZED = "658327ea-f89d-4fab-a63d-7e88639e58f6";
@@ -172,7 +196,11 @@ interface Build {
 }
 
 /** An app holding one bare eu-west-2 stack with the WebHosting in it, optionally with cdk-nag registered. */
-function newWebHostingApp(config: StageConfig, withNag: boolean): { app: App; stack: Stack; webHosting: WebHosting } {
+function newWebHostingApp(
+  config: StageConfig,
+  withNag: boolean,
+  siteDirectory: string = SITE_DIRECTORY,
+): { app: App; stack: Stack; webHosting: WebHosting } {
   const app: App = newCliLikeApp();
   if (withNag) Validations.of(app).addPlugins(new AwsSolutionsChecks(app, { verbose: true }));
   const stack = new Stack(app, STACK_ID, { env: { account: config.env.account, region: config.env.region } });
@@ -184,13 +212,14 @@ function newWebHostingApp(config: StageConfig, withNag: boolean): { app: App; st
     apiEndpoint: stubs.apiEndpoint,
     userPool: UserPool.fromUserPoolId(stack, "StubUserPool", stubs.userPoolId),
     spaClient: UserPoolClient.fromUserPoolClientId(stack, "StubSpaClient", stubs.spaClientId),
-    siteDirectory: SITE_DIRECTORY,
+    siteDirectory,
+    routeManifest: ROUTE_MANIFEST,
   });
   return { app, stack, webHosting };
 }
 
-function build(config: StageConfig): Build {
-  const { app, stack, webHosting } = newWebHostingApp(config, false);
+function build(config: StageConfig, siteDirectory: string = SITE_DIRECTORY): Build {
+  const { app, stack, webHosting } = newWebHostingApp(config, false, siteDirectory);
   const template = Template.fromStack(stack);
   const all = template.toJSON() as { Resources?: Record<string, CfnResourceJson> };
   const resources = Object.fromEntries(
@@ -573,7 +602,11 @@ describe.each(CASES.map((c: ConfigCase) => [c.name, c.config] as const))(
       it(`runs routingFunctionCode for ${config.siteDomain} with redirect hosts ${hosts}`, () => {
         const [, routing] = only(built, CF_FUNCTION);
         expect(routing.Properties["FunctionCode"]).toBe(
-          routingFunctionCode({ canonicalHost: config.siteDomain, redirectHosts: redirectHosts(config) }),
+          routingFunctionCode({
+            canonicalHost: config.siteDomain,
+            redirectHosts: redirectHosts(config),
+            routeManifest: ROUTE_MANIFEST,
+          }),
         );
       });
 
@@ -655,17 +688,19 @@ describe.each(CASES.map((c: ConfigCase) => [c.name, c.config] as const))(
         expect(deployedFiles(built, assets)).toEqual(expected);
       });
 
-      it("R9.2 EntryDeployment: no-cache, no prune, at the root, invalidating /index.html and /config.json", () => {
+      // Both R9.2 cases gained robots.txt for S10 R31.4 (your decision in S10 task 18.4; design "Existing tests that
+      // change").
+      it("R9.2 EntryDeployment: no-cache, no prune, at the root, invalidating /index.html, /config.json and /robots.txt", () => {
         expect(entry.Properties["DestinationBucketKeyPrefix"] ?? "").toBe("");
         expect(entry.Properties["Prune"]).toBe(false);
         expect(entry.Properties["SystemMetadata"]).toEqual({ "cache-control": "no-cache" });
         expect(entry.Properties["DistributionId"]).toEqual({ Ref: distributionId });
         const paths = [...(entry.Properties["DistributionPaths"] as string[])];
-        expect(paths.sort()).toEqual(["/config.json", "/index.html"]);
+        expect(paths.sort()).toEqual(["/config.json", "/index.html", "/robots.txt"]);
       });
 
-      it("R9.2 EntryDeployment uploads exactly index.html and config.json", () => {
-        expect(Object.keys(deployedFiles(built, entry)).sort()).toEqual(["config.json", "index.html"]);
+      it("R9.2 EntryDeployment uploads exactly index.html, config.json and robots.txt", () => {
+        expect(Object.keys(deployedFiles(built, entry)).sort()).toEqual(["config.json", "index.html", "robots.txt"]);
       });
 
       it("R9.2 index.html is renderIndexHtml of the site template and the stage's CSP", () => {
@@ -794,6 +829,123 @@ describe.each(CASES.map((c: ConfigCase) => [c.name, c.config] as const))(
           expect(logicalIdAt(built, constructPath)).toBe(logicalId);
         },
       );
+    });
+  },
+);
+
+/** The `.html` files at the top of S10's fixture Site_Dir, read from disk so a fixture change can't drift. */
+const S10_HTML_FILES: readonly string[] = readdirSync(S10_SITE_DIRECTORY)
+  .filter((name: string) => name.endsWith(".html"))
+  .sort();
+
+describe.each(CASES.map((c: ConfigCase) => [c.name, c.config] as const))(
+  "S10 WebHosting for %s with a built Site_Dir (index.html and app.html)",
+  (_name: string, config: StageConfig) => {
+    let built: Build;
+    let stubs: Stubs;
+    let distributionId: string;
+    let assets: CfnResourceJson;
+    let entry: CfnResourceJson;
+    let entryFiles: Record<string, string>;
+
+    beforeAll(() => {
+      built = build(config, S10_SITE_DIRECTORY);
+      stubs = stubsFor(config);
+      [distributionId] = only(built, DISTRIBUTION);
+      assets = resourceAt(built, "WebHosting/AssetsDeployment");
+      entry = resourceAt(built, "WebHosting/EntryDeployment");
+      entryFiles = deployedFiles(built, entry);
+    });
+
+    it("the fixture Site_Dir holds index.html, app.html, assets/ and route-manifest.json", () => {
+      expect(S10_HTML_FILES).toEqual(["app.html", "index.html"]);
+      expect(readdirSync(S10_SITE_DIRECTORY).sort()).toEqual(["app.html", "assets", "index.html", "route-manifest.json"]);
+    });
+
+    describe("S10 R31.4 the entry deployment", () => {
+      it("uploads exactly every .html file of the Site_Dir, config.json and robots.txt", () => {
+        expect(Object.keys(entryFiles).sort()).toEqual([...S10_HTML_FILES, "config.json", "robots.txt"].sort());
+      });
+
+      it("doesn't upload route-manifest.json, which only the routing function reads", () => {
+        expect(Object.keys(entryFiles)).not.toContain("route-manifest.json");
+        expect(Object.keys(deployedFiles(built, assets))).not.toContain("route-manifest.json");
+      });
+
+      it.each(S10_HTML_FILES)("%s is renderIndexHtml of the Site_Dir's file and the stage's CSP", (file: string) => {
+        const template = readFileSync(path.join(S10_SITE_DIRECTORY, file), "utf8");
+        const policy = contentSecurityPolicy({ apiOrigin: stubs.apiEndpoint, region: config.env.region });
+        expect(entryFiles[file]).toBe(renderIndexHtml(template, policy));
+        expect(entryFiles[file]).not.toContain("{{CONTENT_SECURITY_POLICY}}");
+      });
+
+      it("serves every entry file with no-cache: one EntryDeployment at the root, no prune", () => {
+        expect(ofType(built, DEPLOYMENT)).toHaveLength(2);
+        expect(entry.Properties["DestinationBucketName"]).toEqual({ Ref: logicalIdAt(built, "WebHosting/Bucket") });
+        expect(entry.Properties["DestinationBucketKeyPrefix"] ?? "").toBe("");
+        expect(entry.Properties["Prune"]).toBe(false);
+        expect(entry.Properties["SystemMetadata"]).toEqual({ "cache-control": "no-cache" });
+      });
+
+      it("invalidates exactly the deployed entry files, on this distribution", () => {
+        expect(entry.Properties["DistributionId"]).toEqual({ Ref: distributionId });
+        const paths = [...(entry.Properties["DistributionPaths"] as string[])].sort();
+        expect(paths).toEqual(["/app.html", "/config.json", "/index.html", "/robots.txt"]);
+        expect(paths).toEqual(Object.keys(entryFiles).map((key: string) => `/${key}`).sort());
+      });
+    });
+
+    describe("S10 R26.4 config.json is unchanged", () => {
+      it("is siteConfig of the API endpoint, pool, client and region, keys in order", () => {
+        const body = JSON.parse(entryFiles["config.json"] ?? "null") as Json;
+        const expected = siteConfig({
+          apiUrl: stubs.apiEndpoint,
+          userPoolId: stubs.userPoolId,
+          userPoolClientId: stubs.spaClientId,
+          region: config.env.region,
+        });
+        expect(body).toEqual({ ...expected });
+        expect(Object.keys(body)).toEqual(["apiUrl", "userPoolId", "userPoolClientId", "region"]);
+      });
+    });
+
+    describe(`S10 R31.5 robots.txt is the ${config.stage} file`, () => {
+      it(
+        config.stage === "prod" ? "allows every user agent everything" : "is User-agent: * and Disallow: /",
+        () => {
+          expect(entryFiles["robots.txt"]).toBe(ROBOTS_TXT[config.stage]);
+        },
+      );
+
+      it("names no sitemap (D38)", () => {
+        expect(entryFiles["robots.txt"] ?? "").not.toMatch(/sitemap/i);
+      });
+    });
+
+    describe("S10 R26.4 the assets/ deployment is unchanged", () => {
+      it("is under assets/, immutable for a year, no prune, no invalidation", () => {
+        expect(assets.Properties["DestinationBucketKeyPrefix"]).toBe("assets/");
+        expect(assets.Properties["Prune"]).toBe(false);
+        expect(assets.Properties["SystemMetadata"]).toEqual({ "cache-control": ASSETS_CACHE_CONTROL });
+        expect(assets.Properties["DistributionId"]).toBeUndefined();
+        expect(assets.Properties["DistributionPaths"]).toBeUndefined();
+      });
+
+      it("uploads exactly the files of the Site_Dir's assets/", () => {
+        const assetsDir = path.join(S10_SITE_DIRECTORY, "assets");
+        const expected = Object.fromEntries(
+          listFiles(assetsDir).map((rel: string) => [rel, readFileSync(path.join(assetsDir, rel), "utf8")]),
+        );
+        expect(Object.keys(expected)).not.toEqual([]);
+        expect(deployedFiles(built, assets)).toEqual(expected);
+      });
+
+      it("EntryDeployment still depends on it, and both keep their pinned logical IDs", () => {
+        const dependsOn = entry.DependsOn === undefined ? [] : [entry.DependsOn].flat();
+        expect(dependsOn).toContain(logicalIdAt(built, "WebHosting/AssetsDeployment"));
+        expect(logicalIdAt(built, "WebHosting/AssetsDeployment")).toBe(LOGICAL_IDS["WebHosting/AssetsDeployment"]);
+        expect(logicalIdAt(built, "WebHosting/EntryDeployment")).toBe(LOGICAL_IDS["WebHosting/EntryDeployment"]);
+      });
     });
   },
 );

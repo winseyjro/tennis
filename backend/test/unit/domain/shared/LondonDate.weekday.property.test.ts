@@ -29,8 +29,8 @@ function londonDayOfWeek(instant: Date): number {
 }
 
 describe("Feature: 03-domain-model, Property 1: London weekdays are consecutive and agree with the time zone", () => {
-  it("R1.3 / R1.4 today(now).next(n) starts on the London weekday of now and each weekday follows the last mod 7", () => {
-    fc.assert(
+  it("R1.3 / R1.4 today(now).next(n) starts on the London weekday of now and each weekday follows the last mod 7", async () => {
+    await fc.assert(
       fc.property(instantArb, fc.integer({ min: 1, max: 14 }), (now: Date, n: number): void => {
         const weekdays: number[] = LondonDate.today(now)
           .next(n)
@@ -46,8 +46,8 @@ describe("Feature: 03-domain-model, Property 1: London weekdays are consecutive 
     );
   });
 
-  it("R1.2 dayOfWeek() of any date, the Clock_Change_Sundays weighted in, is the London weekday at noon that day", () => {
-    fc.assert(
+  it("R1.2 dayOfWeek() of any date, the Clock_Change_Sundays weighted in, is the London weekday at noon that day", async () => {
+    await fc.assert(
       fc.property(londonDateStringArb, (value: string): void => {
         // 12:00 UTC is 12:00 or 13:00 in London, so it always falls on the same London calendar date.
         expect(LondonDate.parse(value).dayOfWeek()).toBe(londonDayOfWeek(new Date(`${value}T12:00:00Z`)));

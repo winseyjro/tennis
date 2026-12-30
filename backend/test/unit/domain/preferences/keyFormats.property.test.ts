@@ -89,8 +89,8 @@ const nearNumberArb: fc.Arbitrary<string> = fc.oneof(
 );
 
 describe("Feature: 03-domain-model, Property 7: Key formats round trip", () => {
-  it("R4.2 / R4.3 CourtDayHour.toString is <court>#<day>#<hour> without leading zeros, and parse gives the key back", () => {
-    fc.assert(
+  it("R4.2 / R4.3 CourtDayHour.toString is <court>#<day>#<hour> without leading zeros, and parse gives the key back", async () => {
+    await fc.assert(
       fc.property(keyPartsArb, (parts: KeyParts): void => {
         const key: CourtDayHour = keyOf(parts);
         const text: string = key.toString();
@@ -106,8 +106,8 @@ describe("Feature: 03-domain-model, Property 7: Key formats round trip", () => {
     );
   });
 
-  it("R4.3 / R4.5 two keys share a string exactly when their parts are equal, and equals agrees", () => {
-    fc.assert(
+  it("R4.3 / R4.5 two keys share a string exactly when their parts are equal, and equals agrees", async () => {
+    await fc.assert(
       fc.property(nearPairArb(keyPartsArb), ([a, b]: readonly [KeyParts, KeyParts]): void => {
         const sameParts: boolean = a.court === b.court && a.day === b.day && a.hour === b.hour;
         expect(keyOf(a).toString() === keyOf(b).toString()).toBe(sameParts);
@@ -117,8 +117,8 @@ describe("Feature: 03-domain-model, Property 7: Key formats round trip", () => {
     );
   });
 
-  it("R4.3 CourtDayHour.parse accepts only the canonical spelling, so no key has a second string", () => {
-    fc.assert(
+  it("R4.3 CourtDayHour.parse accepts only the canonical spelling, so no key has a second string", async () => {
+    await fc.assert(
       fc.property(shortCourtIdArb, nearNumberArb, nearNumberArb, (court: string, day: string, hour: string): void => {
         const text: string = `${court}#${day}#${hour}`;
         const match: RegExpExecArray | null = KEY_SHAPE.exec(text);
@@ -133,8 +133,8 @@ describe("Feature: 03-domain-model, Property 7: Key formats round trip", () => {
     );
   });
 
-  it("R2.2 SlotId.toString is <court>#<YYYY-MM-DD>#<HH:mm>, and parse gives the slot back", () => {
-    fc.assert(
+  it("R2.2 SlotId.toString is <court>#<YYYY-MM-DD>#<HH:mm>, and parse gives the slot back", async () => {
+    await fc.assert(
       fc.property(slotPartsArb, (parts: SlotParts): void => {
         const slotId: SlotId = slotOf(parts);
         const text: string = slotId.toString();
@@ -154,8 +154,8 @@ describe("Feature: 03-domain-model, Property 7: Key formats round trip", () => {
     );
   });
 
-  it("R2.2 two slot IDs share a string exactly when their parts are equal, and equals agrees", () => {
-    fc.assert(
+  it("R2.2 two slot IDs share a string exactly when their parts are equal, and equals agrees", async () => {
+    await fc.assert(
       fc.property(nearPairArb(slotPartsArb), ([a, b]: readonly [SlotParts, SlotParts]): void => {
         const sameParts: boolean = a.court === b.court && a.date === b.date && a.startTime === b.startTime;
         expect(slotOf(a).toString() === slotOf(b).toString()).toBe(sameParts);
@@ -165,7 +165,7 @@ describe("Feature: 03-domain-model, Property 7: Key formats round trip", () => {
     );
   });
 
-  it("R2.2 SlotId.parse accepts only the canonical spelling, so no slot has a second string", () => {
+  it("R2.2 SlotId.parse accepts only the canonical spelling, so no slot has a second string", async () => {
     // Near-miss dates and times: unpadded or over-padded parts, impossible calendar dates, 24:00 and :60.
     const nearDateArb: fc.Arbitrary<string> = fc.oneof(
       londonDateStringArb,
@@ -177,7 +177,7 @@ describe("Feature: 03-domain-model, Property 7: Key formats round trip", () => {
       fc.stringMatching(/^\d{1,3}:\d{1,3}$/),
       fc.constantFrom("24:00", "23:60", "9:00", "09:0", "10:30 ", ""),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(shortCourtIdArb, nearDateArb, nearTimeArb, (court: string, date: string, time: string): void => {
         const text: string = `${court}#${date}#${time}`;
         let parsed: SlotId | undefined;

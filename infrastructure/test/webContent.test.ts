@@ -22,7 +22,7 @@ import {
   type SiteConfig,
 } from "../lib/constructs/webContent";
 
-const SITE_DIRECTORY: string = path.resolve(__dirname, "..", "site");
+const SITE_DIRECTORY: string = path.resolve(__dirname, "fixtures", "site");
 const PLACEHOLDER = "{{CONTENT_SECURITY_POLICY}}";
 
 const CANONICAL_HOST = "site.test";
@@ -159,15 +159,256 @@ describe("R7.5 a request with no host header", () => {
   });
 });
 
+// ---------------------------------------------------------------------------------------------------------------
+// S10 R31.1, R31.2 and R31.6: the search routing function (S10 design D36, D37, D42). Property 11 over generated
+// manifests and paths is in webContent.routing.property.test.ts.
+//
+// The Route_Manifest is the format the frontend build writes (frontend/test/build/distFiles.ts); ROUTE_MANIFEST
+// copies today's frontend/dist/route-manifest.json. RoutingOptions gains an optional `routeManifest` (task 18.3):
+// given, the function routes as D37; absent, it keeps S09's R7.2 rewrite, so the S09 cases above stay as they are.
+// The manifest shape is declared here and the options are passed as a variable, so this file compiles before and
+// after 18.3 exports its own type.
+//
+// The contract these cases pin for 18.3:
+// - A listed host gets S09's 301 first, for every path: `https://<canonicalHost><uri as received>`, query string
+//   dropped, no body (R31.2). So `www.` + `/Home` takes two hops, and the first drops the query string.
+// - A last segment holding a `.` returns the request unchanged.
+// - A public page's path becomes `/<file>`; an app route becomes `/app.html`; every other request field is kept.
+// - A known-path variant: the URI lower-cased, with every trailing `/` removed (an empty result is `/`), equals a
+//   manifest path but the URI isn't that path. Answer: 301 "Moved Permanently", `location` =
+//   `https://<canonicalHost><canonical path>`, plus `?` and the query string rebuilt from `querystring` (each entry
+//   as `name=value`, in order, a `multiValue` entry once per value) when there is one, and no body.
+// - Anything else: 404 "Not Found", `content-type: text/html; charset=utf-8`, `cache-control: no-cache`, and a body
+//   `{ encoding: "text", data }`: a small HTML page titled "Page not found" with a link to `/` and no script. The
+//   body is the same for every path, so nothing from the request is reflected into it.
+// ---------------------------------------------------------------------------------------------------------------
+
+interface ManifestPage {
+  readonly path: string;
+  readonly file: string;
+}
+
+interface RouteManifestShape {
+  readonly publicPages: readonly ManifestPage[];
+  readonly appRoutes: readonly string[];
+}
+
+type SearchRoutingOptions = RoutingOptions & { readonly routeManifest: RouteManifestShape };
+
+const APP_ROUTES: readonly string[] = [
+  "/account",
+  "/alerts",
+  "/confirm",
+  "/forgot-password",
+  "/history",
+  "/home",
+  "/reset-password",
+  "/setup",
+  "/sign-in",
+  "/sign-up",
+];
+
+const ROUTE_MANIFEST: RouteManifestShape = {
+  publicPages: [{ path: "/", file: "index.html" }],
+  appRoutes: APP_ROUTES,
+};
+
+const SEARCH_WITH_REDIRECT: SearchRoutingOptions = { ...WITH_REDIRECT, routeManifest: ROUTE_MANIFEST };
+const SEARCH_NO_REDIRECT: SearchRoutingOptions = { ...NO_REDIRECT, routeManifest: ROUTE_MANIFEST };
+
+/** A viewer request with the given query string entries in place of viewerRequest's `x=1`. */
+function withQuery(uri: string, querystring: ViewerRequest["querystring"]): ViewerRequestEvent {
+  const event = viewerRequest(uri, CANONICAL_HOST);
+  return { ...event, request: { ...event.request, querystring } };
+}
+
+const NOT_FOUND_HEADERS = {
+  "content-type": { value: "text/html; charset=utf-8" },
+  "cache-control": { value: "no-cache" },
+};
+
+/** The handler's result copied into this realm, so toStrictEqual compares plain objects. */
+function run(options: RoutingOptions, event: ViewerRequestEvent): unknown {
+  return structuredClone(loadHandler(options)(event));
+}
+
+/** The 404 page's HTML, after checking the response around it. */
+function notFoundBody(result: unknown): string {
+  expect(result).toStrictEqual({
+    statusCode: 404,
+    statusDescription: "Not Found",
+    headers: NOT_FOUND_HEADERS,
+    body: { encoding: "text", data: expect.any(String) as unknown },
+  });
+  return (result as { body: { data: string } }).body.data;
+}
+
+describe("S10 R31.6 routingFunctionCode with a Route_Manifest", () => {
+  it.each([
+    ["with redirect hosts", SEARCH_WITH_REDIRECT],
+    ["without redirect hosts", SEARCH_NO_REDIRECT],
+  ])("compiles in an empty vm context, holds no module or timer word and is under 10 KB (%s)", (_name, options) => {
+    const code = routingFunctionCode(options);
+    const context = vm.createContext({});
+    vm.runInContext(code, context);
+    expect(typeof (context as Record<string, unknown>)["handler"]).toBe("function");
+    for (const word of ["import", "require", "fetch", "setTimeout", "setInterval"]) {
+      expect(code).not.toMatch(new RegExp(`\\b${word}\\b`));
+    }
+    expect(Buffer.byteLength(code, "utf8")).toBeLessThan(10 * 1024);
+  });
+
+  it("embeds the manifest, so a different manifest gives different code", () => {
+    const other: SearchRoutingOptions = {
+      ...WITH_REDIRECT,
+      routeManifest: { ...ROUTE_MANIFEST, appRoutes: [...APP_ROUTES, "/extra"] },
+    };
+    expect(routingFunctionCode(other)).not.toBe(routingFunctionCode(SEARCH_WITH_REDIRECT));
+  });
+});
+
+describe("S10 R31.1 public pages and app routes", () => {
+  it("rewrites / to /index.html and leaves method, query string, headers and cookies unchanged", () => {
+    const event = viewerRequest("/", CANONICAL_HOST);
+    const before: ViewerRequest = structuredClone(event.request);
+    expect(loadHandler(SEARCH_WITH_REDIRECT)(event)).toEqual({ ...before, uri: "/index.html" });
+  });
+
+  it("rewrites a public page to its own file", () => {
+    const options: SearchRoutingOptions = {
+      ...WITH_REDIRECT,
+      routeManifest: { ...ROUTE_MANIFEST, publicPages: [...ROUTE_MANIFEST.publicPages, { path: "/about", file: "about.html" }] },
+    };
+    const event = viewerRequest("/about", CANONICAL_HOST);
+    const before: ViewerRequest = structuredClone(event.request);
+    expect(loadHandler(options)(event)).toEqual({ ...before, uri: "/about.html" });
+  });
+
+  it.each(APP_ROUTES)("rewrites the app route %s to /app.html and changes nothing else", (route: string) => {
+    const event = viewerRequest(route, CANONICAL_HOST);
+    const before: ViewerRequest = structuredClone(event.request);
+    expect(loadHandler(SEARCH_WITH_REDIRECT)(event)).toEqual({ ...before, uri: "/app.html" });
+  });
+
+  it("routes a request with no host header the same way, without throwing", () => {
+    const event = viewerRequest("/home", undefined);
+    const before: ViewerRequest = structuredClone(event.request);
+    expect(loadHandler(SEARCH_WITH_REDIRECT)(event)).toEqual({ ...before, uri: "/app.html" });
+  });
+});
+
+describe("S10 R31.1 a path whose last segment holds a dot passes through", () => {
+  it.each([
+    "/assets/x.css",
+    "/config.json",
+    "/robots.txt",
+    "/index.html",
+    "/app.html",
+    "/Home.html",
+    "/.well-known/security.txt",
+  ])("returns the request for %s unchanged", (uri: string) => {
+    const event = viewerRequest(uri, CANONICAL_HOST);
+    const before: ViewerRequest = structuredClone(event.request);
+    expect(loadHandler(SEARCH_WITH_REDIRECT)(event)).toEqual(before);
+  });
+});
+
+describe("S10 R31.1 a trailing-slash or upper-case variant of a known path", () => {
+  it.each([
+    ["/home/", "/home"],
+    ["/Home", "/home"],
+    ["/HOME/", "/home"],
+    ["/home//", "/home"],
+    ["/Sign-In", "/sign-in"],
+    ["/alerts/", "/alerts"],
+  ])("answers %s with a 301 to %s on the canonical host, keeping the query string, with no body", (uri, path) => {
+    expect(run(SEARCH_WITH_REDIRECT, viewerRequest(uri, CANONICAL_HOST))).toStrictEqual({
+      statusCode: 301,
+      statusDescription: "Moved Permanently",
+      headers: { location: { value: `https://site.test${path}?x=1` } },
+    });
+  });
+
+  it("uses the stage's canonical host and adds no ? when there is no query string", () => {
+    const event = viewerRequest("/home/", "dev.site.test");
+    event.request.querystring = {};
+    expect(run(SEARCH_NO_REDIRECT, event)).toStrictEqual({
+      statusCode: 301,
+      statusDescription: "Moved Permanently",
+      headers: { location: { value: "https://dev.site.test/home" } },
+    });
+  });
+
+  it("keeps several query parameters in order, and every value of a repeated one", () => {
+    const event = withQuery("/Home", {
+      pause: { value: "1" },
+      t: { value: "a", multiValue: [{ value: "a" }, { value: "b" }] } as CfValue,
+      utm_source: { value: "email" },
+    });
+    expect(run(SEARCH_WITH_REDIRECT, event)).toStrictEqual({
+      statusCode: 301,
+      statusDescription: "Moved Permanently",
+      headers: { location: { value: "https://site.test/home?pause=1&t=a&t=b&utm_source=email" } },
+    });
+  });
+});
+
+describe("S10 R31.1 every other path is a real 404", () => {
+  it.each(["/no-such-page", "/preferences", "/home/x", "/a/b/", "/.well-known/x", "/sign"])(
+    "answers %s with a 404 holding a small Page not found page that links to / and has no script",
+    (uri: string) => {
+      const html = notFoundBody(run(SEARCH_WITH_REDIRECT, viewerRequest(uri, CANONICAL_HOST)));
+      expect(html).toMatch(/^<!doctype html>/i);
+      expect(html).toContain("<title>Page not found</title>");
+      expect(html).toMatch(/<a [^>]*href="\/"/);
+      expect(html).not.toMatch(/<script/i);
+      expect(html).not.toMatch(/\son[a-z]+\s*=/i);
+      expect(html).not.toMatch(/javascript:/i);
+      expect(Buffer.byteLength(html, "utf8")).toBeLessThan(2048);
+    },
+  );
+
+  it("sends the same body whatever the path, so nothing from the request is reflected", () => {
+    const first = notFoundBody(run(SEARCH_WITH_REDIRECT, viewerRequest("/no-such-page", CANONICAL_HOST)));
+    const second = notFoundBody(run(SEARCH_NO_REDIRECT, viewerRequest("/%3Cb%3Ehi", "dev.site.test")));
+    expect(second).toBe(first);
+  });
+});
+
+describe("S10 R31.2 the www redirect is unchanged with a Route_Manifest", () => {
+  it.each([
+    [WWW_HOST, "/preferences/some/link"],
+    ["WWW.site.test", "/home"],
+    [WWW_HOST, "/Home/"],
+    [WWW_HOST, "/no-such-page"],
+    [WWW_HOST, "/assets/x.css"],
+  ])("redirects host %s and path %s as S09 does: path as received, query string dropped, no body", (host, uri) => {
+    expect(run(SEARCH_WITH_REDIRECT, viewerRequest(uri, host))).toStrictEqual({
+      statusCode: 301,
+      statusDescription: "Moved Permanently",
+      headers: { location: { value: `https://site.test${uri}` } },
+    });
+  });
+
+  it("doesn't redirect the www host when it isn't listed: it routes the path instead", () => {
+    const event = viewerRequest("/home", "www.dev.site.test");
+    const before: ViewerRequest = structuredClone(event.request);
+    expect(loadHandler(SEARCH_NO_REDIRECT)(event)).toEqual({ ...before, uri: "/app.html" });
+  });
+});
+
 describe("R10.1 and R10.2 contentSecurityPolicy", () => {
   it("returns the ten directives in order, with connect-src naming the site, the API and Cognito in the region", () => {
     expect(
       contentSecurityPolicy({ apiOrigin: "https://abc123.execute-api.eu-central-1.amazonaws.com", region: "eu-central-1" }),
     ).toBe(
-      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; " +
-        "connect-src 'self' https://abc123.execute-api.eu-central-1.amazonaws.com " +
-        "https://cognito-idp.eu-central-1.amazonaws.com; " +
-        "base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests",
+      // S10 D43: style-src also allows React Aria's two injected <style> blocks by hash (cspStyleHashes.test.ts).
+      "default-src 'self'; script-src 'self'; style-src 'self' " +
+      "'sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o=' 'sha256-gYiS/BvZvRcK27JIXTuwhZ3hs2+VJ1X+2gUlE+farlg='; " +
+      "img-src 'self' data:; font-src 'self'; " +
+      "connect-src 'self' https://abc123.execute-api.eu-central-1.amazonaws.com " +
+      "https://cognito-idp.eu-central-1.amazonaws.com; " +
+      "base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests",
     );
   });
 });

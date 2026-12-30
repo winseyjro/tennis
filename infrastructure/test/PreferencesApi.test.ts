@@ -1,6 +1,7 @@
 // Tests for the PreferencesApi construct: S07 Requirements 4.1–4.6, 4.8, 4.9, 13.1–13.3, 13.6 and 14.1 (design
 // "PreferencesApi (AppStack)", "Access-log format (D23)", "Infrastructure values", D3, D21, D22; INFRASTRUCTURE.md
-// §6.3, §7). The Stateful → App wiring (R3.2) and the App resource list are in app.test.ts.
+// §6.3, §7). The Stateful → App wiring (R3.2) and the App resource list are in app.test.ts. S10 Requirement 3 adds
+// the GET /courts route and its ListCourts function (S10 design "Courts route"), in the `S10` block.
 //
 // The construct is built in a bare stack next to a real StatefulStack, as NotificationEngine.test.ts builds the
 // engine: every resource in the bare template belongs to the API, and the pool, client and tables are the real ones,
@@ -88,13 +89,18 @@ interface PolicyDocument {
   readonly Version?: string;
 }
 
-type FunctionId = "GetPreferences" | "PutPreferences" | "ListNotifications";
+type FunctionId = "GetPreferences" | "PutPreferences" | "ListNotifications" | "ListCourts";
 
-interface FunctionCase {
+/** One route and the function behind it. S10 split this out of FunctionCase for ListCourts, which reads no table. */
+interface RouteCase {
   readonly id: FunctionId;
   /** Entry file under backend/src/entrypoints/, without `.ts`. */
   readonly entryName: string;
   readonly method: "GET" | "PUT";
+  readonly routeName: "preferences" | "notifications" | "courts";
+}
+
+interface FunctionCase extends RouteCase {
   readonly routeName: "preferences" | "notifications";
   /** Backend env schema the function's composition builder parses (backend/src/config/env.ts). */
   readonly envSchema: "PreferencesApiEnv" | "NotificationsApiEnv";
@@ -133,6 +139,17 @@ const FUNCTIONS: readonly FunctionCase[] = [
     action: "dynamodb:Query",
   },
 ];
+
+/** S10 R3.1–R3.4: the courts route's function has no environment schema, no table and no grant. */
+const LIST_COURTS: RouteCase = { id: "ListCourts", entryName: "api/list-courts", method: "GET", routeName: "courts" };
+
+/** Every route of the API: the three S07 functions and S10's ListCourts. */
+const ROUTE_CASES: readonly RouteCase[] = [...FUNCTIONS, LIST_COURTS];
+
+/** The managed policy every TennisFunction's role gets from NodejsFunction: logs only (TennisFunction.ts). */
+const BASIC_EXECUTION_ROLE_ARN: Json = {
+  "Fn::Join": ["", ["arn:", { Ref: "AWS::Partition" }, ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"]],
+};
 
 /**
  * The `ROUTES` object literal of packages/api-contracts/src/routes.ts, read with the TypeScript parser. Importing the
@@ -361,8 +378,9 @@ afterAll(() => {
 });
 
 describe("ROUTES in api-contracts (read with the TypeScript parser)", () => {
-  it("holds exactly the preferences and notifications paths", () => {
-    expect(Object.keys(contractRoutes()).sort()).toEqual(["notifications", "preferences"]);
+  // S10 R3.5 adds courts (design "Existing tests that change").
+  it("holds exactly the preferences, notifications and courts paths", () => {
+    expect(Object.keys(contractRoutes()).sort()).toEqual(["courts", "notifications", "preferences"]);
   });
 });
 
@@ -380,19 +398,21 @@ describe.each(CONFIGS)("PreferencesApi with $name", ({ config }: ConfigCase) => 
   });
 
   /** The expected route key of a function, from ROUTES. */
-  function routeKey(f: FunctionCase): string {
+  function routeKey(f: RouteCase): string {
     const routePath = contractRoutes()[f.routeName];
     if (routePath === undefined) throw new Error(`ROUTES has no ${f.routeName}`);
     return `${f.method} ${routePath}`;
   }
 
-  function routeFor(f: FunctionCase): Json {
+  function routeFor(f: RouteCase): Json {
     const found = routes.filter(([, r]: [string, CfnResource]) => r.Properties["RouteKey"] === routeKey(f));
     expect(found).toHaveLength(1);
     return (found[0] as [string, CfnResource])[1].Properties;
   }
 
-  describe("R4.1 one HTTP API with exactly three routes", () => {
+  // S10 R3.2 adds GET /courts, so the route, integration, permission and function counts go from 3 to 4 (design
+  // "Existing tests that change").
+  describe("R4.1 one HTTP API with exactly four routes", () => {
     it("creates exactly one HTTP API, the construct's Api child, named <stack name>-Preferences (D22)", () => {
       expect(apiId).toBe(logicalId(child(build.api, "Api", HttpApi)));
       expect(apiProps["ProtocolType"]).toBe("HTTP");
@@ -405,17 +425,21 @@ describe.each(CONFIGS)("PreferencesApi with $name", ({ config }: ConfigCase) => 
       expect(stageId).toBe(logicalId(child(build.api, "Default", HttpStage)));
     });
 
-    it("has exactly the three route keys GET and PUT of ROUTES.preferences and GET of ROUTES.notifications", () => {
+    it("has exactly the four route keys GET and PUT of ROUTES.preferences, GET of ROUTES.notifications and GET of ROUTES.courts", () => {
       const keys = routes.map(([, r]: [string, CfnResource]) => r.Properties["RouteKey"]);
-      expect([...keys].sort()).toEqual(FUNCTIONS.map(routeKey).sort());
+      // Every ROUTES value has a case, so a path added to the contract without a route fails here.
+      expect([...new Set(ROUTE_CASES.map((f: RouteCase) => f.routeName))].sort()).toEqual(
+        Object.keys(contractRoutes()).sort(),
+      );
+      expect([...keys].sort()).toEqual(ROUTE_CASES.map(routeKey).sort());
     });
 
     it("has no $default route", () => {
       for (const [, r] of routes) expect(r.Properties["RouteKey"]).not.toBe("$default");
     });
 
-    it("has exactly three integrations", () => {
-      expect(ofType(build, "AWS::ApiGatewayV2::Integration")).toHaveLength(3);
+    it("has exactly four integrations", () => {
+      expect(ofType(build, "AWS::ApiGatewayV2::Integration")).toHaveLength(4);
     });
 
     it.each(FUNCTIONS)("$method $routeName goes to $id through an AWS_PROXY integration, payload format 2.0", (f) => {
@@ -541,12 +565,12 @@ describe.each(CONFIGS)("PreferencesApi with $name", ({ config }: ConfigCase) => 
   });
 
   describe("R4.8 invoke permissions", () => {
-    it("creates exactly three Lambda permissions, one for each function", () => {
+    it("creates exactly four Lambda permissions, one for each function", () => {
       const permissions = ofType(build, "AWS::Lambda::Permission");
-      expect(permissions).toHaveLength(3);
+      expect(permissions).toHaveLength(4);
       const targets = permissions.map(([, p]: [string, CfnResource]) => JSON.stringify(p.Properties["FunctionName"]));
       expect(targets.sort()).toEqual(
-        FUNCTIONS.map((f: FunctionCase) => JSON.stringify(getAtt(fnLogicalId(build, f.id), "Arn"))).sort(),
+        ROUTE_CASES.map((f: RouteCase) => JSON.stringify(getAtt(fnLogicalId(build, f.id), "Arn"))).sort(),
       );
     });
 
@@ -588,8 +612,8 @@ describe.each(CONFIGS)("PreferencesApi with $name", ({ config }: ConfigCase) => 
   });
 
   describe("R14.1 the three functions", () => {
-    it("creates exactly three functions", () => {
-      expect(ofType(build, "AWS::Lambda::Function")).toHaveLength(3);
+    it("creates exactly four functions: these three and S10's ListCourts", () => {
+      expect(ofType(build, "AWS::Lambda::Function")).toHaveLength(4);
     });
 
     it.each(FUNCTIONS)("$id is a TennisFunction with a 10 s timeout", (f: FunctionCase) => {
@@ -656,6 +680,88 @@ describe.each(CONFIGS)("PreferencesApi with $name", ({ config }: ConfigCase) => 
         expect((s.Action as string[]).filter((a: string) => a.includes("*"))).toEqual([]);
         if (s.Resource === "*") expect(s).toEqual(normalise([XRAY_STATEMENT])[0]);
       }
+    });
+  });
+
+  describe("S10 R3 GET /courts and the ListCourts function", () => {
+    function listCourtsProps(): Json {
+      return (build.resources[fnLogicalId(build, LIST_COURTS.id)] as CfnResource).Properties;
+    }
+
+    it("S10 R3.2 GET ROUTES.courts goes to ListCourts through an AWS_PROXY integration, payload format 2.0", () => {
+      const route = routeFor(LIST_COURTS);
+      expect(route["ApiId"]).toEqual({ Ref: apiId });
+      const target = /^integrations\/<Ref ([A-Za-z0-9]+)>$/.exec(flatten(route["Target"]));
+      if (target === null) throw new Error(`route ${routeKey(LIST_COURTS)} has no integration target`);
+      const integration = build.resources[target[1] as string] as CfnResource;
+      expect(integration.Type).toBe("AWS::ApiGatewayV2::Integration");
+      expect(integration.Properties).toMatchObject({
+        ApiId: { Ref: apiId },
+        IntegrationType: "AWS_PROXY",
+        IntegrationUri: getAtt(fnLogicalId(build, LIST_COURTS.id), "Arn"),
+        PayloadFormatVersion: "2.0",
+      });
+    });
+
+    it("S10 R3.2 GET ROUTES.courts uses the API's one default JWT authorizer, with no authorization scopes", () => {
+      const [authorizerId] = only(build, "AWS::ApiGatewayV2::Authorizer");
+      const route = routeFor(LIST_COURTS);
+      expect(route["AuthorizationType"]).toBe("JWT");
+      expect(route["AuthorizerId"]).toEqual({ Ref: authorizerId });
+      expect(route["AuthorizationScopes"] ?? []).toEqual([]);
+    });
+
+    it("S10 R3.3 ListCourts has exactly one invoke permission, for API Gateway, with source ARN <api>/*/GET/courts", () => {
+      const fnArn = JSON.stringify(getAtt(fnLogicalId(build, LIST_COURTS.id), "Arn"));
+      const permissions = ofType(build, "AWS::Lambda::Permission").filter(
+        ([, p]: [string, CfnResource]) => JSON.stringify(p.Properties["FunctionName"]) === fnArn,
+      );
+      expect(permissions).toHaveLength(1);
+      const props = (permissions[0] as [string, CfnResource])[1].Properties;
+      expect(props["Action"]).toBe("lambda:InvokeFunction");
+      expect(props["Principal"]).toBe("apigateway.amazonaws.com");
+      expect(flatten(props["SourceArn"])).toBe(
+        `arn:<Ref AWS::Partition>:execute-api:${ENV.region}:${ENV.account}:<Ref ${apiId}>/*/GET/courts`,
+      );
+    });
+
+    it("S10 R3.1 ListCourts is a TennisFunction with a 10 s timeout", () => {
+      expect(listCourtsProps()["Timeout"]).toBe(10);
+    });
+
+    it("S10 R3.1 ListCourts sets no environment variable beyond the TennisFunction defaults", () => {
+      const variables = (listCourtsProps()["Environment"] as { Variables: Json }).Variables;
+      expect(variables).toEqual({ POWERTOOLS_SERVICE_NAME: "ListCourts", NODE_OPTIONS: "--enable-source-maps" });
+    });
+
+    it("S10 R3.1 ListCourts bundles backend/src/entrypoints/api/list-courts.ts and no other API entry", () => {
+      const code = listCourtsProps()["Code"] as { S3Key: string };
+      const mapFile = path.join(build.app.outdir, `asset.${code.S3Key.replace(/\.zip$/, "")}`, "index.mjs.map");
+      const sources = (JSON.parse(readFileSync(mapFile, "utf8")) as { sources: string[] }).sources;
+      const entries = ROUTE_CASES.map((g: RouteCase) => `backend/src/entrypoints/${g.entryName}.ts`);
+      expect(entries.filter((e: string) => sources.some((s: string) => s.endsWith(e)))).toEqual([
+        "backend/src/entrypoints/api/list-courts.ts",
+      ]);
+    });
+
+    it("S10 R3.4 ListCourts's role trusts Lambda and has only AWSLambdaBasicExecutionRole managed", () => {
+      const role = build.resources[functionRoleId(build, fnLogicalId(build, LIST_COURTS.id))] as CfnResource;
+      expect(role.Properties).toEqual({
+        AssumeRolePolicyDocument: {
+          Statement: [{ Action: "sts:AssumeRole", Effect: "Allow", Principal: { Service: "lambda.amazonaws.com" } }],
+          Version: "2012-10-17",
+        },
+        ManagedPolicyArns: [BASIC_EXECUTION_ROLE_ARN],
+      });
+    });
+
+    it("S10 R3.4 ListCourts's policy holds exactly the X-Ray statement, with no DynamoDB, SQS or SES action", () => {
+      const document = rolePolicyDocument(build, functionRoleId(build, fnLogicalId(build, LIST_COURTS.id)));
+      expectObjectEquals(
+        { ...document, Statement: normalise(document.Statement) },
+        { Statement: normalise([XRAY_STATEMENT]), Version: "2012-10-17" },
+      );
+      expect(JSON.stringify(document)).not.toMatch(/dynamodb:|sqs:|ses:/);
     });
   });
 });

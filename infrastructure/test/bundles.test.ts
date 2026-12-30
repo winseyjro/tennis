@@ -1,6 +1,6 @@
 // Bundle load test: Requirements 14.1, 14.2, 14.4 (design D24; INFRASTRUCTURE.md §5 and §12 item 2); S07 R14.4
 // and D30 for the subscription-sync and API bundles; S06 R13.3, R13.4 and D28 for the stream handler's AP-04 wiring
-// and the Notifier bundle.
+// and the Notifier bundle; S10 R3.1 for the ListCourts bundle.
 //
 // S01 deferred the question of whether the ESM bundles need a `createRequire` banner: esbuild's ESM output throws
 // "Dynamic require of … is not supported" when a bundled CommonJS module requires a Node built-in. Only loading the
@@ -62,7 +62,7 @@ const REPORT_MARKER = "BUNDLE_TEST_REPORT ";
 const CHILD_TIMEOUT_MS = 30_000;
 
 type EngineFunctionId = "Orchestrator" | "Worker" | "StreamHandler" | "SubscriptionSync" | "Notifier";
-type ApiFunctionId = "GetPreferences" | "PutPreferences" | "ListNotifications";
+type ApiFunctionId = "GetPreferences" | "PutPreferences" | "ListNotifications" | "ListCourts";
 type FunctionId = EngineFunctionId | ApiFunctionId;
 const ENGINE_FUNCTION_IDS: readonly EngineFunctionId[] = [
   "Orchestrator",
@@ -72,7 +72,13 @@ const ENGINE_FUNCTION_IDS: readonly EngineFunctionId[] = [
   // S06 R13.3.
   "Notifier",
 ];
-const API_FUNCTION_IDS: readonly ApiFunctionId[] = ["GetPreferences", "PutPreferences", "ListNotifications"];
+const API_FUNCTION_IDS: readonly ApiFunctionId[] = [
+  "GetPreferences",
+  "PutPreferences",
+  "ListNotifications",
+  // S10 R3.1.
+  "ListCourts",
+];
 // Every function in the app: the esbuild count below checks that no function is left out of this list.
 const FUNCTION_IDS: readonly FunctionId[] = [...ENGINE_FUNCTION_IDS, ...API_FUNCTION_IDS];
 

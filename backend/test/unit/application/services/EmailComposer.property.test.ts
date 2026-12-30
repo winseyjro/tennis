@@ -257,8 +257,8 @@ function countOf(part: string, ch: string): number {
 
 describe("Feature: 03-domain-model, Property 17: Composed emails list every slot and escape user text", () => {
   // **Validates: Requirements 21.3, 21.5**
-  it("lists every slot under its court in both parts, escaping every interpolated value in HTML only", () => {
-    fc.assert(
+  it("lists every slot under its court in both parts, escaping every interpolated value in HTML only", async () => {
+    await fc.assert(
       fc.property(caseArb, (c: Case) => {
         const slots: CourtSlot[] = slotsOf(c.slots, urlOf);
         const callerCopy: CourtSlot[] = [...slots];
@@ -293,8 +293,8 @@ describe("Feature: 03-domain-model, Property 17: Composed emails list every slot
   });
 
   // **Validates: Requirements 21.5**
-  it("adds no raw <, >, \" or ' to the HTML from inputs, and every & starts an entity", () => {
-    fc.assert(
+  it("adds no raw <, >, \" or ' to the HTML from inputs, and every & starts an entity", async () => {
+    await fc.assert(
       fc.property(caseArb, (c: Case) => {
         const hostile: string = new EmailComposer(catalogueOf(c.displayNames)).compose(
           recipientOf(c.userId, c.email, c.name),

@@ -106,8 +106,8 @@ const courtDayArb: fc.Arbitrary<CourtDay> = fc
 const detector: SlotChangeDetector = new SlotChangeDetector();
 
 describe("Property 4 / R6.4 / AP-02 change detection writes exactly the new or changed slots", () => {
-  it("toWrite is exactly the fetched slots with no stored match or a different state, each once, in fetched order", () => {
-    fc.assert(
+  it("toWrite is exactly the fetched slots with no stored match or a different state, each once, in fetched order", async () => {
+    await fc.assert(
       fc.property(courtDayArb, ({ stored, fetched }: CourtDay): void => {
         const toWrite: readonly CourtSlot[] = detector.diff(stored, fetched).toWrite;
         // Compared as indices into `fetched`, so the check covers identity (the fetched instance is returned), no
@@ -120,8 +120,8 @@ describe("Property 4 / R6.4 / AP-02 change detection writes exactly the new or c
     );
   });
 
-  it("applying the writes and diffing again with the same fetched slots writes nothing", () => {
-    fc.assert(
+  it("applying the writes and diffing again with the same fetched slots writes nothing", async () => {
+    await fc.assert(
       fc.property(courtDayArb, ({ stored, fetched }: CourtDay): void => {
         const toWrite: readonly CourtSlot[] = detector.diff(stored, fetched).toWrite;
         expect(detector.diff(applyWrites(stored, toWrite), fetched).toWrite).toEqual([]);
@@ -130,8 +130,8 @@ describe("Property 4 / R6.4 / AP-02 change detection writes exactly the new or c
     );
   });
 
-  it("diff(x, x) writes nothing", () => {
-    fc.assert(
+  it("diff(x, x) writes nothing", async () => {
+    await fc.assert(
       fc.property(courtDayArb, ({ fetched }: CourtDay): void => {
         expect(detector.diff(fetched, fetched).toWrite).toEqual([]);
       }),

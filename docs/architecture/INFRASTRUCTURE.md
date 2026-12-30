@@ -16,6 +16,9 @@
 > (`SiteEdge`, §2), `WebHosting` with the CloudFront Free plan subscription to `AppStack` (§6.6), each stage's site
 > origin to the API's CORS allow-list (§6.3), and deployed dev's three stacks, with the site at
 > `https://dev.courtping.net` (§10).
+> S10 (`10-frontend-app`) added the `ListCourts` function and `GET /courts` route to `PreferencesApi` (§6.3, §7),
+> pointed `WebHosting` at the built SPA in `frontend/dist` with search routing, `robots.txt` and the CSP's two
+> `style-src` hashes (§6.6), and deployed `TennisDev-App` (§10). The SPA itself is in [`FRONTEND.md`](./FRONTEND.md).
 > Each section marks what is built; everything else is still the proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where),
@@ -340,19 +343,24 @@ infrastructure/
 │   │   ├── DataTables.ts              # four TableV2s (§6.1); S02 built CourtAvailability, S04 the other three
 │   │   ├── UserAuth.ts                # user pool + SPA client (§6.2); built in S07
 │   │   ├── SendingDomain.ts           # SES domain identity, DKIM, MAIL FROM and DMARC records (§6.5); built in S06
-│   │   ├── PreferencesApi.ts          # HttpApi, authorizer, stage, three API functions (§6.3); built in S07
+│   │   ├── PreferencesApi.ts          # HttpApi, authorizer, stage, four API functions (§6.3); built in S07, ListCourts in S10
 │   │   ├── NotificationEngine.ts      # schedules, queues, five engine functions, event sources (§6.4); S02 built the polling path, S07 subscription-sync, S06 the notifier
 │   │   ├── EmailSending.ts            # identity import, configuration set, grantSend() helper (§6.5); built in S06
 │   │   ├── SiteEdge.ts                # site certificate + CloudFront web ACL (§6.6); built in S09
 │   │   ├── WebHosting.ts              # bucket, OAC, distribution, routing function, records, deployments, Free plan (§6.6); built in S09
-│   │   ├── webContent.ts              # pure functions: routing function source, CSP, rendered index.html, config.json (§6.6); S09
+│   │   ├── webContent.ts              # pure functions: routing function source, CSP, rendered HTML, robots.txt, config.json (§6.6); S09, extended in S10
 │   │   ├── Monitoring.ts              # ops topic (S06) + alarms (S08) (§6.7)
 │   │   └── CostGuardrails.ts          # CfnBudget (§6.8)
 │   └── aspects/
 │       └── RequireRetention.ts        # synth fails on a log group without retention or a table without RETAIN in prod
-├── site/                              # S09's placeholder site: index.html (CSP template) + assets/placeholder.css; S10 replaces it
 └── test/                              # one test file per construct (§9)
+    └── fixtures/                      # site/: S09's placeholder site (moved from infrastructure/site/ in S10); site-s10/: a built-site fixture
 ```
+
+Since S10 the site comes from `frontend/dist` (the SPA's build output, §6.6), so `npm run build -w frontend` must run
+before `cdk synth`. Without it, `npm run synth` stops with "Run npm run build -w frontend first" (S10 R5.5), and a
+direct `cdk synth` fails in `AppStack`'s `builtSiteDirectory` with the same instruction. Verify builds the SPA before
+its `synth` step.
 
 The wiring sits in `lib/app.ts` rather than in `bin/app.ts`, so the tests build exactly the app that `cdk synth`
 produces. S01 built `config.ts`, `app.ts`, the three stacks (then empty), `TennisFunction` and `RequireRetention`.
@@ -366,7 +374,9 @@ schedules. S06 added `SendingDomain` to `StatefulStack` after `UserAuth`, `Monit
 user-notification queues and the notifier to `NotificationEngine` after subscription-sync. S09 added `EdgeStack` with
 `SiteEdge`, created by `buildApp()` after each Stateful stack, and `WebHosting` to `AppStack` after `PreferencesApi`
 (whose new `apiEndpoint` property the CSP and `config.json` read; it adds no resource), with `siteDirectory`
-`infrastructure/site/`. `webContent.ts` holds no construct: its functions are plain TypeScript, so the routing
+`infrastructure/site/`. S10 added `ListCourts` to `PreferencesApi` after its three functions, moved S09's placeholder
+site to `infrastructure/test/fixtures/site/` (now used only by tests) and pointed `AppStack`'s `siteDirectory` at
+`frontend/dist`. `webContent.ts` holds no construct: its functions are plain TypeScript, so the routing
 function's source is a string built from config rather than a committed `.js` file, which `.gitignore` ignores (S09
 D9). Each was added after the
 existing constructs, or at a new construct path, so no existing construct ID or logical ID moved: logical IDs come
@@ -380,8 +390,9 @@ inside the construct that creates the function. That way the permissions in §7 
 
 ## 5. Lambda: the `TennisFunction` construct
 
-All eight functions use one wrapper around `NodejsFunction`, so the defaults live in one place. CDK's property
-injection feature can do the same job, but for eight functions a plain wrapper is easier to read.
+All nine functions (eight until S10 added `ListCourts`) use one wrapper around `NodejsFunction`, so the defaults live
+in one place. CDK's property injection feature can do the same job, but for nine functions a plain wrapper is easier
+to read.
 
 | Prop | Value | Reason |
 |---|---|---|
@@ -587,6 +598,8 @@ permissions, deletion protection) can be changed later with a normal update.
   refresh-token rotation, and CDK leaves it out when `refreshTokenRotationGracePeriod` is set. Refreshes go through
   `GetTokensFromRefreshToken` instead. S10 has to refresh that way and check that Amplify JS does (§12 item 11). If
   Amplify can't, rotation can be turned off with an update, which brings the flow back without a new client.
+  **Settled (S10):** the SPA uses `amazon-cognito-identity-js` 10.1.0 rather than Amplify JS, and it refreshes through
+  `GetTokensFromRefreshToken` with rotation on; rotation stays on (§12 item 11).
 - **`email_verified` is readable, not writable (S07 D6).** An ID token carries only attributes the client can read,
   and put-preferences saves an address only when `email_verified` is true (§6.3). Users must not be able to set it
   themselves.
@@ -627,11 +640,11 @@ permissions, deletion protection) can be changed later with a normal update.
   its API had no `CorsConfiguration` at all, because an empty allow-list in CloudFormation isn't useful. S09 added
   `https://courtping.net`, so CORS is now on in prod too (S09 D14). API Gateway answers preflight requests itself and
   ignores CORS headers returned by the Lambda.
-- **Routes:** `GET /me/preferences`, `PUT /me/preferences` and `GET /me/notifications`, each with its own function,
-  payload format 2.0 and the default authorizer, and no `$default` catch-all route. `/me` makes it plain that the path
+- **Routes:** `GET /me/preferences`, `PUT /me/preferences`, `GET /me/notifications` and, since S10, `GET /courts`,
+  each with its own function, payload format 2.0 and the default authorizer, and no `$default` catch-all route. `/me` makes it plain that the path
   never names a user: the handlers take the user ID only from the token's `sub`.
 - **Invoke permissions (S07 R4.8):** each function gets exactly one `AWS::Lambda::Permission`, whose `SourceArn` is
-  its own route's ARN, `<api>/*/GET/me/preferences` and so on. The plan assumed `HttpLambdaIntegration`'s
+  its own route's ARN, `<api>/*/GET/me/preferences` and so on (S10's is `<api>/*/GET/courts`). The plan assumed `HttpLambdaIntegration`'s
   `scopePermissionToRoute` (default true) did this, but in aws-cdk-lib 2.279 it gives `<api>/*/*<path>`, with any
   method, so the GET and PUT preferences functions could each be invoked through the other's route.
   `scopePermissionToRoute: false` widens the permission instead of removing it: it gives an API-wide `<api>/*/*/*`.
@@ -661,11 +674,35 @@ The construct IDs are part of the logical IDs and are never renamed. The dev API
 (§10, S09 deploy notes): a preflight from `https://dev.courtping.net` gets `access-control-allow-origin:
 https://dev.courtping.net`, and one from `https://example.org` gets no `access-control-allow-origin`.
 
+**As built (S10): `ListCourts` and `GET /courts`.** `PreferencesApi` gains a fourth `TennisFunction`, `ListCourts`
+(`entry("api/list-courts")`, 10 s), created after `ListNotifications`. It has no environment beyond the
+`TennisFunction` defaults and no grant, because the catalogue and caps are compiled into the bundle and the function
+reads no table (SOFTWARE_ARCHITECTURE.md §7). `GET /courts` goes through the same `RouteScopedLambdaIntegration`
+(`"ListCourts"`), with the default authorizer and payload format 2.0, and its one invoke permission's `SourceArn` is
+`<api>/*/GET/courts`. Its role is in §7. The handler sets `Cache-Control: private, max-age=3600` on the 200 only.
+- **Resources.** Seven per App stack, so `PreferencesApi` now has 32: `PreferencesApiListCourtsFunction92FCEE66`,
+  its `…FunctionServiceRoleA9EA6ACA` and `…FunctionServiceRoleDefaultPolicy19B7B6B2`, the log group
+  `PreferencesApiListCourtsLogs87F2307B`, the route `PreferencesApiGETcourts0EAB2284`, the integration
+  `PreferencesApiGETcourtsListCourtsE0A75568` and the permission `PreferencesApiGETcourtsListCourtsPermissionC6335647`.
+  No existing resource changed apart from bundle `S3Key`s.
+- **cdk-nag.** No new finding or acknowledgement beyond the IAM4 and IAM5 pair every `TennisFunction` acknowledges
+  itself (§8); each App stack has 36 acknowledged rules. `GET /courts` complies with APIG4 through the default
+  authorizer.
+- **Tests.** `PreferencesApi.test.ts` counts four functions, routes, integrations and permissions, and checks the
+  route's authorizer, payload version, source ARN, timeout, the absence of extra environment, and a role holding only
+  the `TennisFunction` default statements. Its route-key check reads all three `ROUTES` values.
+- **Checked in dev (§10, S10 deploy notes):** an ID token gets 200 with `cache-control: private, max-age=3600` and a
+  body that passes `CourtsResponse` (3 courts, limits 10 and 50); an access token gets the handler's 401 `an ID token
+  is required`; no token gets the authorizer's 401 `Unauthorized`.
+- **Cost:** one arm64 256 MB function and one log group (1 month) on the existing API, well under £0.10 a month at
+  dev's traffic.
+
 | Function | Route | Timeout | Environment (besides the `TennisFunction` defaults) | Grant |
 |---|---|---|---|---|
 | `GetPreferences` | `GET /me/preferences` | 10 s | `USER_PREFERENCES_TABLE` | `dynamodb:GetItem` on UserPreferences (AP-09) |
 | `PutPreferences` | `PUT /me/preferences` | 10 s | `USER_PREFERENCES_TABLE` | `dynamodb:UpdateItem` on UserPreferences (AP-10) |
 | `ListNotifications` | `GET /me/notifications` | 10 s | `NOTIFICATION_HISTORY_TABLE` | `dynamodb:Query` on NotificationHistory (AP-11) |
+| `ListCourts` (S10) | `GET /courts` | 10 s | none | none |
 
 - **One function per route** (S07 D8) gives each function a single grant (§7). A shared function would need all
   three actions on both tables.
@@ -673,7 +710,7 @@ https://dev.courtping.net`, and one from `https://example.org` gets no `access-c
   `packages/api-contracts/src/routes.ts` with the TypeScript parser and checks the route keys match, so the API and
   the SPA's contract can't drift apart. It also checks the throttle, the access-log keys, the issuer
   (`https://cognito-idp.eu-west-2.amazonaws.com/<pool ID>`), the audience (the client ID), CORS with and without
-  origins, the three permission source ARNs and each role's exact statements.
+  origins, the four permission source ARNs (three until S10) and each role's exact statements.
 - **Two kinds of 401.** A missing, expired or foreign token is refused by the authorizer with API Gateway's
   `{"message":"Unauthorized"}`, before any Lambda runs. A valid access token, or an ID token with bad claims, passes
   the authorizer and is refused by the handler with its own JSON error body, such as `{"message":"an ID token is
@@ -1001,10 +1038,10 @@ are S11's. `SendingDomain.test.ts` and `app.test.ts` lock the seven logical IDs,
 | `Bucket` | `blockPublicAccess: BLOCK_ALL`, `enforceSSL: true`, `minimumTLSVersion: 1.2`, `encryption: S3_MANAGED`, `versioned: false`, `removalPolicy: DESTROY`. **No** `autoDeleteObjects` (S09 D10; the plan had it): its CDK Lambda's log group never expires. **No** `websiteIndexDocument`, because a website-endpoint origin can't use OAC. |
 | Origin | `S3BucketOrigin.withOriginAccessControl(bucket)`, with `originAccessLevels: [READ, LIST]` since S09 (D8), so a missing key is S3's 404 rather than 403. CDK writes a bucket policy limited to this distribution's ARN. OAI is legacy. |
 | `Distribution` | `defaultRootObject: 'index.html'`, `viewerProtocolPolicy: REDIRECT_TO_HTTPS`, `httpVersion: HTTP2_AND_3`. **Settled (S09):** `priceClass` stays unset, because the Free plan takes no price class. On pay-as-you-go, `PRICE_CLASS_100` would be the choice. |
-| SPA routing | A CloudFront Function (`FunctionRuntime.JS_2_0`, viewer request) rewrites paths with no file extension to `/index.html`. Missing assets and `config.json` still return a real 404, which custom error responses mapping 403/404 to `index.html` would hide. The Free plan includes CloudFront Functions. In prod the same function also 301s `www.courtping.net` to `https://courtping.net` (S09 D9). |
-| Headers | The managed `ResponseHeadersPolicy.SECURITY_HEADERS` policy (HSTS, nosniff, `X-Frame-Options: SAMEORIGIN`, referrer policy). **Settled (S09):** the Free plan allows managed response-headers policies and not custom ones (custom ones need Business tier or above), so this is the policy. The CSP goes in a `<meta http-equiv="Content-Security-Policy">` tag in `index.html`, with `connect-src` limited to the API and `cognito-idp.eu-west-2.amazonaws.com`. A meta-tag CSP can't set `frame-ancestors`, so clickjacking protection relies on `X-Frame-Options`. |
+| SPA routing | A CloudFront Function (`FunctionRuntime.JS_2_0`, viewer request) rewrites paths with no file extension to `/index.html`. Missing assets and `config.json` still return a real 404, which custom error responses mapping 403/404 to `index.html` would hide. The Free plan includes CloudFront Functions. In prod the same function also 301s `www.courtping.net` to `https://courtping.net` (S09 D9). **Changed in S10:** the function routes from the build's Route_Manifest instead, with canonical-path 301s and a real 404 page (As built (S10), below). |
+| Headers | The managed `ResponseHeadersPolicy.SECURITY_HEADERS` policy (HSTS, nosniff, `X-Frame-Options: SAMEORIGIN`, referrer policy). **Settled (S09):** the Free plan allows managed response-headers policies and not custom ones (custom ones need Business tier or above), so this is the policy. The CSP goes in a `<meta http-equiv="Content-Security-Policy">` tag in `index.html` (since S10 in every deployed HTML file), with `connect-src` limited to the API and `cognito-idp.eu-west-2.amazonaws.com`. A meta-tag CSP can't set `frame-ancestors`, so clickjacking protection relies on `X-Frame-Options`. |
 | WAF | The Free plan includes a web ACL with up to 5 rules, and **the distribution must have one associated**. A CloudFront web ACL lives in us-east-1. **Settled (S09):** CDK creates it in the stage's us-east-1 Edge stack (`SiteEdge/WebAcl`, three AWS managed rule groups), and the distribution names it through `webAclId`; the PricingPlanManager API doesn't create one. |
-| Deploy | Two `BucketDeployment`s, both with `prune: false`; with pruning on, each would delete the other's files. (1) Hashed assets with `max-age=31536000, immutable`. (2) `index.html` plus `Source.jsonData('config.json', { apiUrl, userPoolId, userPoolClientId, region })` with `no-cache`, invalidating only `/index.html` and `/config.json`. The custom-resource Lambda otherwise keeps logs forever, so it gets an explicit `logGroup`. As built (S09), both deployments share one handler and so one log group, `DeployLogs`: the handler is a singleton that ignores a second deployment's `logGroup`. |
+| Deploy | Two `BucketDeployment`s, both with `prune: false`; with pruning on, each would delete the other's files. (1) Hashed assets with `max-age=31536000, immutable`. (2) `index.html` plus `Source.jsonData('config.json', { apiUrl, userPoolId, userPoolClientId, region })` with `no-cache`, invalidating only `/index.html` and `/config.json`. The custom-resource Lambda otherwise keeps logs forever, so it gets an explicit `logGroup`. As built (S09), both deployments share one handler and so one log group, `DeployLogs`: the handler is a singleton that ignores a second deployment's `logGroup`. **Changed in S10:** (2) uploads every top-level HTML file and `robots.txt` too, and invalidates exactly the files it uploads (As built (S10), below). |
 | Domain | The site names are settled (S06 Q11, handed to S09): `courtping.net` for prod and `dev.courtping.net` for dev, in the existing `courtping.net` hosted zone (`HOSTED_ZONE`, §2), whose $0.50 a month is already a running cost (§11). The mail subdomains are separate (§6.5). Each name needs a CloudFront alias, an ACM certificate **in us-east-1** and the site's URL in that stage's `siteOrigins`. **As built (S09):** the certificate is in the stage's Edge stack, read through a weak cross-region reference with no `crossRegionReferences` flag (§2), and us-east-1 is bootstrapped (§3). Both stages use their custom domain from the first deploy, so the distribution never runs on `*.cloudfront.net` alone (S09 D7). |
 
 `config.json` holds only public values: the API URL, the user pool ID, the client ID and the region. The SPA reads
@@ -1044,13 +1081,13 @@ with `CNAMEAlreadyExists` while the old one holds the alias.
 | Construct | Logical ID | Settings |
 |---|---|---|
 | `WebHosting/Bucket` (+ `Policy`) | `WebHostingBucket99388AAB`, `WebHostingBucketPolicy8CD6D0B1` | The plan's `Bucket` row, without `autoDeleteObjects`, no website configuration, no name. The policy holds exactly three statements: the two TLS denies from `enforceSSL` and `minimumTLSVersion: 1.2`, and the OAC allow of `s3:GetObject` and `s3:ListBucket` on the bucket and `bucket/*` to `cloudfront.amazonaws.com` with `StringEquals` `AWS:SourceArn` this distribution |
-| `WebHosting/Routing` | `WebHostingRouting627475CA` | `cloudfront-js-2.0`, code from `routingFunctionCode({ canonicalHost: siteDomain, redirectHosts })` (below) |
+| `WebHosting/Routing` | `WebHostingRouting627475CA` | `cloudfront-js-2.0`, code from `routingFunctionCode({ canonicalHost: siteDomain, redirectHosts })` (below); since S10 also given `routeManifest` |
 | `WebHosting/Distribution` (+ `Origin1/S3OriginAccessControl`) | `WebHostingDistributionD99A5BE6`, `WebHostingDistributionOrigin1S3OriginAccessControlD7163122` | One OAC (`s3`, `always`, `sigv4`), the only origin. `Aliases` the site names; the Edge certificate, `sni-only`, `TLSv1.2_2021`; `WebACLId` the Edge web ACL; `http2and3`; IPv6 on; `DefaultRootObject` `index.html`; `redirect-to-https`; the managed `CachingOptimized` (`658327ea-f89d-4fab-a63d-7e88639e58f6`) and `SecurityHeadersPolicy` (`67f7725c-6f97-4210-82d7-5512b31e9d03`) policies; one viewer-request function association. No `CustomErrorResponses`, `Logging`, `PriceClass`, extra cache behaviours, origin request policy or `ForwardedValues` |
 | `WebHosting/SiteA`, `SiteAaaa` | `WebHostingSiteA8808636E`, `WebHostingSiteAaaa55BF5143` | A and AAAA aliases for `siteDomain` in the imported zone |
 | `WebHosting/WwwA`, `WwwAaaa` (prod only) | `WebHostingWwwAAE17CCD3`, `WebHostingWwwAaaa97A68E9D` | The same for `www.<siteDomain>` |
 | `WebHosting/DeployLogs` | `WebHostingDeployLogsA4D14BF3` | Log group, 1 month, `DESTROY`, passed to both deployments |
 | `WebHosting/AssetsDeployment` | `WebHostingAssetsDeploymentCustomResource704E928E` | `<siteDirectory>/assets` to `assets/`, `prune: false`, `public, max-age=31536000, immutable`, no invalidation |
-| `WebHosting/EntryDeployment` | `WebHostingEntryDeploymentCustomResource12C33E5A` | `index.html` (rendered with the CSP) and `config.json`, `prune: false`, `no-cache`, invalidates `/index.html` and `/config.json`, depends on `AssetsDeployment` so a new `index.html` never names assets that aren't uploaded yet |
+| `WebHosting/EntryDeployment` | `WebHostingEntryDeploymentCustomResource12C33E5A` | `index.html` (rendered with the CSP) and `config.json`, `prune: false`, `no-cache`, invalidates `/index.html` and `/config.json`, depends on `AssetsDeployment` so a new `index.html` never names assets that aren't uploaded yet. Since S10 also `app.html` and `robots.txt` (below) |
 | `WebHosting/FreePlan` | `WebHostingFreePlanBD73FED5` | `AWS::PricingPlanManager::Subscription`: `PlanFamily` `CloudFront`, `PlanTier` `FREE`, `ResourceArns` exactly the distribution's ARN and the Edge web ACL's ARN; no `UsageLevel`, no hosted zone (S09 D6, D19) |
 | `Custom::CDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C` (+ `ServiceRole`, `DefaultPolicy`), at stack scope | `CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C81C01536`, `…ServiceRole89A01265`, `…ServiceRoleDefaultPolicy88902FDF` | CDK's shared deployment handler: `nodejs24.x`, 128 MB, 900 s, logging to `DeployLogs`, no layer (`@aws-cdk/aws-s3-deployment:modernResource` is on) |
 
@@ -1073,7 +1110,8 @@ with `CNAMEAlreadyExists` while the old one holds the alias.
   `host` header is a listed redirect host; otherwise it sets `uri` to `/index.html` when the URI's last segment has no
   `.`, and passes everything else through unchanged. A missing `host` header doesn't throw. The source is under
   10 KB (CloudFront Functions' limit) and uses no `import`, `require`, network call or timer.
-- **CSP.** `index.html` is rendered at synthesis from `infrastructure/site/index.html`, which holds the placeholder
+- **CSP.** `index.html` is rendered at synthesis from `infrastructure/site/index.html` (S09's placeholder template,
+  moved to `infrastructure/test/fixtures/site/index.html` in S10 and since then used only by tests), which holds the placeholder
   `{{CONTENT_SECURITY_POLICY}}` once, in a `<meta http-equiv>` directly after `<meta charset>`. The policy is
   `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'
   <API origin> https://cognito-idp.<region>.amazonaws.com; base-uri 'self'; form-action 'self'; object-src 'none';
@@ -1103,7 +1141,66 @@ with `CNAMEAlreadyExists` while the old one holds the alias.
   `arn:aws:acm:us-east-1:711801599713:certificate/36ae7237-eda2-4389-b83c-565384f47968`.
 - **Hand-off to S10.** S10 replaces `infrastructure/site/` with its build output, keeps the
   `{{CONTENT_SECURITY_POLICY}}` placeholder in its `index.html`, and may widen `style-src` or `img-src` if a library
-  needs it; `connect-src` stays limited to the site, the API and Cognito.
+  needs it; `connect-src` stays limited to the site, the API and Cognito. **Done (S10):** below; `style-src` gained
+  two hashes, `img-src` and `connect-src` are unchanged.
+
+**As built (S10): `WebHosting` with the built SPA.** No construct ID, logical ID or resource was added or removed, so
+the cost is unchanged; the routing function's code and the two deployments' sources changed. The SPA side (the
+prerendered landing page, `app.html`, the Route_Manifest) is in [FRONTEND.md §12](./FRONTEND.md#12-search) and its
+security in [FRONTEND.md §10](./FRONTEND.md#10-security).
+- **Site directory.** `AppStack` passes `siteDirectory: builtSiteDirectory(frontend/dist)` and `routeManifest:
+  builtRouteManifest(siteDirectory)`, both exported from `AppStack.ts`. `builtSiteDirectory` throws
+  `<path>/index.html is missing. Run npm run build -w frontend first.`; `builtRouteManifest` throws the same for a
+  missing `route-manifest.json`, or `… is not a valid Route_Manifest (<reason>). Run npm run build -w frontend again.`
+  `WebHostingProps.routeManifest` is required. S09's `infrastructure/site/` is now the test fixture
+  `infrastructure/test/fixtures/site/`, and `infrastructure/test/fixtures/site-s10/` is a built-site fixture with
+  `index.html`, `app.html`, `assets/` and a manifest.
+- **`AssetsDeployment`** is unchanged and uploads `frontend/dist/assets/` (content-hashed JS, CSS and font files,
+  plus the versioned `*.v1.*` icons, manifest and preview image), `immutable`, with no prune or invalidation.
+- **`EntryDeployment`** (same ID) lists the top-level regular `*.html` files of the site directory, sorted (today
+  `app.html` and `index.html`), and uploads each as `renderIndexHtml(<file>, policy)`, then the unchanged
+  `config.json` and `robots.txt`. All are `no-cache`, `prune: false`, and it still depends on `AssetsDeployment`.
+  `distributionPaths` is `/<key>` for exactly the uploaded keys: `/app.html`, `/config.json`, `/index.html` and
+  `/robots.txt`. `route-manifest.json` is read at synthesis and never deployed. `renderIndexHtml` still fails
+  synthesis, naming the placeholder, when any page lacks it or holds it twice.
+- **`robots.txt`** is `robotsTxt(config.stage)` (`webContent.ts`): prod `User-agent: *` / `Allow: /`, dev
+  `User-agent: *` / `Disallow: /`, LF line ends and no sitemap. Prod doesn't block app routes, because a crawler has
+  to fetch `app.html` to see its `noindex` (S10 D38).
+- **Routing.** `routingFunctionCode({ canonicalHost, redirectHosts, routeManifest })` embeds the manifest as one
+  `ROUTES` map (path → `/<file>` for a public page, `/app.html` for an app route, read with `hasOwnProperty`) and a
+  fixed 404 page. Without a manifest it returns S09's source byte for byte, which only tests use. Synthesis fails if
+  the code reaches 10 KB; with today's manifest it is about 2.1 kB (2,076 bytes deployed in dev). The handler checks,
+  in this order:
+
+  | Request | Outcome |
+  |---|---|
+  | `host` is a redirect host (prod's `www.courtping.net`) | 301 to `https://<siteDomain><uri>`, path as received, query dropped, no body (S09's rule) |
+  | The last path segment holds a `.` (`/assets/…`, `/config.json`, `/robots.txt`) | Passed through unchanged, so a missing file is still S3's 404 |
+  | A public page path (`/`) | `uri` rewritten to its file (`/index.html`) |
+  | An app route (`/home`, `/sign-in`, …) | `uri` rewritten to `/app.html` |
+  | A case or trailing-slash variant of a known path (`/Home`, `/home/`, `//`) | 301 to `https://<siteDomain><canonical path>`, with the query string rebuilt and kept |
+  | Anything else | 404 `Not Found`, `content-type: text/html; charset=utf-8`, `cache-control: no-cache`, a fixed "Page not found" page linking to `/`, with no script or style |
+
+  A request with no `host` header routes as a non-redirect host. The 404 page never echoes the path.
+  `webContent.test.ts` runs the function in a `node:vm` context, and `webContent.routing.property.test.ts`
+  (Property 11) checks every outcome for generated manifests, hosts and paths.
+- **CSP (S10 D43).** `contentSecurityPolicy` now gives `style-src 'self'
+  'sha256-38RhXrc7EdReTKsOm23ZPOCUgniTUUcjky8QOOrQx6o=' 'sha256-gYiS/BvZvRcK27JIXTuwhZ3hs2+VJ1X+2gUlE+farlg='`. The
+  hashes are those of the two fixed `<style>` blocks React Aria injects at run time: usePress's `touch-action` rule
+  on the first pressable element, and usePreventScroll's `overscroll-behavior` rule while a modal is open on iOS. A
+  static site serves one fixed policy, so a nonce can't work. There's no `style-src-elem`, so `style-src` covers
+  `<style>` elements, and without `'unsafe-hashes'` the hashes allow no `style` attribute. There's no
+  `'unsafe-inline'` or `'unsafe-eval'`, and the other nine directives are S09's. `infrastructure/test/cspStyleHashes.test.ts`
+  recomputes both hashes from the react-aria the frontend resolves and fails if either text changes or another
+  react-aria module creates a `<style>`; it also checks that `script-src` is `'self'` alone. The first dev smoke run
+  found the blocks (and Zod's `Function("")` probe, fixed in the SPA by running Zod jitless; FRONTEND.md §10), which
+  the jsdom tests can't see. The policy is set only here; the managed `SECURITY_HEADERS` policy sets no CSP.
+- **Caching.** `/assets/*` keeps `immutable`. `/index.html`, `/app.html`, `/config.json` and `/robots.txt` are
+  `no-cache` and invalidated on every deploy. Every app route shares `/app.html`'s cache entry and `/` uses
+  `/index.html`'s, because the cache key is the rewritten URI. The 404 page carries `no-cache`.
+- **Checked in dev (§10, S10 deploy notes):** `/` and `/home` 200; `/no-such-page` 404 with the "Page not found"
+  page; `/home/` and `/Home` 301 to `/home`; `/`'s HTML holds its `<h1>` without JavaScript; dev's `robots.txt`
+  disallows all; and the smoke suite saw no CSP violation on any screen in three browsers.
 
 ### 6.7 Monitoring (AppStack)
 
@@ -1180,6 +1277,7 @@ from `SqsDlq`.
 | get-preferences | UserPreferences: `GetItem` | none |
 | put-preferences | UserPreferences: `UpdateItem` | none |
 | list-notifications | NotificationHistory: `Query` | none |
+| list-courts (S10) | none | none |
 
 Every function also gets CloudWatch Logs write access and the X-Ray write actions. The log access comes from the AWS
 managed policy `AWSLambdaBasicExecutionRole` on each function role (acknowledged as `AwsSolutions-IAM4`, §8). That
@@ -1206,7 +1304,7 @@ scheduler role, which still has two statements.
 
 Across the App stack there are no wildcard actions, and `Resource: *` appears only on the X-Ray statements written
 into the template (the managed `AWSLambdaBasicExecutionRole` also grants its log actions on `*`, as above). Until S07
-there was no `AWS::Lambda::Permission`; S07 added the API's three (below). Three results differ from what the S02
+there was no `AWS::Lambda::Permission`; S07 added the API's three and S10 a fourth (below). Three results differ from what the S02
 design expected:
 
 - **Orchestrator grant narrowed.** `grantSendMessages` would also add `sqs:GetQueueAttributes` and `sqs:GetQueueUrl`.
@@ -1271,6 +1369,18 @@ action.
 - **Resource policies (S06):** the two new queues' TLS-only `Deny sqs:*`; the ops topic's TLS-only deny and CDK's
   SES publish statement (`sns:Publish` for `ses.amazonaws.com`, `StringEquals` `AWS:SourceAccount` 711801599713 and
   `AWS:SourceArn` the configuration set's ARN).
+
+**As built (S10).** One new role, for `ListCourts`, trusting `lambda.amazonaws.com` with `AWSLambdaBasicExecutionRole`
+attached. Its `DefaultPolicy` holds only the X-Ray write statement on `*` that every `TennisFunction` has: no
+DynamoDB, SQS or SES statement, because the function reads nothing outside its own bundle. `PreferencesApi.test.ts`
+checks that the role holds only the `TennisFunction` default statements. Its one `AWS::Lambda::Permission` lets
+`apigateway.amazonaws.com` invoke it with `SourceArn` `<api>/*/GET/courts` only. The IAM4 and IAM5 findings on the
+role are the ones `TennisFunction` acknowledges for every function (§8). The dev deploy's IAM changes were exactly
+these additions; no existing role or policy changed (§10, S10 deploy notes).
+
+| Role | Statements |
+|---|---|
+| list-courts | X-Ray write on `*` |
 
 **Confused-deputy protection.** Each API Gateway invoke permission has a `SourceArn` naming its API, method and path
 (§6.3), and CDK sets `sourceArn` on the OAC bucket policy. The scheduler role's trust policy has both `aws:SourceAccount` and
@@ -1403,7 +1513,7 @@ Tests live in `infrastructure/test/`, one file per construct, using `aws-cdk-lib
 | Queues | Visibility timeout ≥ 6 × the function timeout (read both with `Capture`), `maxReceiveCount: 5`, SSE, and a TLS-only queue policy |
 | Schedules | `ScheduleExpressionTimezone: 'Europe/London'`, both expressions, `FlexibleTimeWindow.Mode: 'OFF'`, retry policy, DLQ |
 | Auth | Feature plan, MFA second factor not SMS, client has no secret, OAuth disabled, authorizer audience is the SPA client. Built in S07: `UserAuth.test.ts` (one case per fixed-at-creation setting, §6.2) and `PreferencesApi.test.ts` (issuer, audience, throttle, access-log keys, CORS, permission source ARNs). |
-| Hosting | OAC present, bucket blocks public access, policy limited to the distribution. Built in S09, in four files. `SiteEdge.test.ts` (a bare us-east-1 stack per stage config): one DNS-validated certificate for exactly the site names, `Retain` or `Delete` from `retainData`; one `CLOUDFRONT` web ACL with exactly the three managed rule groups, `Delete` in both stages; no record set or hosted zone; exactly those two resources; no cdk-nag finding; `EdgeStack`'s region, account and termination protection. `WebHosting.test.ts` (a bare eu-west-2 stack with stub Edge values): the bucket without `Custom::S3AutoDeleteObjects`, the bucket policy's exact three statements, one OAC, every distribution setting of §6.6 and the settings it must not have, the function's code equal to `routingFunctionCode`, A and AAAA records for exactly the site names and none for a mail name, both deployments and the shared `DeployLogs`, the `FreePlan` properties, exactly the 14 acknowledgements (§8). `webContent.test.ts`: the routing function runs in a `node:vm` context on example paths and hosts, the exact CSP, the real `infrastructure/site/index.html` template, escaping, `config.json`'s keys. `webContent.property.test.ts` (fast-check, 100 runs each): the deep-link rewrite, the `www` redirect and the rendered CSP. All logical IDs are pinned. |
+| Hosting | OAC present, bucket blocks public access, policy limited to the distribution. Built in S09, in four files. `SiteEdge.test.ts` (a bare us-east-1 stack per stage config): one DNS-validated certificate for exactly the site names, `Retain` or `Delete` from `retainData`; one `CLOUDFRONT` web ACL with exactly the three managed rule groups, `Delete` in both stages; no record set or hosted zone; exactly those two resources; no cdk-nag finding; `EdgeStack`'s region, account and termination protection. `WebHosting.test.ts` (a bare eu-west-2 stack with stub Edge values): the bucket without `Custom::S3AutoDeleteObjects`, the bucket policy's exact three statements, one OAC, every distribution setting of §6.6 and the settings it must not have, the function's code equal to `routingFunctionCode`, A and AAAA records for exactly the site names and none for a mail name, both deployments and the shared `DeployLogs`, the `FreePlan` properties, exactly the 14 acknowledgements (§8). `webContent.test.ts`: the routing function runs in a `node:vm` context on example paths and hosts, the exact CSP, the S09 template (since S10 the fixture `infrastructure/test/fixtures/site/index.html`), escaping, `config.json`'s keys. `webContent.property.test.ts` (fast-check, 100 runs each): the deep-link rewrite, the `www` redirect and the rendered CSP. All logical IDs are pinned. S10 added the routing-with-manifest cases and `webContent.routing.property.test.ts` (Property 11), the entry-deployment and `robots.txt` cases in `WebHosting.test.ts` against `fixtures/site-s10/`, `robotsTxt.test.ts`, `cspStyleHashes.test.ts` (§6.6), and `app.test.ts` cases that the App stack deploys `frontend/dist` with both HTML files rendered. |
 | Alarms | Count and names when `alarms: true`; none in dev |
 | cdk-nag | The test synthesises with the checks and expects no errors |
 | Bundles | `bundles.test.ts` (S02) builds every function with local esbuild, imports each `index.mjs` in a child Node process with dummy env values and no network access, and checks it exports a `handler`. It also invokes the stream-handler bundle with a stream fixture. This is what would catch a bundle that needs the `createRequire` banner (§12 item 2). S07 added the four new bundles and two invokes that need no network: get-preferences with a claim-less event (401), and subscription-sync with one undecodable record (`FullBatchFailureError`, §6.4). S06 added the notifier bundle, invoked with a `{}` body (`notification failed`, `FullBatchFailureError`), and replaced the stream-handler invoke with two: a record that opens nothing (no failure, no line) and an INSERT that stops at credential resolution (`subscribers lookup failed`, `FullBatchFailureError`). |
@@ -1827,6 +1937,65 @@ S09 tasks 7.1 to 7.7 in [`tasks.md`](../../.kiro/specs/09-web-hosting/tasks.md).
   again from git. A web ACL left behind without its plan bills about $8 a month (§11), so destroy `TennisDev-Edge`
   too if the App stack is to stay down.
 
+**Deploy notes (S10).** S10 deployed `TennisDev-App` only, on 2026-12-30, from branch `spec/10-frontend-app` with
+the changes uncommitted; `TennisProd-App` is synthesised and tested and is deployed in S11. Evidence is in S10 tasks
+20.1 to 20.5 in [`tasks.md`](../../.kiro/specs/10-frontend-app/tasks.md).
+- **Before the deploy:** `npm run build -w frontend`, `npm run build` and `npm run verify` (all nine steps), with
+  nothing changed under `frontend/` or `infrastructure/` afterwards, because synthesis reads `frontend/dist` and the
+  site's asset keys follow the build.
+- **Diff:** `aws-vault exec tennis -- npx cdk diff TennisDev-Stateful TennisDev-App` from `infrastructure/`.
+  `TennisDev-Stateful` and `TennisDev-Edge` (pulled in as a dependency): no differences. `TennisDev-App`: the 7 `[+]`
+  courts resources of §6.3; `Code.S3Key` updates on the worker and the three S07 functions; the `WebHostingRouting`
+  code; and property updates on the two `Custom::CDKBucketDeployment` resources. Nothing removed.
+- **"May be replaced" on the bucket deployments.** `cdk diff` marks every property of a custom resource that way,
+  because it has no schema for them. CloudFormation replaces a custom resource only if the handler returns a new
+  physical ID. The handler in use (`@aws-cdk/aws-s3-deployment:modernResource`, aws-cdk-lib 2.279.0) allocates one
+  only on `Create`, so an update keeps the old ID and runs in place. Neither deployment sets `RetainOnDelete`, which
+  defaults to true, so no delete runs on update; with `prune: false` the entry deployment only overwrites or adds its
+  four files, and the assets deployment adds the new hashed files and keeps the old ones (a few kB of unused
+  objects). The bucket is never empty, so there is no downtime.
+- **IAM:** only additions: the ListCourts role's trust, `AWSLambdaBasicExecutionRole`, its X-Ray statement and the
+  `<api>/*/GET/courts` invoke permission (§7). No existing role or policy changed.
+- **Deploy:** `aws-vault exec tennis -- npx cdk deploy TennisDev-App` from `infrastructure/`. CDK deployed the
+  dependencies first, `TennisDev-Stateful (no changes)` and `TennisDev-Edge (no changes)`. The IAM prompt
+  (`--require-approval broadening`) showed the same statements as the diff, and the user approved it. `TennisDev-App`
+  reached `UPDATE_COMPLETE` after 17 resource operations (deployment 68.18 s, total 132.61 s).
+- **Courts route:** with a throwaway user created by `admin-create-user` and `admin-set-user-password --permanent`,
+  and tokens from `admin-initiate-auth` (`ADMIN_USER_PASSWORD_AUTH`, dev only, §6.2): the ID token got 200 with
+  `cache-control: private, max-age=3600` and a body that passed `CourtsResponse` (`highbury-tennis`,
+  `tennis-court-outdoor`, `tufnell-park-tennis`; limits 10 and 50); the access token got 401 `an ID token is
+  required`; no token got 401 `Unauthorized`. The user was deleted afterwards. `GET /courts` writes nothing.
+- **CSP fix and redeploy.** The first smoke run passed the six search checks and failed both smoke tests in all
+  three browsers: the main one at the landing page on CSP violations (React Aria's injected `<style>` blocks and
+  Zod's `Function("")` probe), and the refresh test as a knock-on. The fix (S10 D43) added the two `style-src` hashes (§6.6) and runs Zod jitless in the SPA.
+  The expected diff was only the two bucket deployments' asset keys, with no IAM, function, routing-function or
+  distribution change. The user redeployed `TennisDev-App` without pasting the diff or the deploy output, so
+  `UPDATE_COMPLETE` is evidenced only for the first deploy; the re-run below shows the fixed build is live.
+- **Smoke and search suites** (`npm run test:e2e:dev -w frontend`, one test user per browser project): 12 passed in
+  iPhone 15 (WebKit), Pixel 8 (Chromium) and Desktop Chrome, with no CSP violation or axe violation on any screen.
+  In each project the refresh test logged that `GetTokensFromRefreshToken` answered 200, the stored refresh token
+  changed, and the next API request (`GET /me/preferences`) answered 200 (§12 item 11). The search checks are in
+  §6.6.
+- **Still open** (S10 task 20.5, deferred by the user): Lighthouse mobile scores, the real-phone checks, Google's
+  Rich Results Test and the link preview, best run against prod at S11 because dev's `robots.txt` disallows crawling
+  and `og:image` points at `courtping.net`. The clean-up of the three smoke-test users
+  `courtping-e2e+{iphone-15,pixel-8,desktop-chrome}@example.com` and their UserPreferences items wasn't evidenced;
+  each was left paused, so it has no subscription rows and gets no email. Task 20.5's clean-up block removes them.
+- **Turning TOTP off for a user (S10 D21).** The pool still allows optional TOTP (§6.2), but the SPA has no
+  enrolment or TOTP sign-in step. A user who turns TOTP on by calling Cognito directly sees "This sign-in method
+  isn't supported. Contact help@courtping.net." at sign-in. To let them in again, turn their TOTP off (not yet run;
+  `--region` added as in the other commands here):
+
+  ```sh
+  aws-vault exec tennis -- aws cognito-idp admin-set-user-mfa-preference --user-pool-id <pool ID> \
+    --username <email address> --software-token-mfa-settings Enabled=false,PreferredMfa=false --region eu-west-2
+  aws-vault exec tennis -- aws cognito-idp admin-get-user --user-pool-id <pool ID> --username <email address> \
+    --query '[UserMFASettingList,PreferredMfaSetting]' --region eu-west-2
+  ```
+
+  Dev's pool is `eu-west-2_hHAKjxxDr`. The second command should then list no `SOFTWARE_TOKEN_MFA`. Turning the
+  pool's MFA off would close the gap for everyone, but it's a Cognito change S10 didn't need.
+
 **CI (later):** GitHub Actions with OIDC (`aws-actions/configure-aws-credentials`, `role-to-assume`). Use no stored
 keys, and a trust policy limited to this repo and branch. Pull requests run tests, `synth --strict` and `diff`. A push
 to `main` runs the deploy.
@@ -2043,7 +2212,12 @@ found.
 11. Whether refresh-token rotation works with the Amplify JS refresh flow. **Handed to S10 (S07 design D5):** the
     client has rotation on and no `ALLOW_REFRESH_TOKEN_AUTH`, so the SPA must refresh through
     `GetTokensFromRefreshToken` (§6.2). S10 checks whether Amplify JS does; if it can't, rotation can be turned off
-    with an update.
+    with an update. **Settled (S10): rotation works, and stays on.** The SPA doesn't use Amplify JS; it uses
+    `amazon-cognito-identity-js` 10.1.0 (S10 D4), which refreshes through `GetTokensFromRefreshToken` and keeps the
+    rotated refresh token (S10 D5). On 2026-12-30 the smoke suite's R28.5 test ran against dev in iPhone 15 (WebKit),
+    Pixel 8 (Chromium) and Desktop Chrome: it forced a refresh, and in all three `GetTokensFromRefreshToken` answered
+    200, the stored refresh token changed, and the next API request (`GET /me/preferences`, with the new ID token)
+    answered 200 (S10 task 20.4, §10). The client needs no change.
 12. Whether `table.grant()` on a table with a GSI adds `index/*` resources. If it does, use hand-written statements for CourtSubscription.
     **Partly settled (S02):** on CourtAvailability, which has no GSI, `table.grant(fn, "dynamodb:Query",
     "dynamodb:PutItem")` gives exactly those actions on the table ARN, with no `index/*` resource. The GSI case is

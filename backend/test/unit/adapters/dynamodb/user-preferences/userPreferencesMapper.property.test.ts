@@ -23,8 +23,8 @@ import { type PreferencesView, viewOf } from "./exampleItem";
 const RUNS = 100;
 
 describe("Property 1 / R7.2 / R7.3 preferences item round trip", () => {
-  it("toItem writes the §3.1 attributes from the preferences' literals, and the item passes the schema", () => {
-    fc.assert(
+  it("toItem writes the §3.1 attributes from the preferences' literals, and the item passes the schema", async () => {
+    await fc.assert(
       fc.property(preferencesArb(), instantArb, (generated: GeneratedPreferences, at: Date): void => {
         const item: UserPreferencesItem = toItem(generated.preferences, at);
         const timestamp: string = at.toISOString();
@@ -46,8 +46,8 @@ describe("Property 1 / R7.2 / R7.3 preferences item round trip", () => {
     );
   });
 
-  it("toDomain(toItem(p, at)) equals p, and writing it back at createdAt gives the same item", () => {
-    fc.assert(
+  it("toDomain(toItem(p, at)) equals p, and writing it back at createdAt gives the same item", async () => {
+    await fc.assert(
       fc.property(preferencesArb(), instantArb, (generated: GeneratedPreferences, at: Date): void => {
         const item: UserPreferencesItem = toItem(generated.preferences, at);
         const back: Preferences = toDomain(item);

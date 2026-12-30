@@ -1,0 +1,110 @@
+/*
+ * The app's one stylesheet entry (imported by src/main.tsx): the tokens and Tailwind, the font, and the base rules
+ * every screen relies on. No inline styles anywhere, because S09's CSP is `style-src 'self'`.
+ */
+@import "./tokens.css";
+
+/*
+ * Inter Variable, Latin subset only, self-hosted (R21.5): one file on first view (design "Performance budgets").
+ * Declared here instead of importing @fontsource-variable/inter/wght.css, which would add six more subsets. The
+ * unicode-range is fontsource's for this file.
+ */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0, U+20-7E, U+A0-AC, U+AE-FF, U+131, U+152-153, U+1D5-1D8, U+1DB-1DC, U+1DE-1DF, U+1FA-1FB,
+    U+22A-22D, U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+300-304, U+308-30A, U+323, U+327, U+1E08-1E09, U+1E2E-1E2F,
+    U+1E4C-1E4F, U+1EA0-1EA1, U+1EA4-1EAD, U+1EB8-1EB9, U+1EBE-1EC7, U+1ECC-1ECD, U+1ED0-1ED9, U+2002, U+2009,
+    U+200B, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC,
+    U+2122, U+2191, U+2193, U+2212, U+FEFF;
+}
+
+/*
+ * Metric-matched fallback: Arial (or its metric twin Arimo) scaled to Inter's size and line metrics, so text shown
+ * before the swap takes the same space and the page doesn't jump when Inter arrives.
+ */
+@font-face {
+  font-family: "Inter Fallback";
+  src: local("Arial"), local("Arimo");
+  ascent-override: 90.44%;
+  descent-override: 22.52%;
+  line-gap-override: 0%;
+  size-adjust: 107.12%;
+}
+
+@layer base {
+  :root {
+    /* Native controls and scrollbars follow the same system setting as the tokens (R21.2). */
+    color-scheme: light dark;
+  }
+
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    /*
+     * index.html sets viewport-fit=cover, so in landscape the page reaches under the notch; these keep content
+     * clear of it. The bottom inset is padded by the tab bar and save bar themselves (pb-safe below).
+     */
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+
+  #root {
+    /* dvh, not vh: mobile browser toolbars would otherwise hide the bottom of full-height layouts (R22.3). */
+    min-height: 100dvh;
+  }
+
+  /*
+   * The focus ring (R23.3): 2 px grass with an offset; ball yellow fails 3:1 on white. React Aria marks keyboard
+   * focus with data-focus-visible on the visible part of controls whose focused element is hidden (Switch,
+   * Checkbox), so both selectors get the ring.
+   */
+  :focus-visible,
+  [data-focus-visible] {
+    outline: 2px solid var(--color-grass);
+    outline-offset: 2px;
+  }
+}
+
+/*
+ * Outside any layer so a utility such as `text-sm` can't take an input below 16 px, where iOS Safari zooms the page
+ * on focus (R22.4). `1em` keeps inputs at a larger inherited size.
+ */
+input,
+select,
+textarea {
+  font-size: max(16px, 1em);
+}
+
+/*
+ * No transition or animation under reduced motion (R21.7). Unlayered, so it beats every transition and animate-*
+ * utility; React Aria's enter and exit animations finish at once when there is no animation to wait for.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/*
+ * Bottom safe-area padding for the tab bar and save bar (R22.3): `pb-safe` is the inset alone, `pb-safe-3` adds
+ * spacing step 3 on top of it. Full-height layouts use Tailwind's own `min-h-dvh` and `h-dvh`, never `h-screen`.
+ */
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@utility pb-safe-* {
+  padding-bottom: calc(--spacing(--value(integer)) + env(safe-area-inset-bottom, 0px));
+}
+
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, type Dirent } from "node:fs";
 import path from "node:path";
 import { CfnElement, DefaultStackSynthesizer, RemovalPolicy, Stack, Validations } from "aws-cdk-lib";
 import type { ICertificate } from "aws-cdk-lib/aws-certificatemanager";
@@ -24,7 +24,14 @@ import { BlockPublicAccess, Bucket, BucketEncryption } from "aws-cdk-lib/aws-s3"
 import { BucketDeployment, CacheControl, Source } from "aws-cdk-lib/aws-s3-deployment";
 import { Construct, type IConstruct } from "constructs";
 import type { StageConfig } from "../config";
-import { contentSecurityPolicy, renderIndexHtml, routingFunctionCode, siteConfig } from "./webContent";
+import {
+  contentSecurityPolicy,
+  renderIndexHtml,
+  robotsTxt,
+  routingFunctionCode,
+  siteConfig,
+  type RouteManifest,
+} from "./webContent";
 
 export interface WebHostingProps {
   readonly config: StageConfig;
@@ -35,8 +42,10 @@ export interface WebHostingProps {
   readonly apiEndpoint: string;
   readonly userPool: IUserPool;
   readonly spaClient: IUserPoolClient;
-  /** Directory with index.html (the template) and assets/; S09's placeholder, S10's build output later. */
+  /** Directory with the HTML templates (index.html, app.html) and assets/: `frontend/dist`, or a test fixture. */
   readonly siteDirectory: string;
+  /** The build's Route_Manifest, read at synthesis; the routing function is generated from it (S10 R31.1). */
+  readonly routeManifest: RouteManifest;
 }
 
 /** Assets are content-hashed by S10's build, so a changed file always has a new name (D11). */
@@ -86,10 +95,13 @@ export class WebHosting extends Construct {
         "would need a second bucket and record nothing that isn't public (design D16).",
     });
 
-    // --- Routing (R7). The source is built from config so no domain name sits in lib/ (D9, S06 R10.8).
+    // --- Routing (R7, S10 R31.1). The source is built from config and the build's Route_Manifest, so no domain
+    // name sits in lib/ (D9, S06 R10.8) and a new route needs no change here.
     const routing = new CloudFrontFunction(this, "Routing", {
       runtime: FunctionRuntime.JS_2_0,
-      code: FunctionCode.fromInline(routingFunctionCode({ canonicalHost: siteDomain, redirectHosts })),
+      code: FunctionCode.fromInline(
+        routingFunctionCode({ canonicalHost: siteDomain, redirectHosts, routeManifest: props.routeManifest }),
+      ),
     });
 
     // --- Distribution (R5.4, R6). LIST access makes a missing key S3's 404 rather than a 403 (D8). Every setting
@@ -130,7 +142,8 @@ export class WebHosting extends Construct {
       id: "@aws-cdk/aws-cloudfront-origins:listBucketSecurityRisk",
       reason:
         "LIST is granted so a missing file is a real 404 (D8). A bucket listing can't be reached: defaultRootObject " +
-        "is index.html, the routing function rewrites every extensionless path (/ included) to /index.html, and " +
+        "is index.html, the routing function rewrites / to /index.html and answers every other extensionless path " +
+        "with an HTML file, a redirect or its own 404, and " +
         "CachingOptimized forwards no query string.",
     });
 
@@ -160,11 +173,21 @@ export class WebHosting extends Construct {
       logGroup: deployLogs,
     });
 
-    const template = readFileSync(path.join(props.siteDirectory, "index.html"), "utf8");
+    // Every top-level page the build writes (index.html, app.html and any later prerendered page) holds the CSP
+    // placeholder, so each is rendered here (S10 R31.4, D42). Sorted, so the asset keys and invalidation paths don't
+    // follow the file system's listing order. Other root files (route-manifest.json) are read at synthesis only.
+    const htmlFiles = readdirSync(props.siteDirectory, { withFileTypes: true })
+      .filter((entry: Dirent) => entry.isFile() && entry.name.endsWith(".html"))
+      .map((entry: Dirent) => entry.name)
+      .sort();
     const policy = contentSecurityPolicy({ apiOrigin: props.apiEndpoint, region: config.env.region });
+    const pages = htmlFiles.map((file: string) =>
+      Source.data(file, renderIndexHtml(readFileSync(path.join(props.siteDirectory, file), "utf8"), policy)),
+    );
+    const entryKeys = [...htmlFiles, "config.json", "robots.txt"].sort();
     const entryDeployment = new BucketDeployment(this, "EntryDeployment", {
       sources: [
-        Source.data("index.html", renderIndexHtml(template, policy)),
+        ...pages,
         Source.jsonData(
           "config.json",
           siteConfig({
@@ -174,14 +197,16 @@ export class WebHosting extends Construct {
             region: config.env.region,
           }),
         ),
+        Source.data("robots.txt", robotsTxt(config.stage)),
       ],
       destinationBucket: bucket,
       // Without prune: false this deployment would delete assets/ from the bucket root it shares (R9.2).
       prune: false,
       cacheControl: [CacheControl.noCache()],
-      // Deep links are served from /index.html's cache entry, so these two paths cover every page (D11).
+      // The routing function rewrites every page to one of these files' cache entries, so invalidating exactly the
+      // deployed keys covers every page (D11, S10 R31.4).
       distribution,
-      distributionPaths: ["/index.html", "/config.json"],
+      distributionPaths: entryKeys.map((key: string) => `/${key}`),
       logGroup: deployLogs,
     });
     // A new index.html must never name assets that aren't uploaded yet (R9.3).

@@ -39,6 +39,17 @@ export function bookingUrl(venue: BetterVenue, date: LondonDate): string {
   );
 }
 
+/**
+ * bookingUrl with "{date}" where the date goes, for the SPA to fill in per notification (S10 R2.5). Kept beside
+ * bookingUrl and built the same way, so Property 9 catches the two drifting apart.
+ */
+export function bookingUrlTemplate(venue: BetterVenue): string {
+  return (
+    `https://bookings.better.org.uk/location/${encodeURIComponent(venue.venueSlug)}` +
+    `/${encodeURIComponent(venue.activitySlug)}/{date}/by-time`
+  );
+}
+
 /** "£12.85" → 1285. Anything else throws ValidationError naming the value (R5.6); legacy read it as 0 pence. */
 export function parsePence(formatted: string): number {
   const match: RegExpExecArray | null = PRICE.exec(formatted);

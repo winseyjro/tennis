@@ -22,7 +22,7 @@ The repository is being rebuilt to a new design, one Kiro spec at a time
 - **Live system:** the CDK app and Lambda code that deploy the running `TennisNotifierStack` (eu-west-2, aws-vault
   profile `tennis`) live in `legacy/infrastructure/` and `legacy/lambda/`. They were moved there unchanged, keep their
   own `npm install`, and are not part of the npm workspaces. See [Legacy app](#legacy-app).
-- **New design:** npm workspaces (`backend`, `infrastructure`, `packages/*`) with shared TypeScript, ESLint, Jest and
+- **New design:** npm workspaces (`backend`, `frontend`, `infrastructure`, `packages/*`) with shared TypeScript, ESLint, Jest and
   dependency-cruiser settings. Since S02 the new CDK app deploys a walking skeleton to dev: `TennisDev-Stateful` holds
   the CourtAvailability table and `TennisDev-App` the notification engine (schedules, orchestrator, court-check queue
   and its DLQ, worker, stream handler). Since S04 `TennisDev-Stateful` also holds the UserPreferences,
@@ -38,11 +38,13 @@ The repository is being rebuilt to a new design, one Kiro spec at a time
   matching open slots through SES and records the email in the NotificationHistory table. `TennisDev-Stateful` also
   holds the SES identity `mail.dev.courtping.net`, and `TennisDev-App` the user-notification queue and its DLQ, the
   notifier, an ops topic for bounces and complaints, and the SES configuration set (see
-  [Notifications](#notifications-dev-user-run)). Since S09 dev hosts the web site at `https://dev.courtping.net`, a
-  placeholder page until S10 adds the app: `TennisDev-App` holds a private S3 bucket behind a CloudFront distribution
-  and the CloudFront Free plan subscription, and `TennisDev-Edge` (us-east-1) the site's certificate and web ACL (see
-  [Bootstrap and deploy](#bootstrap-and-deploy-user-run)). The other features move across in later specs. See
-  [Workspaces](#workspaces).
+  [Notifications](#notifications-dev-user-run)). Since S09 dev hosts the web site at `https://dev.courtping.net`:
+  `TennisDev-App` holds a private S3 bucket behind a CloudFront distribution and the CloudFront Free plan
+  subscription, and `TennisDev-Edge` (us-east-1) the site's certificate and web ACL (see
+  [Bootstrap and deploy](#bootstrap-and-deploy-user-run)). Since S10 the site is the CourtPing app (`frontend/`): a
+  prerendered landing page at `/` and the signed-in app (sign-up, sign-in, setup, Home, Alerts, History, Account),
+  which calls the HTTP API, including the new `GET /courts` route (see [Frontend](#frontend)). The other features
+  move across in later specs. See [Workspaces](#workspaces).
 
 The target design is the [component diagram](./docs/architecture/component-architecture.drawio) together with
 [docs/architecture/](./docs/architecture/). The root `SPEC.md` and `ARCHITECTURE.md` are out of date and describe the
@@ -93,9 +95,19 @@ tennis_app/
 │   │                        #   getPreferences, savePreferences, listNotifications, syncSubscriptions,
 │   │                        #   findSubscribers, notifyUser
 │   └── test/{unit,integration,contract,fakes,fixtures}/
+├── frontend/                # the SPA (S10): Vite, React, React Aria Components, TanStack Query
+│   ├── package.json         # scripts dev, build, preview, config:dev, test:e2e:dev; config.devSite
+│   ├── vite.config.ts       # port 5173, the CSP <meta> (build only), the auth and size checks
+│   ├── playwright.config.ts # smoke and search suites: iPhone 15, Pixel 8, Desktop Chrome
+│   ├── index.html
+│   ├── src/{app,config,content,features,lib,styles,ui}/
+│   ├── scripts/             # prerender.ts (run by the build), checks/ (auth packages, size budgets)
+│   ├── public/assets/       # icons, web manifest and Open Graph image, copied into dist/assets/
+│   ├── e2e/                 # smoke.spec.ts, search.spec.ts, support.ts (user-run, never in verify)
+│   └── test/                # Jest projects frontend and frontend-build
 ├── packages/
 │   └── api-contracts/       # Zod schemas and types shared by the API and the SPA: routes, preferences,
-│                            #   notifications, errors
+│                            #   notifications, courts, errors
 ├── infrastructure/          # new CDK app
 │   ├── bin/app.ts           # reads lib/config.ts, calls buildApp
 │   └── lib/
@@ -152,25 +164,131 @@ npm install    # at the repository root; installs every workspace from the root 
 
 | Script | What it does |
 |---|---|
-| `npm run build` | Type-checks `backend`, `packages/api-contracts`, `scripts` and `infrastructure` with `tsc --noEmit` (nothing is compiled ahead of time) |
+| `npm run build` | Type-checks `backend`, `packages/api-contracts`, `scripts`, `infrastructure` and `frontend` with `tsc --noEmit` (nothing is compiled ahead of time). It doesn't build the app; that is `npm run build -w frontend` (see [Frontend](#frontend)) |
 | `npm test` | Unit tests, then the `infrastructure` tests |
 | `npm run test:unit` | Jest `unit` project (`backend/test/{unit,contract}`, `packages/*/test`, `scripts/test`) |
 | `npm run test:integration` | Jest `integration` project (`backend/test/integration`). Starts DynamoDB Local (`amazon/dynamodb-local`) in Docker, so Docker must be running |
 | `npm run lint` | `eslint .` |
-| `npm run synth` | `cdk synth --strict` in `infrastructure/` with AWS credentials removed. Extra arguments are passed on, e.g. `npm run synth -- TennisDev-App` |
+| `npm run synth` | `cdk synth --strict` in `infrastructure/` with AWS credentials removed. Extra arguments are passed on, e.g. `npm run synth -- TennisDev-App`. The App stacks package `frontend/dist`, so run `npm run build -w frontend` first; without it synth stops with "Run npm run build -w frontend first" |
 | `npm run verify` | Every check below; the definition of done |
 | `npm run trigger:dev` | User-run as `aws-vault exec tennis -- npm run trigger:dev`. Runs the dev pipeline once (`TennisDev-App`, eu-west-2 only) and prints a summary; exits 0 (worked), 1 (run failed) or 2 (couldn't run or check). Needs credentials, so it isn't part of `verify`. See [Run the dev pipeline on demand](#run-the-dev-pipeline-on-demand-user-run) |
 
 ### `npm run verify`
 
-Runs eight steps in order: `typecheck`, `lint`, `layer-rules` (dependency-cruiser on `backend/src`), `unit`,
-`integration`, `infrastructure-tests`, `synth` and `audit` (`npm audit --audit-level=high`). Every step runs even
-after an earlier one fails. It ends with a summary that names each failed step and its reason, and exits 1 if any step
-failed.
+Runs nine steps in order: `typecheck`, `lint`, `layer-rules` (dependency-cruiser on `backend/src` and
+`frontend/src`), `unit` (the Jest `unit` and `frontend` projects, with coverage thresholds), `frontend-build`
+(`npm run build -w frontend`, then the Jest `frontend-build` project against the new `frontend/dist`),
+`integration`, `infrastructure-tests`, `synth` and `audit` (`npm audit --audit-level=high` through
+`scripts/audit.ts`, which allows only the reviewed exceptions listed there). Every step runs even after an earlier
+one fails. It ends with a summary that names each failed step and its reason, and exits 1 if any step failed.
 
+- `frontend-build` runs before `infrastructure-tests` and `synth`, because both package `frontend/dist`.
 - `integration` checks `docker info` first and fails with "Docker is not available" if Docker isn't running.
 - `synth` runs without AWS credentials, so synthesis never depends on who runs it. Stack accounts and regions come
   from `infrastructure/lib/config.ts`.
+
+### Frontend
+
+The SPA lives in `frontend/`. Its architecture, layer rules, auth, security, budgets, search design and tests are
+described in [docs/architecture/FRONTEND.md](./docs/architecture/FRONTEND.md). Run its scripts from the repository
+root with `-w frontend`:
+
+| Script | What it does |
+|---|---|
+| `npm run config:dev -w frontend` | Downloads the dev site's public `/config.json` into `frontend/public/config.json` with `curl`. The site is `config.devSite` in `frontend/package.json` (`https://dev.courtping.net`). Needs no AWS credentials |
+| `npm run dev -w frontend` | Vite dev server on `http://localhost:5173` (`--strictPort`, so it fails rather than move to another port) |
+| `npm run build -w frontend` | Builds the app into `frontend/dist`; see [Build the app](#build-the-app) |
+| `npm run test:e2e:dev -w frontend` | User-run. The Playwright smoke and search suites against the dev site; see [Smoke and search suites](#smoke-and-search-suites-user-run) |
+
+The frontend's Jest tests run in `verify`'s `unit` and `frontend-build` steps, not in `npm test`. To run one file:
+`npx jest --selectProjects frontend -- <path>`.
+
+#### Run the app locally
+
+```bash
+npm run config:dev -w frontend    # once, and again whenever the dev stacks are recreated
+npm run dev -w frontend           # then open http://localhost:5173
+```
+
+- `config.json` holds dev's `apiUrl`, `userPoolId`, `userPoolClientId` and `region`; the app reads everything
+  stage-specific from it and nothing from `import.meta.env`. `frontend/public/config.json` is gitignored: never
+  stage or commit it. The build doesn't ship it either, because it copies only `public/assets/` into `dist/`.
+- The local app uses dev's real user pool and HTTP API, so accounts and saved preferences are dev's. Dev's API allows
+  CORS from exactly `http://localhost:5173` (`siteOrigins` in `infrastructure/lib/config.ts`), which is why the port
+  is fixed.
+- The dev server runs with no Content Security Policy. The CSP `<meta>` is added only by `vite build`, because the
+  dev server injects inline scripts and styles the policy would block. A CSP violation therefore shows up only on a
+  built and deployed site, which the smoke suite checks.
+
+#### Build the app
+
+`npm run build -w frontend` runs three steps and stops at the first failure:
+
+1. `npm audit signatures`: checks the registry signatures of the installed packages (needs the network).
+2. `vite build` into `frontend/dist`, with these checks:
+   - `index.html` gets a CSP `<meta>` holding the placeholder `{{CONTENT_SECURITY_POLICY}}`, which every
+     prerendered file keeps. Synth replaces it with the stage's policy in each HTML file it uploads.
+   - The auth check fails the build if code reachable from `src/lib/auth` ships any package other than
+     `amazon-cognito-identity-js`, `@aws-crypto/*`, `@aws-sdk/*`, `@smithy/*` and `tslib`.
+   - The size check prints the gzip sizes and fails over the budgets: Home-route JS 210 kB, Landing_Page JS 130 kB,
+     CSS 30 kB.
+3. `scripts/prerender.ts`: renders the landing page into `dist/index.html`, writes the App_Shell to `dist/app.html`
+   (`noindex`), and writes `dist/route-manifest.json`, which synth reads to generate the CloudFront routing function
+   and which is never deployed.
+
+The App stacks package `frontend/dist`, so `npm run synth` and `cdk deploy` need this build first; `npm run synth`
+stops with "Run npm run build -w frontend first" without it. `npm run verify` runs the build in its `frontend-build`
+step. Change nothing in `frontend/` between that verify and a deploy, so the deploy uploads the build verify checked.
+
+#### Smoke and search suites (user-run)
+
+The Playwright suites in `frontend/e2e/` run against the deployed dev site (`frontend/playwright.config.ts`, one
+worker, 12 tests). `verify` never runs them.
+
+- `smoke.spec.ts` runs in three projects: iPhone 15 (WebKit), Pixel 8 and Desktop Chrome (Chromium). Each signs in,
+  completes setup, reloads, pauses and resumes, opens History and signs out, with axe on every screen and a check for
+  any CSP violation. It then forces a token refresh and checks that the refresh token changed and the next API
+  request answered 200. It leaves its user paused, so dev's SES sandbox never tries to email it.
+- `search.spec.ts` runs in Desktop Chrome only: status codes for `/`, `/home` and `/no-such-page`, the 301s for
+  `/home/` and `/Home`, the `<h1>` in `/`'s HTML without JavaScript, and dev's `robots.txt`.
+
+The suites make no AWS call and need no AWS credentials. They need three Cognito users in dev's user pool, one per
+project, because setup shows only for a user with no saved preferences. `E2E_EMAIL` is a base address with no `+`
+part, and each project signs in as `<local>+<project>@<domain>`, with the projects `iphone-15`, `pixel-8` and
+`desktop-chrome`. `E2E_PASSWORD` is the one password of all three. Creating and deleting the users uses the AWS CLI
+with the `tennis` profile.
+
+Run these in one shell from the repository root. Type `read -rs E2E_PASSWORD` as written, then the password, as in
+[Get a dev ID token](#get-a-dev-id-token):
+
+```bash
+(cd frontend && npx playwright install chromium webkit)    # once per machine; downloads the browsers, no AWS
+
+POOL=$(aws-vault exec tennis -- aws cloudformation describe-stacks --stack-name TennisDev-Stateful --region eu-west-2 \
+  --query "Stacks[0].Outputs[?starts_with(OutputKey, 'PublishOutputRefUserAuthUserPool')].OutputValue" --output text)
+export E2E_EMAIL='courtping-e2e@example.com'
+read -rs E2E_PASSWORD; export E2E_PASSWORD
+for p in iphone-15 pixel-8 desktop-chrome; do
+  u="courtping-e2e+$p@example.com"
+  aws-vault exec tennis -- aws cognito-idp admin-create-user --user-pool-id "$POOL" --username "$u" \
+    --user-attributes Name=email,Value="$u" Name=email_verified,Value=true --message-action SUPPRESS \
+    --query User.UserStatus --output text --region eu-west-2
+  aws-vault exec tennis -- aws cognito-idp admin-set-user-password --user-pool-id "$POOL" --username "$u" \
+    --password "$E2E_PASSWORD" --permanent --region eu-west-2
+done
+
+npm run test:e2e:dev -w frontend                            # all three projects
+npm run test:e2e:dev -w frontend -- --project "Pixel 8"     # one project
+```
+
+Expect `12 passed`, with one `[<project>] R28.5 refresh token rotated …` line per project. The reporter is `list`,
+with traces and video off, so the password is written nowhere. If a project fails, its user may already have saved
+preferences: delete that user's UserPreferences item before running the project again. `npx playwright test --list`
+from `frontend/` lists the tests without a browser or the network.
+
+To clean up, delete each user's UserPreferences item (key `userId`, the user's `sub`) and then the user, and
+`unset E2E_EMAIL E2E_PASSWORD`. The full set-up and clean-up commands, including the checks that no CourtSubscription
+or NotificationHistory item is left, are under task 20.4 in [the S10 tasks](./.kiro/specs/10-frontend-app/tasks.md).
 
 ### Bootstrap and deploy (user-run)
 
@@ -273,7 +391,7 @@ dates), so run it when needed rather than in a loop. It needs credentials, so it
 
 ### Preferences API (dev, user-run)
 
-`TennisDev-App` serves an HTTP API with three routes. Every request needs an ID token from the `TennisDev-Stateful`
+`TennisDev-App` serves an HTTP API with four routes. Every request needs an ID token from the `TennisDev-Stateful`
 user pool in the `Authorization` header, sent as the raw token with no `Bearer` prefix. API Gateway answers a missing,
 expired or foreign token with 401 before any Lambda runs, and the handlers answer an access token with 401
 `{"message":"an ID token is required"}`. The caller is always the token's `sub`; no request names a user ID.
@@ -283,6 +401,7 @@ expired or foreign token with 401 before any Lambda runs, and the handlers answe
 | `GET /me/preferences` | Reads your saved preferences, paused ones included | 200 with the preferences; 404 if you have never saved any |
 | `PUT /me/preferences` | Replaces your preferences with the body's `courts`, `dayTimeWindows` and `active`. The email and name come from the token, not the body | 200 with the saved preferences; 400 with a `details` list if the body is invalid; 403 if the email isn't verified |
 | `GET /me/notifications[?cursor=…]` | Lists the emails sent to you, newest first, 20 a page. For the next page, pass the previous page's `nextCursor` as `cursor` | 200 with `items` and `nextCursor` (null on the last page); 400 if the cursor isn't one this API gave you |
+| `GET /courts` (S10) | Lists the courts you can pick, with each court's `id`, `name` and `bookingUrlTemplate`, and the `limits` (`maxCourts` 10, `maxSubscriptionRows` 50). The SPA reads these instead of copying them | 200 with `courts` and `limits`, `cache-control: private, max-age=3600` |
 
 In a PUT body, `courts` holds up to 10 IDs from `backend/src/domain/courts/courts.ts`. Each window has a `day` from 0
 (Sunday) to 6 (Saturday) and covers slots starting from `hourStart` up to, but not including, `hourEnd`. Each court
@@ -699,6 +818,7 @@ a permanent SES rejection as a failed notification instead of retrying it. See
 - [docs/architecture/DATA_MODEL.md](./docs/architecture/DATA_MODEL.md) - DynamoDB tables, access patterns and query plans
 - [docs/architecture/SOFTWARE_ARCHITECTURE.md](./docs/architecture/SOFTWARE_ARCHITECTURE.md) - Code layers, repositories, folder structure, testing, build order
 - [docs/architecture/INFRASTRUCTURE.md](./docs/architecture/INFRASTRUCTURE.md) - CDK stacks and constructs, settings for each component, IAM, cdk-nag, deployment, cost
+- [docs/architecture/FRONTEND.md](./docs/architecture/FRONTEND.md) - The SPA as built: layout and layer rules, start-up, auth, data fetching, routing, design system, security, budgets, search, testing
 - [docs/development/AGENTIC_WORKFLOW.md](./docs/development/AGENTIC_WORKFLOW.md) - How the project is built with Kiro agents: lifecycle, approval gates, verification, steering, hooks, agents, skills, permissions
 - [docs/development/SPEC_IMPLEMENTATION_PLAN.md](./docs/development/SPEC_IMPLEMENTATION_PLAN.md) - The Kiro specs (S00–S11) that implement the architecture
 - [docs/reference/](./docs/reference/) - Research notes: Better ToS, ClubSpark API, court configuration, WhatsApp options, booking automation (out of scope)

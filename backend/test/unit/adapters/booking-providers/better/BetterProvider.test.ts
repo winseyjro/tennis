@@ -2,6 +2,7 @@ import { BetterApiClient, BetterApiError } from "../../../../../src/adapters/boo
 import {
   BetterProvider,
   bookingUrl,
+  bookingUrlTemplate,
   parsePence,
 } from "../../../../../src/adapters/booking-providers/better/BetterProvider";
 import type { BetterVenue } from "../../../../../src/domain/courts/Court";
@@ -306,6 +307,14 @@ describe("R5.2 bookingUrl", () => {
 
     expect(bookingUrl(venue, LondonDate.parse("2027-01-02"))).toBe(
       "https://bookings.better.org.uk/location/some-centre/some-tennis/2027-01-02/by-time",
+    );
+  });
+});
+
+describe("S10 R2.5 bookingUrlTemplate", () => {
+  it("is Highbury's by-time page with {date} in place of the date", () => {
+    expect(bookingUrlTemplate(HIGHBURY_VENUE)).toBe(
+      "https://bookings.better.org.uk/location/islington-tennis-centre/highbury-tennis/{date}/by-time",
     );
   });
 });

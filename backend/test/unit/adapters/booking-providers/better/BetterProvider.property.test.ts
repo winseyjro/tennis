@@ -60,8 +60,8 @@ describe("Property 6: Better parsing keeps exactly the bookable slots (R5.2, R5.
     );
   });
 
-  it("parsePence reads back any integer pence formatted as £x.yy", () => {
-    fc.assert(
+  it("parsePence reads back any integer pence formatted as £x.yy", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: 1_000_000_000_000 }), (pence: number) => {
         expect(parsePence(formatPounds(pence))).toBe(pence);
       }),

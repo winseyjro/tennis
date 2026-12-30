@@ -75,8 +75,8 @@ function reconcile(desired: readonly CourtDayHour[], actual: readonly CourtDayHo
   return new SubscriptionPlan().reconcile(desired, actual);
 }
 describe("Property 6: Reconciling makes actual equal desired", () => {
-  it("R9.1 add is desired − actual and remove is actual − desired, each once, sorted by code unit", () => {
-    fc.assert(
+  it("R9.1 add is desired − actual and remove is actual − desired, each once, sorted by code unit", async () => {
+    await fc.assert(
       fc.property(pairArb, ([desired, actual]: readonly [readonly KeyParts[], readonly KeyParts[]]) => {
         const desiredSet: Set<string> = rawSet(desired);
         const actualSet: Set<string> = rawSet(actual);
@@ -91,8 +91,8 @@ describe("Property 6: Reconciling makes actual equal desired", () => {
       { numRuns: RUNS },
     );
   });
-  it("R9.2 repeats in either input don't change the result", () => {
-    fc.assert(
+  it("R9.2 repeats in either input don't change the result", async () => {
+    await fc.assert(
       fc.property(pairArb, ([desired, actual]: readonly [readonly KeyParts[], readonly KeyParts[]]) => {
         const withRepeats: SubscriptionChanges = reconcile(build(desired), build(actual));
         const without: SubscriptionChanges = reconcile(build(withoutRepeats(desired)), build(withoutRepeats(actual)));
@@ -102,7 +102,7 @@ describe("Property 6: Reconciling makes actual equal desired", () => {
       { numRuns: RUNS },
     );
   });
-  it("R9.3 the same keys in any order and with any repeats give empty lists", () => {
+  it("R9.3 the same keys in any order and with any repeats give empty lists", async () => {
     const sameKeysArb: fc.Arbitrary<readonly [readonly KeyParts[], readonly KeyParts[]]> = keyListArb.chain(
       (desired: readonly KeyParts[]) =>
         fc
@@ -116,7 +116,7 @@ describe("Property 6: Reconciling makes actual equal desired", () => {
           )
           .map((actual: KeyParts[]): readonly [readonly KeyParts[], readonly KeyParts[]] => [desired, actual]),
     );
-    fc.assert(
+    await fc.assert(
       fc.property(sameKeysArb, ([desired, actual]: readonly [readonly KeyParts[], readonly KeyParts[]]) => {
         const changes: SubscriptionChanges = reconcile(build(desired), build(actual));
         expect(changes.add).toEqual([]);
@@ -125,8 +125,8 @@ describe("Property 6: Reconciling makes actual equal desired", () => {
       { numRuns: RUNS },
     );
   });
-  it("R9.4 (actual − remove) ∪ add equals desired as a set, and reconciling again changes nothing", () => {
-    fc.assert(
+  it("R9.4 (actual − remove) ∪ add equals desired as a set, and reconciling again changes nothing", async () => {
+    await fc.assert(
       fc.property(pairArb, ([desired, actual]: readonly [readonly KeyParts[], readonly KeyParts[]]) => {
         const desiredSet: Set<string> = rawSet(desired);
         const actualSet: Set<string> = rawSet(actual);

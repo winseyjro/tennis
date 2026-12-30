@@ -165,10 +165,10 @@ function checkedText(value: unknown): string | undefined {
 }
 
 describe("Property 1: The identity check accepts exactly ID tokens with a valid subject and email", () => {
-  it("accepts exactly token_use id, a lowercase-UUID sub and a non-empty email, and returns them unchanged", () => {
+  it("accepts exactly token_use id, a lowercase-UUID sub and a non-empty email, and returns them unchanged", async () => {
     let accepted = 0;
     let refused = 0;
-    fc.assert(
+    await fc.assert(
       fc.property(shapeArb, claimChoicesArb, (shape: EventShape, choices: ClaimChoices) => {
         const { event, sentValues }: Built = buildEvent(shape, choices);
         const result: IdentityResult = identityFrom(event);

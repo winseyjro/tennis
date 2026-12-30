@@ -36,6 +36,12 @@ yarn-error.log*
 # Testing
 coverage/
 .nyc_output/
+# Frontend (S10 R4.9): the dev site's runtime config, downloaded by `npm run config:dev -w frontend`, and Playwright output
+frontend/public/config.json
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+frontend/playwright/.cache/
 
 # Temporary files
 *.tmp

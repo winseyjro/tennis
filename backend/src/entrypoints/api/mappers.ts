@@ -1,4 +1,6 @@
 import type {
+  CourtsResponse,
+  CourtView,
   DayTimeWindowBody,
   DayTimeWindowView,
   NotificationSlot,
@@ -9,6 +11,8 @@ import type {
 } from "@tennis/api-contracts";
 import type { z } from "zod";
 import type { Page } from "../../application/ports/Page";
+import type { CourtList } from "../../application/use-cases/ListCourts";
+import type { Court } from "../../domain/courts/Court";
 import type { CourtId } from "../../domain/courts/CourtId";
 import type { Notification } from "../../domain/notifications/Notification";
 import type { DayTimeWindow } from "../../domain/preferences/DayTimeWindow";
@@ -67,6 +71,25 @@ function toNotificationView(notification: Notification): z.infer<typeof Notifica
 /** The list response body: the page's items in the page's order, and its cursor unchanged (R8.5). */
 export function toNotificationsResponse(page: Page<Notification>): NotificationsResponse {
   return { items: page.items.map(toNotificationView), nextCursor: page.nextCursor };
+}
+/**
+ * The GET /courts body (S10 R2.2): one view per court in catalogue order, and the caps a save is checked against.
+ * The template function is passed in because entrypoints may not import the Better adapter that builds it.
+ */
+export function toCourtsResponse(
+  list: CourtList,
+  bookingUrlTemplate: (venue: Court["venue"]) => string,
+): CourtsResponse {
+  return {
+    courts: list.courts.map(
+      (court: Court): CourtView => ({
+        id: court.id.value,
+        name: court.displayName,
+        bookingUrlTemplate: bookingUrlTemplate(court.venue),
+      }),
+    ),
+    limits: { maxCourts: list.limits.maxCourts, maxSubscriptionRows: list.limits.maxSubscriptionRows },
+  };
 }
 function pathOf(path: readonly PropertyKey[]): string {
   return path.length > 0 ? path.map(String).join(".") : ROOT_PATH;

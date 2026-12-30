@@ -1,0 +1,4 @@
+{
+  "publicPages": [{ "path": "/", "file": "index.html" }],
+  "appRoutes": ["/home", "/sign-in"]
+}

@@ -86,6 +86,13 @@ const ENTRIES: readonly EntryLayout[] = [
     factoryName: "createListNotificationsHandler",
     builder: ["composition/listNotifications"],
   },
+  // S10: GET /courts. Its builder also hands over Better's bookingUrlTemplate, so the entry still imports no adapter.
+  {
+    entry: `${API}/list-courts.ts`,
+    factory: `${API}/createListCourtsHandler`,
+    factoryName: "createListCourtsHandler",
+    builder: ["composition/listCourts"],
+  },
 ];
 
 /** The entry files and factory files ENTRIES places directly in `folder`, sorted. */

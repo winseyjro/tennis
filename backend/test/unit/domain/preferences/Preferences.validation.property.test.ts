@@ -542,8 +542,8 @@ const UNREPRESENTABLE: readonly ProblemKind[] = ["malformedCourt", "badWindow"];
 // ---------------------------------------------------------------------------------------------------------------
 
 describe("Feature: 03-domain-model, Property 5: Preference validation accepts exactly the valid inputs", () => {
-  it("R5.1–R5.11 create succeeds exactly when every rule holds, and otherwise gives one detail per broken rule", () => {
-    fc.assert(
+  it("R5.1–R5.11 create succeeds exactly when every rule holds, and otherwise gives one detail per broken rule", async () => {
+    await fc.assert(
       fc.property(caseArb, (c: Case): void => {
         const problems: Problem[] = expectedProblems(c);
         const kinds: ProblemKind[] = problems.map((p: Problem) => p.kind);
@@ -581,8 +581,8 @@ describe("Feature: 03-domain-model, Property 5: Preference validation accepts ex
     );
   });
 
-  it("R6.1 restore reads back what create accepted; restore applies only the structural rules (R6.2)", () => {
-    fc.assert(
+  it("R6.1 restore reads back what create accepted; restore applies only the structural rules (R6.2)", async () => {
+    await fc.assert(
       fc.property(caseArb, (c: Case): void => {
         const kinds: ProblemKind[] = expectedProblems(c).map((p: Problem) => p.kind);
 
