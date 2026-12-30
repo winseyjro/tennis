@@ -7,12 +7,14 @@
 // The control test registers the plugin directly, with the API the design names, to pin down how cdk-nag 3 reports a
 // failure. The buildApp tests then prove that buildApp registers it on the app: a non-compliant queue added to a
 // stack that buildApp created must fail the same way, and buildApp's own output must pass.
-import { type App, Stack, Validations } from "aws-cdk-lib";
+// S13 (R8.1, R8.3): TennisAccount gains the budget and must pass with no acknowledgement (design "Testing Strategy").
+import { type App, CfnResource, Stack, Validations } from "aws-cdk-lib";
 import { Queue } from "aws-cdk-lib/aws-sqs";
 import { AwsSolutionsChecks } from "cdk-nag";
+import type { IConstruct } from "constructs";
 import { buildApp } from "../lib/app";
-import { stages } from "../lib/config";
-import { newCliLikeApp, type ReportedViolation, synthViolations } from "./helpers/cdkApp";
+import { BUDGET_ALERT_EMAIL, stages } from "../lib/config";
+import { acknowledgements, newCliLikeApp, type ReportedViolation, synthViolations } from "./helpers/cdkApp";
 
 const NAG_PLUGIN = "AwsSolutions";
 const SSL_RULE = "AwsSolutions-SQS4";
@@ -42,7 +44,7 @@ describe("R9.5 cdk-nag fails synthesis on an unacknowledged finding", () => {
 
   it("buildApp registers cdk-nag on the app: the same queue in TennisDev-App fails synthesis", () => {
     const app: App = newCliLikeApp();
-    const built = buildApp(app, stages);
+    const built = buildApp(app, stages, { budgetAlertEmail: BUDGET_ALERT_EMAIL });
     addQueueWithoutSsl(built.stages.dev.app);
 
     const { threw, violations } = synthViolations(app);
@@ -54,7 +56,7 @@ describe("R9.5 cdk-nag fails synthesis on an unacknowledged finding", () => {
 
   it("buildApp registers cdk-nag on every stage, including prod and TennisAccount", () => {
     const app: App = newCliLikeApp();
-    const built = buildApp(app, stages);
+    const built = buildApp(app, stages, { budgetAlertEmail: BUDGET_ALERT_EMAIL });
     addQueueWithoutSsl(built.stages.prod.stateful);
     addQueueWithoutSsl(built.account);
 
@@ -68,10 +70,29 @@ describe("R9.5 cdk-nag fails synthesis on an unacknowledged finding", () => {
 
   it("the real buildApp output passes cdk-nag and every other validation", () => {
     const app: App = newCliLikeApp();
-    buildApp(app, stages);
+    buildApp(app, stages, { budgetAlertEmail: BUDGET_ALERT_EMAIL });
 
     const { threw, violations } = synthViolations(app);
     expect(violations.filter((v: ReportedViolation) => v.severity === "error")).toEqual([]);
     expect(threw).toBe(false);
+  });
+});
+
+describe("S13 R8.1 / R8.3 TennisAccount passes cdk-nag with no acknowledgement", () => {
+  it("holds the budget, has no finding of any severity, and acknowledges no rule", () => {
+    const app: App = newCliLikeApp();
+    const built = buildApp(app, stages, { budgetAlertEmail: BUDGET_ALERT_EMAIL });
+
+    const { violations } = synthViolations(app);
+    // Guards against a vacuous pass: an empty TennisAccount would also have no findings.
+    const types = built.account.node
+      .findAll()
+      .filter((c: IConstruct): c is CfnResource => c instanceof CfnResource)
+      .map((c: CfnResource) => c.cfnResourceType);
+    expect(types).toContain("AWS::Budgets::Budget");
+    expect(
+      violations.filter((v: ReportedViolation) => v.constructPaths.some((p: string) => p.startsWith("TennisAccount/"))),
+    ).toEqual([]);
+    expect(acknowledgements(built.account)).toEqual([]);
   });
 });

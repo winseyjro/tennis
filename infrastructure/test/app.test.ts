@@ -17,7 +17,7 @@ import { ArtifactMetadataEntryType } from "aws-cdk-lib/cloud-assembly-schema";
 import { type CloudAssembly, type CloudFormationStackArtifact, SynthesisMessageLevel } from "aws-cdk-lib/cx-api";
 import { buildApp, type BuiltApp, stackPrefix } from "../lib/app";
 import { RequireRetention } from "../lib/aspects/RequireRetention";
-import { stages, type StageConfig, type StageName } from "../lib/config";
+import { BUDGET_ALERT_EMAIL, stages, type StageConfig, type StageName } from "../lib/config";
 import { SiteEdge } from "../lib/constructs/SiteEdge";
 import { contentSecurityPolicy, renderIndexHtml } from "../lib/constructs/webContent";
 import { AccountStack } from "../lib/stacks/AccountStack";
@@ -79,6 +79,7 @@ function times(n: number, type: string): string[] {
 // stack (14 in a stage without the redirect, 16 with it).
 // S10 task 3 adds ListCourts to the PreferencesApi (S10 R3.1–R3.4): 1 more TennisFunction (function, log group, role,
 // default policy), the GET /courts route, its integration and its invoke permission. The `+ 1` terms below are S10's.
+// S13 task 7 adds CostGuardrails' one budget to TennisAccount, its only resource besides the metadata (S13 R8.1, R8.3).
 const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
   stateful: [
     "AWS::CDK::Metadata",
@@ -125,7 +126,7 @@ const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
     "AWS::IAM::Role",
     "AWS::IAM::Policy",
   ],
-  account: ["AWS::CDK::Metadata"],
+  account: ["AWS::CDK::Metadata", "AWS::Budgets::Budget"],
 };
 
 /** Added to a stage's App list exactly when that stage has an opsEmail (S06 R10.6). */
@@ -156,6 +157,16 @@ const STATEFUL_TABLE_LOGICAL_IDS: readonly string[] = [
 const USER_POOL_LOGICAL_ID: string = "UserAuthUserPool8E40F092";
 const SPA_CLIENT_LOGICAL_ID: string = "UserAuthSpaClient6594F4F7";
 
+/**
+ * The S13 budget's logical ID, from the construct path `CostGuardrails/Budget` in TennisAccount (design
+ * "CostGuardrails"). A changed ID means CloudFormation replaces the budget, which loses its spend history and
+ * resubscribes the alert address; never update it to make the test pass.
+ *
+ * Captured at the first synthesis in S13 task 7.2 (aws-cdk-lib 2.279.0), as S07 did for the user pool, and deployed
+ * in S13 task 11.
+ */
+const BUDGET_LOGICAL_ID: unknown = "CostGuardrailsBudget58D809DD";
+
 const PREFIX: Readonly<Record<StageName, string>> = { prod: "TennisProd", dev: "TennisDev" };
 
 // Same stage names (buildApp needs prod for TennisAccount), different accounts per stage, and flags swapped relative
@@ -167,6 +178,8 @@ const PREFIX: Readonly<Record<StageName, string>> = { prod: "TennisProd", dev: "
 // S09: each variant stage's site is in its own zone and its siteOrigins holds its site origin. Prod's site is a
 // subdomain with no www redirect and dev's is its zone apex with one, the opposite of config.ts, so a site name or
 // redirect flag hard-coded in lib/ fails.
+// S13: prod sends the pool's email through SES with an allow-listed Notifier and dev keeps the Cognito sender with no
+// allow-list, so both values of each field are synthesised and a value taken from the wrong stage fails.
 const VARIANT_STAGES: readonly StageConfig[] = [
   {
     stage: "prod",
@@ -182,6 +195,8 @@ const VARIANT_STAGES: readonly StageConfig[] = [
     sandboxRecipients: ["sandbox@prod-variant.test"],
     siteDomain: "site.prod-variant.test",
     siteWwwRedirect: false,
+    authSenderAddress: "no-reply@mail.prod-variant.test",
+    allowedRecipients: ["allowed@prod-variant.test"],
   },
   {
     stage: "dev",
@@ -197,13 +212,55 @@ const VARIANT_STAGES: readonly StageConfig[] = [
     sandboxRecipients: [],
     siteDomain: "dev-variant.test",
     siteWwwRedirect: true,
+    authSenderAddress: null,
+    allowedRecipients: null,
   },
 ];
 
-const STAGE_SETS: ReadonlyArray<readonly [string, readonly StageConfig[]]> = [
-  ["config.ts stages", stages],
-  ["variant stages", VARIANT_STAGES],
+// S13 (R3.6): the third entry is buildApp's budgetAlertEmail. The config.ts set passes BUDGET_ALERT_EMAIL, as
+// bin/app.ts does; the variant set passes an address on `.test`, so an address hard-coded in lib/ fails.
+const STAGE_SETS: ReadonlyArray<readonly [string, readonly StageConfig[], string]> = [
+  ["config.ts stages", stages, BUDGET_ALERT_EMAIL],
+  ["variant stages", VARIANT_STAGES, "budget@account-variant.test"],
 ];
+
+/**
+ * S13 R8.2 / R3.6: the address TennisAccount's budget emails, per stage set. Written from the design ("StageConfig",
+ * Q7) and STAGE_SETS above, not read from config.ts, so a changed BUDGET_ALERT_EMAIL fails here.
+ */
+const BUDGET_SUBSCRIBER: Readonly<Record<string, string>> = {
+  "config.ts stages": "winseyjro@googlemail.com",
+  "variant stages": "budget@account-variant.test",
+};
+
+/**
+ * S13 R6.1 / R6.2: the Notifier's ALLOWED_RECIPIENTS per stage set and stage, or null for no variable. Written from
+ * the design's StageConfig table and VARIANT_STAGES above, not read from config.ts, so a changed list fails here.
+ */
+const NOTIFIER_ALLOWED_RECIPIENTS: Readonly<Record<string, Readonly<Record<StageName, string | null>>>> = {
+  "config.ts stages": { prod: null, dev: "winseyjro@googlemail.com" },
+  "variant stages": { prod: "allowed@prod-variant.test", dev: null },
+};
+
+/**
+ * S13 R7.1: the Notifier's SITE_URL per stage set and stage. Written from the design's Glossary ("https://" and the
+ * siteDomain) and VARIANT_STAGES above, not read from config.ts.
+ */
+const NOTIFIER_SITE_URL: Readonly<Record<string, Readonly<Record<StageName, string>>>> = {
+  "config.ts stages": { prod: "https://courtping.net", dev: "https://dev.courtping.net" },
+  "variant stages": { prod: "https://site.prod-variant.test", dev: "https://dev-variant.test" },
+};
+
+/**
+ * S13 R9.5: the recipient addresses whose `identity/<address>` ARN the Notifier's ses:SendEmail grant names, per
+ * stage set and stage. Written from the design's StageConfig table (dev's list is `[]` after production access, S13
+ * D17) and VARIANT_STAGES above, not read from config.ts. The variant prod keeps a recipient, so the per-recipient
+ * ARN is still synthesised and checked.
+ */
+const NOTIFIER_SEND_RECIPIENTS: Readonly<Record<string, Readonly<Record<StageName, readonly string[]>>>> = {
+  "config.ts stages": { prod: [], dev: [] },
+  "variant stages": { prod: ["sandbox@prod-variant.test"], dev: [] },
+};
 
 function stageTags(stage: string): Record<string, string> {
   return { Project: "tennis-notifier", ManagedBy: "cdk", Stage: stage };
@@ -310,7 +367,7 @@ function filesUnder(dir: string, prefix = ""): string[] {
   });
 }
 
-describe.each(STAGE_SETS)("buildApp(%s)", (_label: string, stageList: readonly StageConfig[]) => {
+describe.each(STAGE_SETS)("buildApp(%s)", (label: string, stageList: readonly StageConfig[], budgetAlertEmail: string) => {
   const expected: readonly ExpectedStack[] = expectedStacks(stageList);
   const cases = expected.map((e: ExpectedStack) => [e.id, e] as const);
   let built: BuiltApp;
@@ -318,7 +375,7 @@ describe.each(STAGE_SETS)("buildApp(%s)", (_label: string, stageList: readonly S
 
   beforeAll(() => {
     const app: App = newCliLikeApp();
-    built = buildApp(app, stageList);
+    built = buildApp(app, stageList, { budgetAlertEmail });
     assembly = app.synth();
   });
 
@@ -448,6 +505,48 @@ describe.each(STAGE_SETS)("buildApp(%s)", (_label: string, stageList: readonly S
       );
     });
 
+    /** S13: the logical ID SendingDomain.test.ts pins for `SendingDomain/Identity` (S06 D36). */
+    const IDENTITY_LOGICAL_ID = "SendingDomainIdentity93CB5B91";
+
+    function userPoolOf(e: ExpectedStack): { Properties: Record<string, unknown>; DependsOn?: unknown } {
+      type Resources = Record<string, { Type: string; Properties: Record<string, unknown>; DependsOn?: unknown }>;
+      const resources = (artifact(e.id).template as { Resources?: Resources }).Resources ?? {};
+      const pool = resources[USER_POOL_LOGICAL_ID];
+      if (pool === undefined) throw new Error(`${e.id} has no ${USER_POOL_LOGICAL_ID}`);
+      return pool;
+    }
+
+    it.each(statefulCases)("S13 R1.5 %s's user pool depends on its SES identity", (_id, e) => {
+      const dependsOn: unknown = userPoolOf(e).DependsOn;
+      expect(Array.isArray(dependsOn) ? dependsOn : [dependsOn]).toContain(IDENTITY_LOGICAL_ID);
+    });
+
+    it.each(statefulCases)("S13 R1.1 / R1.3 %s's user pool sends per its own stage's authSenderAddress", (_id, e) => {
+      const config = stageConfigOf(e);
+      const email = userPoolOf(e).Properties["EmailConfiguration"] as Record<string, unknown>;
+      if (config.authSenderAddress === null) {
+        expect(email).toEqual({ EmailSendingAccount: "COGNITO_DEFAULT" });
+        return;
+      }
+      // The stacks have a concrete env, so CDK can write the ARN as a plain string; a Fn::Join is read only when its
+      // one token is the partition, so an unresolved account or region still fails.
+      const sourceArn: unknown = email["SourceArn"];
+      const join = (sourceArn as { "Fn::Join"?: [string, unknown[]] } | undefined)?.["Fn::Join"];
+      const joined: unknown =
+        typeof sourceArn === "string" || join === undefined
+          ? sourceArn
+          : join[1]
+            .map((part: unknown) =>
+              JSON.stringify(part) === JSON.stringify({ Ref: "AWS::Partition" }) ? "aws" : part,
+            )
+            .join(join[0]);
+      expect({ ...email, SourceArn: joined }).toEqual({
+        EmailSendingAccount: "DEVELOPER",
+        From: `CourtPing <${config.authSenderAddress}>`,
+        SourceArn: `arn:aws:ses:eu-west-2:${config.env.account}:identity/${config.sesIdentity}`,
+      });
+    });
+
     it.each(cases)("%s has no error annotations", (_id, e) => {
       const errors = artifact(e.id).messages.filter((m) => m.level === SynthesisMessageLevel.ERROR);
       expect(errors).toEqual([]);
@@ -465,6 +564,188 @@ describe.each(STAGE_SETS)("buildApp(%s)", (_label: string, stageList: readonly S
     // depends the other way, which would be a cycle (INFRASTRUCTURE.md §2).
     it.each(cases)("%s has exactly the expected stack dependencies", (_id, e) => {
       expect(pickStack(built, e).dependencies.map((s: Stack) => s.stackName).sort()).toEqual([...e.dependsOn].sort());
+    });
+  });
+
+  /** The environment variables of the App stack's one function whose POWERTOOLS_SERVICE_NAME is Notifier. */
+  function notifierVariables(e: ExpectedStack): Record<string, unknown> {
+    type Resources = Record<string, { Type: string; Properties?: Record<string, unknown> }>;
+    const resources = (artifact(e.id).template as { Resources?: Resources }).Resources ?? {};
+    const notifiers = Object.values(resources)
+      .filter((r) => r.Type === "AWS::Lambda::Function")
+      .map((r) => ((r.Properties?.["Environment"] as { Variables?: Record<string, unknown> } | undefined)?.Variables ?? {}))
+      .filter((variables) => variables["POWERTOOLS_SERVICE_NAME"] === "Notifier");
+    expect(notifiers).toHaveLength(1);
+    return notifiers[0] as Record<string, unknown>;
+  }
+
+  describe("S13 R6.1 / R6.2 the Notifier's ALLOWED_RECIPIENTS", () => {
+    const appCases = cases.filter(([, e]) => e.kind === "app");
+
+    it.each(appCases)("%s's Notifier has ALLOWED_RECIPIENTS exactly when its stage has an allow-list", (_id, e) => {
+      const expectedValue: string | null | undefined = NOTIFIER_ALLOWED_RECIPIENTS[label]?.[e.stage];
+      if (expectedValue === undefined) throw new Error(`no ALLOWED_RECIPIENTS oracle for ${label} ${e.stage}`);
+      const variables = notifierVariables(e);
+      if (expectedValue === null) {
+        expect(variables).not.toHaveProperty("ALLOWED_RECIPIENTS");
+      } else {
+        expect(variables["ALLOWED_RECIPIENTS"]).toBe(expectedValue);
+      }
+    });
+
+    // The oracle agrees with each stage's config: the list joined with "," or, for null, no variable.
+    it.each(appCases)("%s's value is its own stage's allowedRecipients joined with \",\"", (_id, e) => {
+      const config = stageList.find((s: StageConfig) => s.stage === e.stage);
+      expect(NOTIFIER_ALLOWED_RECIPIENTS[label]?.[e.stage]).toBe(config?.allowedRecipients?.join(",") ?? null);
+    });
+  });
+
+  describe("S13 R7.1 the Notifier's SITE_URL", () => {
+    const appCases = cases.filter(([, e]) => e.kind === "app");
+
+    it.each(appCases)("%s's Notifier has SITE_URL set to its stage's site URL", (_id, e) => {
+      const expectedValue: string | undefined = NOTIFIER_SITE_URL[label]?.[e.stage];
+      if (expectedValue === undefined) throw new Error(`no SITE_URL oracle for ${label} ${e.stage}`);
+      expect(notifierVariables(e)["SITE_URL"]).toBe(expectedValue);
+    });
+
+    // The oracle agrees with each stage's config: https:// and the siteDomain, with no trailing slash.
+    it.each(appCases)("%s's value is https:// and its own stage's siteDomain", (_id, e) => {
+      const config = stageList.find((s: StageConfig) => s.stage === e.stage);
+      expect(NOTIFIER_SITE_URL[label]?.[e.stage]).toBe(`https://${config?.siteDomain ?? ""}`);
+    });
+  });
+
+  // S13 D17 amends S06 R10.14: once SES is out of the sandbox it no longer checks the recipient's identity, so dev's
+  // grant drops the recipient ARN and names only the identity and the configuration set, as prod's already does.
+  describe("S13 R9.5 the Notifier's ses:SendEmail grant", () => {
+    type Resource = { Type: string; Properties?: Record<string, unknown> };
+    type Statement = Record<string, unknown>;
+    const appCases = cases.filter(([, e]) => e.kind === "app");
+
+    function appResources(e: ExpectedStack): Record<string, Resource> {
+      return (artifact(e.id).template as { Resources?: Record<string, Resource> }).Resources ?? {};
+    }
+
+    /**
+     * Fn::Join joined, `{ Ref: X }` as `<Ref X>` and `{ Ref: AWS::Partition }` as `aws` (eu-west-2's partition), as
+     * in EmailSending.test.ts, so an ARN compares however CDK splits it.
+     */
+    function flattenArn(value: unknown): string {
+      if (typeof value === "string") return value;
+      const v = (value ?? {}) as Record<string, unknown>;
+      const join = v["Fn::Join"] as [string, unknown[]] | undefined;
+      if (join !== undefined) return join[1].map(flattenArn).join(join[0]);
+      if (v["Ref"] === "AWS::Partition") return "aws";
+      if (typeof v["Ref"] === "string") return `<Ref ${v["Ref"]}>`;
+      throw new Error(`can't flatten ${JSON.stringify(value)}`);
+    }
+
+    /** Every statement with ses:SendEmail in the policies attached to the Notifier function's role. */
+    function notifierSendStatements(e: ExpectedStack): Statement[] {
+      const resources = appResources(e);
+      const notifiers = Object.values(resources).filter(
+        (r) =>
+          r.Type === "AWS::Lambda::Function" &&
+          ((r.Properties?.["Environment"] as { Variables?: Record<string, unknown> } | undefined)?.Variables ?? {})[
+          "POWERTOOLS_SERVICE_NAME"
+          ] === "Notifier",
+      );
+      expect(notifiers).toHaveLength(1);
+      const role = (notifiers[0]?.Properties?.["Role"] as { "Fn::GetAtt"?: [string, string] } | undefined)?.[
+        "Fn::GetAtt"
+      ];
+      if (role === undefined) throw new Error(`${e.id}'s Notifier has no Fn::GetAtt role`);
+      const roleRef = JSON.stringify({ Ref: role[0] });
+      return Object.values(resources)
+        .filter(
+          (r) =>
+            r.Type === "AWS::IAM::Policy" &&
+            ((r.Properties?.["Roles"] as unknown[] | undefined) ?? []).some((x) => JSON.stringify(x) === roleRef),
+        )
+        .flatMap((r) => (r.Properties?.["PolicyDocument"] as { Statement: Statement[] }).Statement)
+        .filter((s) => {
+          const action: unknown = s["Action"];
+          return Array.isArray(action) ? action.includes("ses:SendEmail") : action === "ses:SendEmail";
+        });
+    }
+
+    function configurationSetIdOf(e: ExpectedStack): string {
+      const ids = Object.entries(appResources(e))
+        .filter(([, r]) => r.Type === "AWS::SES::ConfigurationSet")
+        .map(([id]) => id);
+      expect(ids).toHaveLength(1);
+      return ids[0] as string;
+    }
+
+    it.each(appCases)("%s's Notifier has one send statement naming the identity, the set and its oracle's recipients", (_id, e) => {
+      const recipients: readonly string[] | undefined = NOTIFIER_SEND_RECIPIENTS[label]?.[e.stage];
+      if (recipients === undefined) throw new Error(`no send-recipient oracle for ${label} ${e.stage}`);
+      const config = stageList.find((s: StageConfig) => s.stage === e.stage);
+      if (config === undefined) throw new Error(`no stage ${e.stage}`);
+      const { account, region } = e.env;
+      const statements = notifierSendStatements(e);
+      expect(statements).toHaveLength(1);
+      const { Resource, ...rest } = statements[0] as Statement;
+      // Everything but Resource is S06 R10.4's statement, unchanged by S13.
+      expect(rest).toEqual({
+        Action: "ses:SendEmail",
+        Effect: "Allow",
+        Condition: { StringEquals: { "ses:FromAddress": config.senderAddress } },
+      });
+      // Sorted, because CDK reorders a statement's resources when it renders the policy.
+      const arns = (Array.isArray(Resource) ? Resource : [Resource]).map(flattenArn).sort();
+      expect(arns).toEqual(
+        [
+          `arn:aws:ses:${region}:${account}:identity/${config.sesIdentity}`,
+          `arn:aws:ses:${region}:${account}:configuration-set/<Ref ${configurationSetIdOf(e)}>`,
+          ...recipients.map((r: string) => `arn:aws:ses:${region}:${account}:identity/${r}`),
+        ].sort(),
+      );
+      // Said separately so a failure names the problem: an address identity is a sandbox recipient's ARN.
+      expect(arns.filter((a: string) => /:identity\/[^/]*@/.test(a))).toEqual(
+        recipients.map((r: string) => `arn:aws:ses:${region}:${account}:identity/${r}`).sort(),
+      );
+    });
+
+    // The oracle agrees with each stage's config: the grant follows sandboxRecipients.
+    it.each(appCases)("%s's oracle is its own stage's sandboxRecipients", (_id, e) => {
+      const config = stageList.find((s: StageConfig) => s.stage === e.stage);
+      expect(NOTIFIER_SEND_RECIPIENTS[label]?.[e.stage]).toEqual(config?.sandboxRecipients);
+    });
+  });
+
+  describe("S13 R8.1–R8.3 / R3.6 TennisAccount holds the budget", () => {
+    // The budget's own properties are in CostGuardrails.test.ts; these check it reaches TennisAccount, alone, under
+    // its locked ID, with the address given to buildApp. R8.4's resource-type case above lists the same contents.
+    type Resources = Record<string, { Type: string; Properties?: Record<string, unknown> }>;
+
+    function accountResources(): Resources {
+      return (artifact("TennisAccount").template as { Resources?: Resources }).Resources ?? {};
+    }
+
+    it("R8.1 / R8.3 TennisAccount holds exactly one resource, the budget, under its locked logical ID", () => {
+      const own = Object.entries(accountResources()).filter(([, r]) => r.Type !== "AWS::CDK::Metadata");
+      expect(own.map(([id, r]) => [id, r.Type])).toEqual([[BUDGET_LOGICAL_ID, "AWS::Budgets::Budget"]]);
+    });
+
+    it("R8.2 / R3.6 every budget notification emails only the budgetAlertEmail passed to buildApp", () => {
+      const expectedAddress: string | undefined = BUDGET_SUBSCRIBER[label];
+      if (expectedAddress === undefined) throw new Error(`no budget subscriber oracle for ${label}`);
+      const budgets = Object.values(accountResources()).filter((r) => r.Type === "AWS::Budgets::Budget");
+      expect(budgets).toHaveLength(1);
+      const notifications = ((budgets[0]?.Properties ?? {})["NotificationsWithSubscribers"] ?? []) as Array<{
+        Subscribers?: Array<{ SubscriptionType?: unknown; Address?: unknown }>;
+      }>;
+      expect(notifications).toHaveLength(3);
+      for (const n of notifications) {
+        expect(n.Subscribers).toEqual([{ SubscriptionType: "EMAIL", Address: expectedAddress }]);
+      }
+    });
+
+    // The oracle agrees with what this stage set passes to buildApp.
+    it("R3.6 the oracle is the address this stage set passes to buildApp", () => {
+      expect(BUDGET_SUBSCRIBER[label]).toBe(budgetAlertEmail);
     });
   });
 
@@ -951,6 +1232,40 @@ describe("R7.3 only bin/app.ts imports the stage config; lib/ never reads proces
           .map((i: ConfigImport) => `${path.relative(WORKSPACE_ROOT, f)}:${i.line}`),
       );
     expect(offenders).toEqual([]);
+  });
+
+  // S13 R3.6: the budget address reaches lib/ only as buildApp's argument, so config.ts keeps one reader.
+  it("S13 R3.6 bin/app.ts imports BUDGET_ALERT_EMAIL and passes it to buildApp as budgetAlertEmail", () => {
+    const source = ts.createSourceFile(BIN_APP, readFileSync(BIN_APP, "utf8"), ts.ScriptTarget.ES2022, true);
+    const importedNames: string[] = [];
+    const budgetArguments: string[] = [];
+    const visit = (node: ts.Node): void => {
+      if (
+        ts.isImportDeclaration(node) &&
+        ts.isStringLiteral(node.moduleSpecifier) &&
+        resolvesToConfig(BIN_APP, node.moduleSpecifier.text) &&
+        node.importClause?.namedBindings !== undefined &&
+        ts.isNamedImports(node.importClause.namedBindings)
+      ) {
+        for (const el of node.importClause.namedBindings.elements) {
+          if (!el.isTypeOnly && !node.importClause.isTypeOnly) importedNames.push(el.name.text);
+        }
+      }
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "buildApp") {
+        const third = node.arguments[2];
+        if (third !== undefined && ts.isObjectLiteralExpression(third)) {
+          for (const p of third.properties) {
+            if (ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === "budgetAlertEmail") {
+              budgetArguments.push(p.initializer.getText(source));
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    expect(importedNames).toContain("BUDGET_ALERT_EMAIL");
+    expect(budgetArguments).toEqual(["BUDGET_ALERT_EMAIL"]);
   });
 
   it("no file under lib/ references process.env", () => {

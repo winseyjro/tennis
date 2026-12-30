@@ -24,6 +24,16 @@ export interface NotificationEngineProps {
   readonly notificationHistory: ITableV2;
   /** S06: SENDER_ADDRESS, SES_CONFIGURATION_SET and the SES grant (R10.4). An interface, for the construct lint rules. */
   readonly email: SesSending;
+  /**
+   * S13 D14: the only addresses the Notifier may email, or null for anyone. Passed by AppStack from the stage's
+   * config, so the guard's input is explicit at the call site.
+   */
+  readonly allowedRecipients: readonly string[] | null;
+  /**
+   * S13 Q8, D15: the Notifier's SITE_URL, the base of the alert email's alerts link. A full `https://` URL with no
+   * trailing slash, which the Notifier checks at cold start. AppStack builds it from the stage's siteDomain.
+   */
+  readonly siteUrl: string;
 }
 
 /** Absolute entry path for a backend entrypoint, e.g. entry("engine/worker"). */
@@ -276,6 +286,10 @@ export class NotificationEngine extends Construct {
         NOTIFICATION_HISTORY_TABLE: props.notificationHistory.tableName,
         SENDER_ADDRESS: props.email.senderAddress,
         SES_CONFIGURATION_SET: props.email.configurationSetName,
+        // Only when there is a list: an unset variable means no guard, and NotifierEnv rejects an empty one (S13 R6.2,
+        // R6.3), so prod's template has no such key at all.
+        ...(props.allowedRecipients === null ? {} : { ALLOWED_RECIPIENTS: props.allowedRecipients.join(",") }),
+        SITE_URL: props.siteUrl,
       },
     });
     // None of these three tables has an index, so table.grant adds no index/* resource (S06 R12.2, R12.3).

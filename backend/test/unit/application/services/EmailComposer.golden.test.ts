@@ -124,7 +124,7 @@ function expectGolden(file: string, actual: string, update: boolean): void {
 
 describe("R9.1 each email part matches its golden file byte for byte", () => {
   describe.each(CASES)("$name", (goldenCase: GoldenCase) => {
-    const email: ComposedEmail = new EmailComposer(CATALOGUE).compose(goldenCase.recipient, goldenCase.slots);
+    const email: ComposedEmail = new EmailComposer(CATALOGUE, "https://dev.courtping.net").compose(goldenCase.recipient, goldenCase.slots);
 
     it.each(PARTS)("$suffix", (part: Part) => {
       expectGolden(join(GOLDEN_DIR, `${goldenCase.name}.${part.suffix}`), part.of(email), UPDATE);

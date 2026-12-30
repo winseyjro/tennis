@@ -1,6 +1,7 @@
-import type { OutgoingEmail } from "../../../../src/application/ports/EmailSender";
+import { type OutgoingEmail, PermanentEmailRejection } from "../../../../src/application/ports/EmailSender";
+import type { Page, PageRequest } from "../../../../src/application/ports/Page";
 import { EmailComposer } from "../../../../src/application/services/EmailComposer";
-import { NotifyUser, type NotifyUserResult } from "../../../../src/application/use-cases/NotifyUser";
+import { DAILY_EMAIL_CAP, NotifyUser, type NotifyUserResult } from "../../../../src/application/use-cases/NotifyUser";
 import { CourtCatalogue } from "../../../../src/domain/courts/CourtCatalogue";
 import { CourtId } from "../../../../src/domain/courts/CourtId";
 import { Notification } from "../../../../src/domain/notifications/Notification";
@@ -39,10 +40,13 @@ const CATALOGUE: CourtCatalogue = new CourtCatalogue([testCourt("court-a"), test
 
 // Sunday 10:00–11:59 and Wednesday 18:00–20:59 starts on court-a and court-b. Built with restore, because NotifyUser
 // reads stored preferences and never applies the catalogue or caps (D6).
-function preferencesFor(userId: UserId, overrides: { active?: boolean; courts?: readonly string[] } = {}): Preferences {
+function preferencesFor(
+  userId: UserId,
+  overrides: { active?: boolean; courts?: readonly string[]; email?: string } = {},
+): Preferences {
   return Preferences.restore({
     userId,
-    email: userId.equals(ALEX) ? EMAIL : "sam@example.com",
+    email: overrides.email ?? (userId.equals(ALEX) ? EMAIL : "sam@example.com"),
     name: "Alex",
     courts: (overrides.courts ?? ["court-a", "court-b"]).map((id: string) => CourtId.of(id)),
     windows: [
@@ -100,6 +104,8 @@ function notification(userId: UserId, sentAt: string, ids: readonly string[]): N
 }
 
 interface HarnessOptions {
+  /** Pass the journal a supplied repository writes to, so its calls are ordered with the other fakes'. */
+  readonly journal?: string[];
   readonly preferences?: readonly Preferences[];
   readonly slots?: readonly CourtSlot[];
   readonly notifications?: readonly Notification[];
@@ -107,6 +113,8 @@ interface HarnessOptions {
   readonly preferencesRepository?: InMemoryPreferencesRepository;
   readonly slotRepository?: InMemorySlotRepository;
   readonly notificationRepository?: InMemoryNotificationRepository;
+  /** The dev recipient guard's lower-case addresses (S13 D14); omitted, null: no guard. */
+  readonly allowedRecipients?: ReadonlySet<string> | null;
 }
 
 interface Harness {
@@ -119,7 +127,7 @@ interface Harness {
 }
 
 function harness(options: HarnessOptions = {}): Harness {
-  const journal: string[] = [];
+  const journal: string[] = options.journal ?? [];
   const preferences: InMemoryPreferencesRepository =
     options.preferencesRepository ??
     new InMemoryPreferencesRepository({ journal, initial: options.preferences ?? [preferencesFor(ALEX)] });
@@ -130,7 +138,7 @@ function harness(options: HarnessOptions = {}): Harness {
     new InMemoryNotificationRepository({ journal, initial: options.notifications ?? [] });
   const sender: RecordingEmailSender = new RecordingEmailSender({ journal });
   // The real composer: NotifyUser must send exactly what it composes (R18.7), and it is pure.
-  const composer: EmailComposer = new EmailComposer(CATALOGUE);
+  const composer: EmailComposer = new EmailComposer(CATALOGUE, "https://dev.courtping.net");
   const useCase: NotifyUser = new NotifyUser(
     preferences,
     slots,
@@ -138,6 +146,7 @@ function harness(options: HarnessOptions = {}): Harness {
     sender,
     composer,
     new FixedClock(options.now ?? NOW),
+    { allowedRecipients: options.allowedRecipients ?? null },
   );
   return { journal, slots, notifications, sender, useCase };
 }
@@ -355,7 +364,7 @@ describe("R18.7 / AP-08 NotifyUser sends the composed email, then records it", (
     await h.useCase.execute(ALEX);
 
     // The composer sorts and groups the slots itself, so the expected email doesn't depend on the read order.
-    const expected: OutgoingEmail = new EmailComposer(CATALOGUE).compose(preferencesFor(ALEX), WANTED);
+    const expected: OutgoingEmail = new EmailComposer(CATALOGUE, "https://dev.courtping.net").compose(preferencesFor(ALEX), WANTED);
     expect(h.sender.sent).toEqual([expected]);
     expect(h.sender.sent[0]?.to).toBe(EMAIL);
   });
@@ -493,6 +502,328 @@ describe("R18.9 NotifyUser rejects with any port's error", () => {
     await expect(h.useCase.execute(ALEX)).rejects.toBe(failure);
 
     expectNoSendOrRecord(h);
+  });
+});
+
+// What SesEmailSender throws for MessageRejected: the redacted "<name>: <message>" (S06 D18).
+const REJECTION_MESSAGE: string =
+  "MessageRejected: Email address is not verified. The following identities failed the check in region EU-WEST-2: " +
+  "<address>";
+
+function failedNotification(userId: UserId, sentAt: string, ids: readonly string[]): Notification {
+  return Notification.create({
+    userId,
+    sentAt: new Date(sentAt),
+    slotIds: ids.map((id: string) => SlotId.parse(id)),
+    deliveryStatus: "failed",
+    messageId: undefined,
+  });
+}
+
+describe("S13 R4.3 NotifyUser records a permanent rejection as a failed notification", () => {
+  it("records failed with no message ID, sentAt clock.now() and the matched slot IDs, and returns failed", async () => {
+    const h: Harness = harness();
+    h.sender.failNext(new PermanentEmailRejection(REJECTION_MESSAGE));
+
+    const result: NotifyUserResult = await h.useCase.execute(ALEX);
+
+    expect(result).toEqual({
+      userId: ALEX.value,
+      outcome: "failed",
+      reason: "rejected",
+      slotCount: 3,
+      error: REJECTION_MESSAGE,
+      recorded: true,
+    });
+    // One send attempt, then one record, last. Checked before latestFor below, which journals too.
+    expect(entriesStartingWith(h.journal, "send ")).toEqual([`send ${EMAIL}`]);
+    expect(entriesStartingWith(h.journal, "record ")).toEqual([`record ${ALEX.value} ${NOW.toISOString()}`]);
+    expect(h.journal[h.journal.length - 1]).toBe(`record ${ALEX.value} ${NOW.toISOString()}`);
+    expect(h.sender.sent).toEqual([]);
+    const stored: Notification | null = await h.notifications.latestFor(ALEX);
+    expect(stored?.deliveryStatus).toBe("failed");
+    expect(stored?.messageId).toBeUndefined();
+    expect(stored?.sentAt.toISOString()).toBe(NOW.toISOString());
+    expect(idStrings(stored?.slotIds ?? [])).toEqual(WANTED_IDS);
+  });
+
+  it("returns failed with recorded false when the user already has a notification at clock.now()", async () => {
+    const earlier: Notification = notification(ALEX, NOW.toISOString(), ["court-a#2026-10-25#10:00"]);
+    const h: Harness = harness({ notifications: [earlier] });
+    h.sender.failNext(new PermanentEmailRejection(REJECTION_MESSAGE));
+
+    const result: NotifyUserResult = await h.useCase.execute(ALEX);
+
+    expect(result).toEqual({
+      userId: ALEX.value,
+      outcome: "failed",
+      reason: "rejected",
+      slotCount: 3,
+      error: REJECTION_MESSAGE,
+      recorded: false,
+    });
+    await expect(h.notifications.latestFor(ALEX)).resolves.toBe(earlier);
+  });
+});
+
+describe("S13 R4.5 NotifyUser records nothing for any other send error and rethrows it", () => {
+  // Only the port's PermanentEmailRejection class is permanent: an unclassified SDK error named MessageRejected, an
+  // EmailSendError and a thrown non-Error all keep the SQS retry.
+  function namedError(name: string, message: string): Error {
+    const error: Error = new Error(message);
+    error.name = name;
+    return error;
+  }
+
+  it.each([
+    ["an EmailSendError", (): unknown => namedError("EmailSendError", "ThrottlingException: Maximum sending rate exceeded")],
+    ["an SDK error named MessageRejected", (): unknown => namedError("MessageRejected", "Email address is not verified")],
+    ["a value that isn't an Error", (): unknown => "SES unavailable"],
+  ])("%s", async (_label: string, makeFailure: () => unknown) => {
+    const failure: unknown = makeFailure();
+    const h: Harness = harness();
+    h.sender.failNext(failure);
+
+    await expect(h.useCase.execute(ALEX)).rejects.toBe(failure);
+
+    expect(entriesStartingWith(h.journal, "send ")).toHaveLength(1);
+    expect(entriesStartingWith(h.journal, "record ")).toEqual([]);
+    await expect(h.notifications.latestFor(ALEX)).resolves.toBeNull();
+  });
+});
+
+describe("S13 R4.6 NotifyUser treats a latest failed notification like a sent one for AP-07", () => {
+  it("skips already-notified and sends nothing when the latest failed notification covers the same set", async () => {
+    const h: Harness = harness({
+      notifications: [failedNotification(ALEX, "2026-10-24T20:00:00.000Z", [...WANTED_IDS].reverse())],
+    });
+
+    const result: NotifyUserResult = await h.useCase.execute(ALEX);
+
+    expect(result).toEqual({ userId: ALEX.value, outcome: "skipped", reason: "already-notified", slotCount: 3 });
+    expectNoSendOrRecord(h);
+  });
+
+  it("sends when the latest failed notification covers a different set", async () => {
+    const h: Harness = harness({
+      notifications: [failedNotification(ALEX, "2026-10-24T20:00:00.000Z", WANTED_IDS.slice(0, 2))],
+    });
+
+    const result: NotifyUserResult = await h.useCase.execute(ALEX);
+
+    expect(result.outcome).toBe("sent");
+    expect(h.sender.sent).toHaveLength(1);
+  });
+});
+
+describe("S13 R4.7 NotifyUser rethrows when recording the failed notification fails", () => {
+  it("rejects with the record's error as the same object, after one send attempt", async () => {
+    const failure: Error = new Error("DynamoDB throttled");
+    class FailingRecord extends InMemoryNotificationRepository {
+      override record(): Promise<boolean> {
+        return Promise.reject(failure);
+      }
+    }
+    const h: Harness = harness({ notificationRepository: new FailingRecord() });
+    h.sender.failNext(new PermanentEmailRejection(REJECTION_MESSAGE));
+
+    await expect(h.useCase.execute(ALEX)).rejects.toBe(failure);
+
+    expect(entriesStartingWith(h.journal, "send ")).toHaveLength(1);
+    expect(h.sender.sent).toEqual([]);
+  });
+});
+
+// The daily cap (S13 D13): at most DAILY_EMAIL_CAP (20) sent alerts in the 24 hours before clock.now(), read with
+// AP-11 (limit DAILY_EMAIL_CAP).
+const CAP: number = DAILY_EMAIL_CAP;
+const HOUR_MS: number = 60 * 60 * 1000;
+const DAY_MS: number = 24 * HOUR_MS;
+// Never the matching set, so AP-07 lets every cap case through to the cap check.
+const OTHER_SET: readonly string[] = ["court-a#2026-10-25#10:00"];
+
+/** Alex's notifications of OTHER_SET, each `ageMs` before NOW; the one at index `failedAt` is failed, the rest sent. */
+function historyAt(ages: readonly number[], failedAt: number | null = null): Notification[] {
+  return ages.map((ageMs: number, i: number) => {
+    const sentAt: string = new Date(NOW.getTime() - ageMs).toISOString();
+    return i === failedAt ? failedNotification(ALEX, sentAt, OTHER_SET) : notification(ALEX, sentAt, OTHER_SET);
+  });
+}
+
+/** 1 hour, 2 hours, ... `count` hours before NOW; under 24 hours while count is at most 23. */
+function hourly(count: number): number[] {
+  return Array.from({ length: count }, (_: unknown, i: number) => (i + 1) * HOUR_MS);
+}
+
+/** Records each AP-11 page request, so a test can check the limit as well as whether the read happened. */
+class PageRecordingNotifications extends InMemoryNotificationRepository {
+  readonly pages: PageRequest[] = [];
+
+  override listFor(userId: UserId, page: PageRequest): Promise<Page<Notification>> {
+    this.pages.push(page);
+    return super.listFor(userId, page);
+  }
+}
+
+describe(`S13 R5.1 NotifyUser skips daily-cap when the ${CAP} newest notifications are all sent inside 24 hours`, () => {
+  it("caps at 20 alert emails a day (Q9)", () => {
+    expect(DAILY_EMAIL_CAP).toBe(20);
+  });
+
+  it.each([
+    [`${CAP} sent, 1 to ${CAP} hours ago`, historyAt(hourly(CAP))],
+    // The window's oldest edge, 1 ms inside, and an older notification outside the newest CAP, which doesn't matter.
+    [
+      `${CAP} sent, the ${CAP}th newest 1 ms inside 24 hours, and an older one`,
+      historyAt([...hourly(CAP - 1), DAY_MS - 1, 2 * DAY_MS]),
+    ],
+  ])("%s: records nothing and sends nothing", async (_label: string, notifications: Notification[]) => {
+    const h: Harness = harness({ notifications });
+
+    const result: NotifyUserResult = await h.useCase.execute(ALEX);
+
+    // slotCount is the matching set's size, as for already-notified, so the handler logs what was held back.
+    expect(result).toEqual({ userId: ALEX.value, outcome: "skipped", reason: "daily-cap", slotCount: 3 });
+    expectNoSendOrRecord(h);
+  });
+});
+
+describe(`S13 R5.2 NotifyUser doesn't skip for the cap when fewer than ${CAP} of the newest are sent inside 24 hours`, () => {
+  it.each([
+    // Recent_Window is the 24 hours before now, so a notification exactly 24 hours old is outside it.
+    [`the ${CAP}th newest is exactly 24 hours old`, historyAt([...hourly(CAP - 1), DAY_MS])],
+    [`one of the ${CAP} newest is failed`, historyAt(hourly(CAP), 4)],
+    [`the user has only ${CAP - 1} notifications`, historyAt(hourly(CAP - 1))],
+  ])("sends when %s", async (_label: string, notifications: Notification[]) => {
+    const h: Harness = harness({ notifications });
+
+    const result: NotifyUserResult = await h.useCase.execute(ALEX);
+
+    expect(result).toEqual({ userId: ALEX.value, outcome: "sent", slotCount: 3, messageId: "msg-1", recorded: true });
+    expect(h.sender.sent).toHaveLength(1);
+  });
+});
+
+describe("S13 R5.3 NotifyUser reads AP-11 only after the AP-07 dedupe check passes", () => {
+  it(`makes no AP-11 call when it skips already-notified, even with ${CAP} sent notifications inside 24 hours`, async () => {
+    const journal: string[] = [];
+    const notifications = new PageRecordingNotifications({
+      journal,
+      initial: [notification(ALEX, new Date(NOW.getTime() - 1).toISOString(), WANTED_IDS), ...historyAt(hourly(CAP - 1))],
+    });
+    const h: Harness = harness({ journal, notificationRepository: notifications });
+
+    const result: NotifyUserResult = await h.useCase.execute(ALEX);
+
+    expect(result).toEqual({ userId: ALEX.value, outcome: "skipped", reason: "already-notified", slotCount: 3 });
+    expect(notifications.pages).toEqual([]);
+    expect(entriesStartingWith(h.journal, "listFor ")).toEqual([]);
+  });
+
+  it(`makes no AP-11 call when it skips no-matching-slots, even with ${CAP} sent notifications inside 24 hours`, async () => {
+    const journal: string[] = [];
+    const notifications = new PageRecordingNotifications({ journal, initial: historyAt(hourly(CAP)) });
+    const h: Harness = harness({ journal, slots: UNWANTED, notificationRepository: notifications });
+
+    const result: NotifyUserResult = await h.useCase.execute(ALEX);
+
+    expect(result).toEqual({ userId: ALEX.value, outcome: "skipped", reason: "no-matching-slots", slotCount: 0 });
+    expect(notifications.pages).toEqual([]);
+    expect(entriesStartingWith(h.journal, "listFor ")).toEqual([]);
+  });
+
+  it(`reads AP-11 once, with limit ${CAP} and no cursor, after AP-07 and before the send`, async () => {
+    const journal: string[] = [];
+    const notifications = new PageRecordingNotifications({ journal, initial: historyAt(hourly(3)) });
+    const h: Harness = harness({ journal, notificationRepository: notifications });
+
+    const result: NotifyUserResult = await h.useCase.execute(ALEX);
+
+    expect(result.outcome).toBe("sent");
+    expect(notifications.pages).toEqual([{ limit: DAILY_EMAIL_CAP }]);
+    expect(notifications.pages[0]?.cursor).toBeUndefined();
+    const listAt: number = h.journal.indexOf(`listFor ${ALEX.value}`);
+    expect(entriesStartingWith(h.journal, "listFor ")).toEqual([`listFor ${ALEX.value}`]);
+    expect(listAt).toBeGreaterThan(h.journal.indexOf(`latestFor ${ALEX.value}`));
+    expect(listAt).toBeLessThan(h.journal.indexOf(`send ${EMAIL}`));
+  });
+});
+
+// The dev recipient guard (S13 D14): the limits' set holds lower-case addresses, as NotifierEnv parses them.
+describe("S13 R6.4 NotifyUser skips recipient-not-allowed when the guard doesn't list the preferences' email", () => {
+  // Near misses of Alex's address, so only an exact (case-insensitive) match lets the email through.
+  const UNLISTED: ReadonlySet<string> = new Set(["sam@example.com", "alex@example.org", "xalex@example.com"]);
+
+  it("returns skipped after the one preferences read: no slot read, no AP-07 or AP-11 read, nothing sent or recorded", async () => {
+    const h: Harness = harness({ allowedRecipients: UNLISTED });
+
+    const result: NotifyUserResult = await h.useCase.execute(ALEX);
+
+    expect(result).toEqual({ userId: ALEX.value, outcome: "skipped", reason: "recipient-not-allowed", slotCount: 0 });
+    expect(h.journal).toEqual([`get preferences ${ALEX.value}`]);
+    expectNoSendOrRecord(h);
+  });
+
+  it("compares the stored email in lower case, so a listed address stored in another case is emailed", async () => {
+    const h: Harness = harness({
+      preferences: [preferencesFor(ALEX, { email: "Alex@Example.COM" })],
+      allowedRecipients: new Set([EMAIL]),
+    });
+
+    const result: NotifyUserResult = await h.useCase.execute(ALEX);
+
+    expect(result).toEqual({ userId: ALEX.value, outcome: "sent", slotCount: 3, messageId: "msg-1", recorded: true });
+    expect(h.sender.sent).toHaveLength(1);
+  });
+
+  it("skips a stored email in another case whose lower case isn't listed", async () => {
+    const h: Harness = harness({
+      preferences: [preferencesFor(ALEX, { email: "Alex@Example.COM" })],
+      allowedRecipients: UNLISTED,
+    });
+
+    const result: NotifyUserResult = await h.useCase.execute(ALEX);
+
+    expect(result).toEqual({ userId: ALEX.value, outcome: "skipped", reason: "recipient-not-allowed", slotCount: 0 });
+    expect(h.journal).toEqual([`get preferences ${ALEX.value}`]);
+    expectNoSendOrRecord(h);
+  });
+
+  it("sends as before when the email is listed among others", async () => {
+    const h: Harness = harness({ allowedRecipients: new Set([...UNLISTED, EMAIL]) });
+
+    const result: NotifyUserResult = await h.useCase.execute(ALEX);
+
+    expect(result).toEqual({ userId: ALEX.value, outcome: "sent", slotCount: 3, messageId: "msg-1", recorded: true });
+    expect(h.sender.sent[0]?.to).toBe(EMAIL);
+  });
+
+  // The guard comes after AP-05, so the AP-05 skips keep their own reasons for an unlisted user.
+  it.each([
+    ["no-preferences", [preferencesFor(SAM)]],
+    ["inactive", [preferencesFor(ALEX).pause()]],
+  ] as const)("still skips %s first for an unlisted user", async (reason: string, preferences: readonly Preferences[]) => {
+    const h: Harness = harness({ preferences, allowedRecipients: UNLISTED });
+
+    const result: NotifyUserResult = await h.useCase.execute(ALEX);
+
+    expect(result).toEqual({ userId: ALEX.value, outcome: "skipped", reason, slotCount: 0 });
+    expect(h.journal).toEqual([`get preferences ${ALEX.value}`]);
+  });
+});
+
+describe("S13 R6.5 NotifyUser applies no recipient guard when the allow-list is null", () => {
+  it("emails any address, as before S13", async () => {
+    const stranger: string = "stranger@elsewhere.example";
+    const h: Harness = harness({
+      preferences: [preferencesFor(ALEX, { email: stranger })],
+      allowedRecipients: null,
+    });
+
+    const result: NotifyUserResult = await h.useCase.execute(ALEX);
+
+    expect(result).toEqual({ userId: ALEX.value, outcome: "sent", slotCount: 3, messageId: "msg-1", recorded: true });
+    expect(h.sender.sent[0]?.to).toBe(stranger);
   });
 });
 

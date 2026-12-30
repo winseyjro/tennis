@@ -10,9 +10,19 @@ import {
   UserPoolClient,
   UserPoolClientIdentityProvider,
   UserPoolEmail,
+  VerificationEmailStyle,
 } from "aws-cdk-lib/aws-cognito";
 import { Construct } from "constructs";
 import type { StageConfig } from "../config";
+
+/**
+ * One template serves the sign-up, email-change and forgot-password codes, which expire at different times, so the
+ * text states no expiry (S13 D6). One paragraph, because Cognito sends it as HTML and would collapse line breaks.
+ */
+const VERIFICATION_SUBJECT = "Your CourtPing verification code";
+const VERIFICATION_BODY =
+  "Your CourtPing verification code is {####}. Enter it in CourtPing to continue. If you didn't ask for this code, " +
+  "you can ignore this email.";
 
 export interface UserAuthProps {
   readonly config: StageConfig;
@@ -25,6 +35,9 @@ export interface UserAuthProps {
  * and changing them means a new pool: every account lost, and every `sub`, which keys UserPreferences, changes. Those
  * lines are marked "fixed at creation" (design "Settings fixed at creation"). The construct IDs `UserAuth`,
  * `UserPool` and `SpaClient` are part of the logical IDs that UserAuth.test.ts and app.test.ts lock (R1.17).
+ *
+ * The pool's email goes through the stage's SES identity when `authSenderAddress` is set (S13 R1, D1), which amends
+ * S07 R1.13's Cognito default sender. The email settings and the verification text can be updated in place.
  */
 export class UserAuth extends Construct {
   readonly userPool: IUserPool;
@@ -32,7 +45,7 @@ export class UserAuth extends Construct {
 
   constructor(scope: Construct, id: string, props: UserAuthProps) {
     super(scope, id);
-    const { retainData, adminPasswordAuth } = props.config;
+    const { retainData, adminPasswordAuth, authSenderAddress, sesIdentity } = props.config;
 
     // No userPoolName, so a replacement or a second stage never clashes on a physical name (R1.1).
     const userPool = new UserPool(this, "UserPool", {
@@ -61,7 +74,23 @@ export class UserAuth extends Construct {
       // CDK's default second factor with `mfa` set is SMS, which can never be turned off once on (R1.11, R1.12).
       mfaSecondFactor: { otp: true, sms: false, email: false },
       enableSmsRole: false,
-      email: UserPoolEmail.withCognito(),
+      // DEVELOPER mode lifts the Cognito sender's 50-a-day limit and sends from our domain (S13 D1). No reply-to,
+      // because nothing receives mail on the domain (D4), and no configuration set (Q3, D5).
+      email:
+        authSenderAddress === null
+          ? UserPoolEmail.withCognito()
+          : UserPoolEmail.withSES({
+              fromEmail: authSenderAddress,
+              fromName: "CourtPing",
+              // The identity is the stage's mail subdomain, not the address, so SourceArn must name the domain; CDK
+              // also fails synthesis if the From address is outside it (D3).
+              sesVerifiedDomain: sesIdentity,
+            }),
+      userVerification: {
+        emailStyle: VerificationEmailStyle.CODE,
+        emailSubject: VERIFICATION_SUBJECT,
+        emailBody: VERIFICATION_BODY,
+      },
       // Keyed off retainData, not the stage name, as DataTables is (R1.14, R1.15).
       deletionProtection: retainData,
       removalPolicy: retainData ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,

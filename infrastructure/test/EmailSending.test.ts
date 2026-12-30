@@ -43,6 +43,9 @@ const CONFIGS: readonly ConfigCase[] = [
       // S09 fields, unread by EmailSending (mechanical, S09 R15.6).
       siteDomain: "site.sending-prod.test",
       siteWwwRedirect: false,
+      // S13 StageConfig fields (mechanical): no sender for the pool, no allow-list.
+      authSenderAddress: null,
+      allowedRecipients: null,
     },
   },
   {
@@ -62,6 +65,9 @@ const CONFIGS: readonly ConfigCase[] = [
       // S09 fields, unread by EmailSending (mechanical, S09 R15.6).
       siteDomain: "site.sending-dev.test",
       siteWwwRedirect: false,
+      // S13 StageConfig fields (mechanical): no sender for the pool, no allow-list.
+      authSenderAddress: null,
+      allowedRecipients: null,
     },
   },
 ];

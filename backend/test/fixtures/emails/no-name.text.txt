@@ -8,5 +8,6 @@ Islington Outdoor Tennis:
 
 Book quickly before they're gone!
 
-Best regards,
-Tennis Court Notifier
+Change or pause these alerts: https://dev.courtping.net/alerts
+
+The CourtPing team

@@ -82,7 +82,7 @@ users can sign up with their email address and nobody has to recreate the pool, 
 10. THE User_Pool SHALL offer account recovery by verified email only.
 11. THE User_Pool SHALL make multi-factor authentication optional, with time-based one-time passwords (TOTP) as the only second factor.
 12. THE User_Pool SHALL have no SMS configuration and no SMS role, because SMS can't be turned off once it has been turned on.
-13. THE User_Pool SHALL send its emails with the Cognito default email sender.
+13. THE User_Pool SHALL send its emails with the Cognito default email sender. **Amended by S13** (`13-auth-email-from-domain` R1, D1, D8): where the stage's `authSenderAddress` is set (both stages since S13), the pool sends through the stage's SES identity (`EmailSendingAccount` `DEVELOPER`) from `CourtPing <no-reply@<sesIdentity>>`; `authSenderAddress: null` restores this criterion's default sender.
 14. WHERE the Stage_Config's `retainData` is true, THE User_Pool SHALL have deletion protection on and the `Retain` deletion and update-replace policies.
 15. WHERE the Stage_Config's `retainData` is false, THE User_Pool SHALL have deletion protection off and the `Delete` deletion and update-replace policies.
 16. THE User_Auth SHALL create no user pool domain, Lambda trigger, identity provider, resource server, group or identity pool.

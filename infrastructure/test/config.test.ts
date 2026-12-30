@@ -1,10 +1,19 @@
 // Stage configuration checks for Requirement 7.1 and 7.2 (design D11, Data Models "Stage configuration values").
 // R7.3 (only bin/app.ts imports config, no process.env under lib/) is a source scan in app.test.ts (task 7.1).
-// Blocks prefixed S06 use 06-matching-and-notification's requirement numbers (R10.5, R10.8–R10.11, R10.14, R15.3;
-// S06 design D5, D6, D38, D40, D41, "Stage configuration values").
+// Blocks prefixed S06 use 06-matching-and-notification's requirement numbers (R10.5, R10.8–R10.11, R15.3;
+// S06 design D5, D6, D38, D40, "Stage configuration values"). S06 R10.14's sandboxRecipients case is now S13 R9.5
+// (S13 D17).
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { ACCOUNT_ID, HOSTED_ZONE, REGION, stages, type StageConfig, type StageName } from "../lib/config";
+import {
+  ACCOUNT_ID,
+  BUDGET_ALERT_EMAIL,
+  HOSTED_ZONE,
+  REGION,
+  stages,
+  type StageConfig,
+  type StageName,
+} from "../lib/config";
 
 interface ExpectedStage {
   readonly stage: StageName;
@@ -253,18 +262,13 @@ describe("S06 R10.9 opsEmail is a real address on no reserved domain", () => {
   );
 });
 
-// D41: SES checks ses:SendEmail against a sandbox recipient's identity, so dev names its verified recipients and the
-// Notifier's grant covers them. Prod's list is empty: S11 sends prod only after production access.
-describe("S06 R10.14 sandboxRecipients per stage", () => {
-  it("prod's sandboxRecipients is empty", () => {
-    expect(stageNamed("prod").sandboxRecipients).toEqual([]);
-  });
-
-  it("every dev sandbox recipient passes the R10.9 validator", () => {
-    const recipients: readonly unknown[] = stageNamed("dev").sandboxRecipients;
-    for (const r of recipients) {
-      expect(typeof r === "string" && isAcceptableOpsEmail(r)).toBe(true);
-    }
+// S13 D17 amends S06 R10.14, which kept dev's verified recipient here until S11. In the SES sandbox, SES checks
+// ses:SendEmail against the recipient's identity too (S06 D41), so dev's Notifier grant named it. AWS granted
+// production access on 2026-12-30 (S13 task 13), so SES no longer checks the recipient and both lists are empty.
+// Dev still emails only its allow-list (S13 R6, D14). The grant itself is checked in app.test.ts.
+describe("S13 R9.5 sandboxRecipients is empty in every stage", () => {
+  it.each(EXPECTED_STAGES.map((e: ExpectedStage) => e.stage))("%s's sandboxRecipients is []", (name: StageName) => {
+    expect(stageNamed(name).sandboxRecipients).toEqual([]);
   });
 });
 
@@ -560,5 +564,93 @@ describe("S09 R12.3 no CloudFront default domain in siteOrigins", () => {
 
   it.each(S09_STAGE_NAMES)("%s's siteOrigins holds no *.cloudfront.net origin", (name: StageName) => {
     expect(stageNamed(name).siteOrigins.filter(isCloudFrontOrigin)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// S13 (13-auth-email-from-domain): the user pool's From address, the Notifier's allow-list and the budget address
+// (design "StageConfig", D2, D8, D14, Q7). As in S06 and S09, each rule is a small function shown failing on a value
+// that breaks it, then applied to the real stages.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** R3.4: a non-empty list of lower-case email addresses with no repeats. */
+function isAcceptableAllowList(list: readonly string[]): boolean {
+  return (
+    list.length > 0 &&
+    new Set(list).size === list.length &&
+    list.every((entry: string) => entry === entry.toLowerCase() && /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(entry))
+  );
+}
+
+interface ExpectedS13Stage {
+  readonly stage: StageName;
+  readonly authSenderAddress: string | null;
+  readonly allowedRecipients: readonly string[] | null;
+}
+
+const EXPECTED_S13_STAGES: readonly ExpectedS13Stage[] = [
+  { stage: "prod", authSenderAddress: "no-reply@mail.courtping.net", allowedRecipients: null },
+  {
+    stage: "dev",
+    authSenderAddress: "no-reply@mail.dev.courtping.net",
+    allowedRecipients: ["winseyjro@googlemail.com"],
+  },
+];
+
+describe("S13 R3.1 / R3.2 / R3.5 authSenderAddress and allowedRecipients per stage", () => {
+  it.each(EXPECTED_S13_STAGES)(
+    "$stage has authSenderAddress $authSenderAddress and allowedRecipients $allowedRecipients",
+    ({ stage, authSenderAddress, allowedRecipients }: ExpectedS13Stage) => {
+      const config = stageNamed(stage);
+      expect(config.authSenderAddress).toBe(authSenderAddress);
+      expect(config.allowedRecipients).toEqual(allowedRecipients);
+    },
+  );
+
+  it("R3.5 prod's allowedRecipients is null", () => {
+    expect(stageNamed("prod").allowedRecipients).toBeNull();
+  });
+});
+
+describe("S13 R3.3 authSenderAddress is in the stage's sesIdentity and isn't its senderAddress", () => {
+  it.each(stages.map((s: StageConfig) => [s.stage, s] as const))(
+    "%s's authSenderAddress is null or an address in its sesIdentity domain, apart from senderAddress",
+    (_name: StageName, config: StageConfig) => {
+      const value: unknown = config.authSenderAddress;
+      if (value === null) return;
+      expect(typeof value).toBe("string");
+      expect(isAddressInDomain(value as string, config.sesIdentity)).toBe(true);
+      expect(value).not.toBe(config.senderAddress);
+    },
+  );
+});
+
+describe("S13 R3.4 allowedRecipients is null or a non-empty, lower-case list of addresses with no repeats", () => {
+  it.each([
+    [[], false],
+    [["Jane@outlook.com"], false],
+    [["jane@outlook.com", "jane@outlook.com"], false],
+    [["jane"], false],
+    [["jane@outlook.com,bob@outlook.com"], false],
+    [[""], false],
+    [["jane@outlook.com"], true],
+    [["jane@outlook.com", "bob+x@mail.co.uk"], true],
+  ] as const)("isAcceptableAllowList(%j) is %s", (list: readonly string[], expected: boolean) => {
+    expect(isAcceptableAllowList(list)).toBe(expected);
+  });
+
+  it.each(stages.map((s: StageConfig) => [s.stage, s] as const))(
+    "%s's allowedRecipients is null or passes the rule",
+    (_name: StageName, config: StageConfig) => {
+      const value: unknown = config.allowedRecipients;
+      expect(value === null || (Array.isArray(value) && isAcceptableAllowList(value as string[]))).toBe(true);
+    },
+  );
+});
+
+describe("S13 R3.6 BUDGET_ALERT_EMAIL", () => {
+  // Where it goes (bin/app.ts → buildApp → TennisAccount's budget) is checked in app.test.ts.
+  it("is winseyjro@googlemail.com", () => {
+    expect(BUDGET_ALERT_EMAIL).toBe("winseyjro@googlemail.com");
   });
 });

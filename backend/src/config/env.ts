@@ -25,6 +25,23 @@ export const StreamHandlerEnv = z.object({
   USER_NOTIFICATION_QUEUE_URL: z.string().min(1),
 });
 export type StreamHandlerEnv = z.infer<typeof StreamHandlerEnv>;
+// The dev recipient guard (S13 D14). Unset means no guard; set, it must name at least one address, so a deploy that
+// meant to restrict recipients can't silently allow everyone. Every entry is checked, so an empty one between commas
+// fails too. Lower-cased here, so the use case compares with one toLowerCase on the preferences' side.
+const AllowedRecipients = z
+  .string()
+  .transform((value: string) => value.split(","))
+  .pipe(z.array(z.email()).min(1))
+  .transform(
+    (entries: string[]): ReadonlySet<string> => new Set(entries.map((entry: string) => entry.toLowerCase())),
+  );
+
+// The base of the alert email's alerts link (S13 Q8, D15). https only, so an email never links to the site over plain
+// http; no trailing slash, because EmailComposer appends "/alerts" and "//alerts" is a different path.
+const SiteUrl = z
+  .url({ protocol: /^https$/ })
+  .refine((value: string) => !value.endsWith("/"), { message: "must not end with a slash" });
+
 // SENDER_ADDRESS is checked as an address here, so a bad deploy fails at cold start rather than at the first send.
 export const NotifierEnv = z.object({
   USER_PREFERENCES_TABLE: z.string().min(1),
@@ -32,6 +49,8 @@ export const NotifierEnv = z.object({
   NOTIFICATION_HISTORY_TABLE: z.string().min(1),
   SENDER_ADDRESS: z.email(),
   SES_CONFIGURATION_SET: z.string().min(1),
+  ALLOWED_RECIPIENTS: AllowedRecipients.optional(),
+  SITE_URL: SiteUrl,
 });
 export type NotifierEnv = z.infer<typeof NotifierEnv>;
 

@@ -531,7 +531,8 @@ as they are):
 
 **Hand-offs (R29.6, recorded in SPEC_IMPLEMENTATION_PLAN.md at close-out).** The support inbox; account deletion
 (needs a backend delete route first); "Manage alerts" and "Pause" links in the alert email (S06's wording; the app
-already supports `/alerts` and `/home?pause=1`); two-step sign-in; passkeys; the privacy notice and the ICO fee check
+already supports `/alerts` and `/home?pause=1`; S13 added one footer link, "Change or pause these alerts", to
+`/alerts`, and no `/home?pause=1` link); two-step sign-in; passkeys; the privacy notice and the ICO fee check
 (design "Hand-off: privacy notice"); Google Search Console, with its TXT value in the same record as S11's apex SPF
 record (D39); per-court pages and more venues (D41, design "Hand-off: court pages for search"). Root `SPEC.md` still
 lists a web UI as a non-goal and FR4 says there are no public endpoints; both are now contradicted by what's built

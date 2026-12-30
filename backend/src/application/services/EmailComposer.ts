@@ -10,7 +10,7 @@ import type { OutgoingEmail } from "../ports/EmailSender";
 // locale (R21.7; the legacy notifier took it from an instant).
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
-// Styles kept from the legacy notifier, so the email looks the same once S06 sends it. S06 owns the final layout.
+// Styles kept from the legacy notifier, so existing recipients see the same look; S13 changed only the footer's text.
 const STYLE: string = `
           body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; }
           h2 { color: #2c5282; }
@@ -30,12 +30,17 @@ interface CourtGroup {
 
 /**
  * Builds the "courts available" email (D20). Pure: no clock, no I/O, no Intl or toLocale* call, so the same inputs
- * give the same email in any process. The layout is the legacy notifier's (`sendNotificationEmail`), with a text part
- * added and every interpolated value escaped in the HTML part, because `name` comes from the user's token and court
- * names and booking URLs come from outside the code.
+ * give the same email in any process. The layout above the footer is the legacy notifier's (`sendNotificationEmail`),
+ * with a text part added and every interpolated value escaped in the HTML part, because `name` comes from the user's
+ * token and court names and booking URLs come from outside the code. The footer is S13's: a link to the alerts page,
+ * so users can change or pause alerts (D15), and a CourtPing sign-off (D18).
  */
 export class EmailComposer {
-  constructor(private readonly catalogue: CourtCatalogue) { }
+  /** `siteUrl` is the Notifier's SITE_URL: `https`, no trailing slash, so `/alerts` can be appended directly. */
+  constructor(
+    private readonly catalogue: CourtCatalogue,
+    private readonly siteUrl: string,
+  ) { }
 
   /** Throws ValidationError for an empty slot list: NotifyUser skips before composing, so it is a caller bug. */
   compose(recipient: Preferences, slots: readonly CourtSlot[]): OutgoingEmail {
@@ -47,13 +52,14 @@ export class EmailComposer {
     const greeting: string = recipient.name === undefined ? "Hi," : `Hi ${recipient.name},`;
     const htmlGreeting: string = recipient.name === undefined ? "Hi," : `Hi ${escapeHtml(recipient.name)},`;
     const summary: string = `We found ${count} available tennis court ${plural(count, "slot", "slots")} matching your preferences:`;
+    const alertsUrl: string = `${this.siteUrl}/alerts`;
 
     return {
       to: recipient.email,
       // No user text in the subject, so a hostile name can't reach a header.
       subject: `🎾 ${count} tennis ${plural(count, "court", "courts")} available!`,
-      text: composeText(greeting, summary, groups),
-      html: composeHtml(htmlGreeting, summary, count, groups),
+      text: composeText(greeting, summary, groups, alertsUrl),
+      html: composeHtml(htmlGreeting, summary, count, groups, alertsUrl),
     };
   }
 
@@ -88,7 +94,7 @@ export class EmailComposer {
   }
 }
 
-function composeText(greeting: string, summary: string, groups: readonly CourtGroup[]): string {
+function composeText(greeting: string, summary: string, groups: readonly CourtGroup[], alertsUrl: string): string {
   let text: string = `${greeting}\n\n${summary}\n\n`;
   for (const group of groups) {
     text += `${group.label}:\n`;
@@ -97,11 +103,17 @@ function composeText(greeting: string, summary: string, groups: readonly CourtGr
       text += `  Book: ${slot.bookingUrl}\n\n`;
     }
   }
-  return `${text}Book quickly before they're gone!\n\nBest regards,\nTennis Court Notifier`;
+  return `${text}Book quickly before they're gone!\n\nChange or pause these alerts: ${alertsUrl}\n\nThe CourtPing team`;
 }
 
 /** Every value from outside this file goes through escapeHtml; the greeting arrives already escaped. */
-function composeHtml(greeting: string, summary: string, count: number, groups: readonly CourtGroup[]): string {
+function composeHtml(
+  greeting: string,
+  summary: string,
+  count: number,
+  groups: readonly CourtGroup[],
+  alertsUrl: string,
+): string {
   let html: string = `<html>
       <head>
         <style>${STYLE}
@@ -126,7 +138,8 @@ function composeHtml(greeting: string, summary: string, count: number, groups: r
   }
   return `${html}        <div class="footer">
           <p><strong>Book quickly before they&#39;re gone!</strong></p>
-          <p>Best regards,<br>Tennis Court Notifier</p>
+          <p><a href="${escapeHtml(alertsUrl)}">Change or pause these alerts</a></p>
+          <p>The CourtPing team</p>
         </div>
       </body>
     </html>`;

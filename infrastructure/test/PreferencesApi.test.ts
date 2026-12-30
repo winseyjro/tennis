@@ -216,6 +216,9 @@ const S06 = {
   // siteOrigins is left as each case sets it; mechanical, S09 R15.6).
   siteDomain: "site.api-test.test",
   siteWwwRedirect: false,
+  // S13 StageConfig fields (mechanical): no sender for the pool, no allow-list.
+  authSenderAddress: null,
+  allowedRecipients: null,
 } as const;
 const CONFIGS: readonly ConfigCase[] = [
   {

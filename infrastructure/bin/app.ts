@@ -3,6 +3,6 @@
 // synthesis depends only on committed code.
 import { App } from "aws-cdk-lib";
 import { buildApp } from "../lib/app";
-import { stages } from "../lib/config";
+import { BUDGET_ALERT_EMAIL, stages } from "../lib/config";
 
-buildApp(new App(), stages);
+buildApp(new App(), stages, { budgetAlertEmail: BUDGET_ALERT_EMAIL });

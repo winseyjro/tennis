@@ -18,6 +18,11 @@ export interface BuiltApp {
   readonly stages: Readonly<Record<StageName, StageStacks>>;
   readonly account: AccountStack;
 }
+/** Account-wide settings, passed apart from the stage list because they belong to no stage (S13 R3.6). */
+export interface AccountOptions {
+  /** Where TennisAccount's budget notifications are emailed. */
+  readonly budgetAlertEmail: string;
+}
 
 const PREFIXES: Readonly<Record<StageName, string>> = { prod: "TennisProd", dev: "TennisDev" };
 
@@ -41,7 +46,7 @@ function requireRetention(stack: Stack, requireRetainedTables: boolean): void {
  * Builds every stack, applies tags, RequireRetention and cdk-nag. bin/app.ts and the tests both call this, so the
  * tests check the same app that `cdk synth` produces (D12).
  */
-export function buildApp(app: App, stages: readonly StageConfig[]): BuiltApp {
+export function buildApp(app: App, stages: readonly StageConfig[], accountOptions: AccountOptions): BuiltApp {
   // Registered once on the app: any unacknowledged finding in any stack fails synthesis (D15).
   Validations.of(app).addPlugins(new AwsSolutionsChecks(app, { verbose: true }));
 
@@ -78,8 +83,14 @@ export function buildApp(app: App, stages: readonly StageConfig[]): BuiltApp {
     throw new Error("Stage list must contain both prod and dev");
   }
 
-  // The budget is account-wide and belongs with prod; tables in it (none expected) must always be retained.
-  const account = new AccountStack(app, "TennisAccount", { env: prod.env, tags: tagsFor("account") });
+  // The budget is account-wide and belongs with prod; tables in it (none expected) must always be retained. It stays
+  // in prod's region: the Budgets API is global, so the stack's region doesn't change what the budget covers (S13
+  // task 1).
+  const account = new AccountStack(app, "TennisAccount", {
+    env: prod.env,
+    tags: tagsFor("account"),
+    budgetAlertEmail: accountOptions.budgetAlertEmail,
+  });
   requireRetention(account, true);
 
   return { stages: { prod: prodStacks, dev: devStacks }, account };

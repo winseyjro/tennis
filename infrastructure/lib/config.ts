@@ -29,9 +29,19 @@ export interface StageConfig {
   /**
    * SES sandbox recipients whose identities the Notifier's send grant must also name: while the account is in the
    * sandbox, SES checks ses:SendEmail against the recipient's identity as well as the sender's (S06 R10.14, D41).
-   * S11 empties the list after production access.
+   * Empty in both stages since SES production access (S13 R9.5, D17), when SES stopped checking recipient identities.
    */
   readonly sandboxRecipients: readonly string[];
+  /**
+   * From address of the user pool's emails (sign-up, email change, forgot password). Must be in the sesIdentity domain.
+   * null sends with the Cognito default sender instead, as before S13 (S13 D8).
+   */
+  readonly authSenderAddress: string | null;
+  /**
+   * The only addresses the Notifier may email, in lower case; null means anyone (S06 Q8, S13 D14). Dev keeps it after
+   * SES production access, so a stranger's dev account never gets alerts.
+   */
+  readonly allowedRecipients: readonly string[] | null;
 }
 
 // Committed on purpose: account IDs aren't secret, and an explicit env keeps synth free of AWS lookups.
@@ -42,6 +52,8 @@ export const REGION = "eu-west-2";
 // Committed on purpose, as ACCOUNT_ID is: a zone ID isn't secret, and an explicit ID keeps synth free of lookups.
 // The zone was created by the domain registration and stays outside CloudFormation (S06 R10.11).
 export const HOSTED_ZONE = { hostedZoneId: "Z06216701Z8B7HOAH2L28", zoneName: "courtping.net" } as const;
+// TennisAccount's budget emails the owner (S13 Q7, R3.6). Account-wide, so it sits outside the stage list.
+export const BUDGET_ALERT_EMAIL = "winseyjro@googlemail.com";
 
 // Each stage's siteOrigins holds its own site origin, which turns CORS on in prod (S09 D14); dev also allows Vite's
 // default dev server (S07 D21). Only prod's apex gets the www redirect: a www.dev. name is pointless (S09 Q1). The
@@ -49,8 +61,12 @@ export const HOSTED_ZONE = { hostedZoneId: "Z06216701Z8B7HOAH2L28", zoneName: "c
 // IAM credentials, so it opens nothing to the public, and prod stays SRP-only (S07 D2).
 // Each stage sends from its own mail subdomain, so dev's sending reputation and DMARC policy stay apart from prod's
 // and the apex stays free for the website (S06 D6, Q11). opsEmail stays null until its owner supplies an address:
-// the user gave dev's in S06 task 15.2; prod's stays null for S11 (S06 D5). Dev's sandbox recipient is the
-// verified address the first dev send was refused for (S06 task 15.8, D41); prod sends only after production access.
+// the user gave dev's in S06 task 15.2; prod's stays null for S11 (S06 D5). Dev's sandboxRecipients is empty because
+// SES production access was granted on 2026-12-30 (case 179865530000469, S13 task 13), so the Notifier's grant no
+// longer needs the recipient's identity ARN that the sandbox required (S06 D41, S13 D17).
+// The pool's codes come from a no-reply address in the same identity, apart from the alerts address, so users can
+// tell them apart and the Notifier's ses:FromAddress condition stays as it is (S13 D2). Dev's Notifier only emails
+// the owner, even once SES is out of the sandbox (S13 D14).
 export const stages: readonly StageConfig[] = [
   {
     stage: "prod",
@@ -66,6 +82,8 @@ export const stages: readonly StageConfig[] = [
     opsEmail: null,
     hostedZone: HOSTED_ZONE,
     sandboxRecipients: [],
+    authSenderAddress: "no-reply@mail.courtping.net",
+    allowedRecipients: null,
   },
   {
     stage: "dev",
@@ -80,6 +98,8 @@ export const stages: readonly StageConfig[] = [
     sesIdentity: "mail.dev.courtping.net",
     opsEmail: "winseyjro@googlemail.com",
     hostedZone: HOSTED_ZONE,
-    sandboxRecipients: ["winseyjro@googlemail.com"],
+    sandboxRecipients: [],
+    authSenderAddress: "no-reply@mail.dev.courtping.net",
+    allowedRecipients: ["winseyjro@googlemail.com"],
   },
 ];

@@ -20,7 +20,7 @@ export type NotifierHandler = (event: SQSEvent, context: Context) => Promise<SQS
  * record names one user to email (AP-05 to AP-08). A record that fails, from a bad body or a failed send or read, is
  * reported in `batchItemFailures` so SQS retries only that user (R6.8); when every record fails, Powertools throws
  * `FullBatchFailureError` instead. A notification that AP-08 doesn't store still succeeds: the email has gone, and
- * a retry would send it again (R6.9).
+ * a retry would send it again (R6.9). A permanent rejection also succeeds, because retrying it can't (S13 R4.4).
  */
 export function createNotifierHandler(deps: NotifierHandlerDeps): NotifierHandler {
   const handleRecord = async (record: SQSRecord): Promise<void> => {
@@ -56,6 +56,21 @@ function logResult(logger: LogSink, result: NotifyUserResult): void {
       reason: result.reason,
       slotCount: result.slotCount,
     });
+    return;
+  }
+  if (result.outcome === "failed") {
+    // warn, not error, and the record succeeds: the provider refused this email for good, so a retry can't help
+    // (S13 D12). `error` is the adapter's redacted message, never the error object, whose own properties could
+    // carry the recipient (S06 D17, D18).
+    logger.warn("notification rejected", {
+      userId: result.userId,
+      slotCount: result.slotCount,
+      error: result.error,
+    });
+    if (!result.recorded) {
+      // A failed notification has no SES message ID to name.
+      logger.warn("notification not recorded", { userId: result.userId });
+    }
     return;
   }
   logger.info("user notified", {

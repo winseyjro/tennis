@@ -19,9 +19,15 @@ import { documentClient, sesClient } from "./clients";
 export const SEND_INTERVAL_MS: number = 1_000;
 
 /**
+ * The From display name of alert emails, matching the auth emails' sender name (S13 D19). A constant rather than a
+ * variable, because it is the same in every stage and isn't part of the IAM condition.
+ */
+export const SENDER_NAME: string = "CourtPing";
+
+/**
  * The notifier's use case with its production adapters. Without an argument it parses process.env, so a function
- * deployed without one of its table names, SENDER_ADDRESS or SES_CONFIGURATION_SET fails at cold start naming the
- * variable; tests pass an explicit env. The sender address comes only from SENDER_ADDRESS (R8.4).
+ * deployed without one of its table names, SENDER_ADDRESS, SES_CONFIGURATION_SET or SITE_URL fails at cold start
+ * naming the variable; tests pass an explicit env. The sender address comes only from SENDER_ADDRESS (R8.4).
  */
 export function buildNotifyUser(env: NotifierEnv = loadEnv(NotifierEnv)): NotifyUser {
   const client = documentClient();
@@ -33,12 +39,15 @@ export function buildNotifyUser(env: NotifierEnv = loadEnv(NotifierEnv)): Notify
     new PacedEmailSender(
       new SesEmailSender(sesClient(), {
         senderAddress: env.SENDER_ADDRESS,
+        senderName: SENDER_NAME,
         configurationSetName: env.SES_CONFIGURATION_SET,
       }),
       { minIntervalMs: SEND_INTERVAL_MS, nowMs: Date.now, sleep },
     ),
-    new EmailComposer(new CourtCatalogue(COURTS)),
+    new EmailComposer(new CourtCatalogue(COURTS), env.SITE_URL),
     systemClock,
+    // Unset means no guard, as in prod (S13 D14).
+    { allowedRecipients: env.ALLOWED_RECIPIENTS ?? null },
   );
 }
 

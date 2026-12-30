@@ -71,7 +71,7 @@ function slot(courtId: string, date: string, startTime: string, options: SlotOpt
 
 // The recipient is a Preferences rather than a name with a default, so a test can pass one without a name.
 function compose(slots: readonly CourtSlot[], to: Preferences = recipient("Alex")): ComposedEmail {
-  return new EmailComposer(CATALOGUE).compose(to, slots);
+  return new EmailComposer(CATALOGUE, "https://dev.courtping.net").compose(to, slots);
 }
 
 function regexEscape(value: string): string {
@@ -150,7 +150,7 @@ function parts(email: ComposedEmail): readonly (readonly [label: string, part: s
 
 describe("R21.1 compose addresses the recipient and counts the slots in the subject", () => {
   it("sends to the recipient's email, with the singular subject for one slot", () => {
-    const email: ComposedEmail = new EmailComposer(CATALOGUE).compose(recipient("Alex", "sam.lee+tennis@example.org"), [
+    const email: ComposedEmail = new EmailComposer(CATALOGUE, "https://dev.courtping.net").compose(recipient("Alex", "sam.lee+tennis@example.org"), [
       slot(HIGHBURY.id.value, "2026-12-27", "10:00"),
     ]);
 
@@ -359,7 +359,7 @@ describe("R21.5 compose HTML-escapes < > & \" ' in every value it puts in the HT
   const HOSTILE_CATALOGUE: CourtCatalogue = new CourtCatalogue([HIGHBURY, HOSTILE_COURT]);
 
   function hostileEmail(): ComposedEmail {
-    return new EmailComposer(HOSTILE_CATALOGUE).compose(recipient(HOSTILE_NAME), [
+    return new EmailComposer(HOSTILE_CATALOGUE, "https://dev.courtping.net").compose(recipient(HOSTILE_NAME), [
       slot(HOSTILE_COURT.id.value, "2026-12-27", "10:00", { bookingUrl: HOSTILE_URL }),
       slot(HIGHBURY.id.value, "2026-12-28", "11:00"),
     ]);
@@ -416,9 +416,199 @@ describe("R21.5 compose HTML-escapes < > & \" ' in every value it puts in the HT
 
 describe("R21.6 compose rejects an empty slot list", () => {
   it("throws ValidationError for no slots", () => {
-    const composer: EmailComposer = new EmailComposer(CATALOGUE);
+    const composer: EmailComposer = new EmailComposer(CATALOGUE, "https://dev.courtping.net");
 
     expect(() => composer.compose(recipient("Alex"), [])).toThrow(ValidationError);
+  });
+});
+
+// S13 R7 (design "EmailComposer", D15, D18): the alerts link and the CourtPing sign-off. The site URL is the
+// Notifier's SITE_URL, given to the constructor; the composer appends /alerts.
+const SITE_URL: string = "https://dev.courtping.net";
+const ALERTS_LINE_TEXT: string = "Change or pause these alerts";
+
+function composeWithSite(
+  slots: readonly CourtSlot[],
+  siteUrl: string = SITE_URL,
+  to: Preferences = recipient("Alex"),
+  catalogue: CourtCatalogue = CATALOGUE,
+): ComposedEmail {
+  return new EmailComposer(catalogue, siteUrl).compose(to, slots);
+}
+
+/** The inner HTML of each <p> in the footer <div>, in order. Fails the test if there isn't exactly one footer. */
+function footerParagraphs(html: string): string[] {
+  const footers: RegExpMatchArray[] = [...html.matchAll(/<div class="footer">([\s\S]*?)<\/div>/g)];
+  expect(footers).toHaveLength(1);
+  return [...(footers[0]?.[1] ?? "").matchAll(/<p>([\s\S]*?)<\/p>/g)].map((m: RegExpMatchArray) => m[1] ?? "");
+}
+
+function occurrences(part: string, needle: string): number {
+  return part.split(needle).length - 1;
+}
+
+describe("S13 R7.2 the text body has the alerts line between the Book quickly line and the sign-off", () => {
+  it.each(["https://dev.courtping.net", "https://courtping.net"])(
+    "ends with Book quickly, a blank line, the line for %s/alerts, a blank line and the sign-off",
+    (siteUrl: string) => {
+      const { text } = composeWithSite([slot(HIGHBURY.id.value, "2026-12-27", "10:00")], siteUrl);
+      const footer: string =
+        `\n\nBook quickly before they're gone!\n\n${ALERTS_LINE_TEXT}: ${siteUrl}/alerts\n\nThe CourtPing team`;
+
+      expect(text.slice(-footer.length)).toBe(footer);
+      expect(occurrences(text, ALERTS_LINE_TEXT)).toBe(1);
+    },
+  );
+});
+
+describe("S13 R7.3 the HTML footer links to the alerts page, with the URL escaped", () => {
+  it.each(["https://dev.courtping.net", "https://courtping.net"])(
+    "has a paragraph linking to %s/alerts between the Book quickly and sign-off paragraphs",
+    (siteUrl: string) => {
+      const { html } = composeWithSite([slot(HIGHBURY.id.value, "2026-12-27", "10:00")], siteUrl);
+      const paragraphs: string[] = footerParagraphs(html);
+
+      expect(paragraphs).toHaveLength(3);
+      expect(paragraphs[0]).toBe("<strong>Book quickly before they&#39;re gone!</strong>");
+      expect(paragraphs[1]).toMatch(
+        new RegExp(`^<a href="${regexEscape(`${siteUrl}/alerts`)}"[^>]*>${ALERTS_LINE_TEXT}</a>$`),
+      );
+      expect(paragraphs[2]).toBe("The CourtPing team");
+      expect(occurrences(html, ALERTS_LINE_TEXT)).toBe(1);
+    },
+  );
+
+  it("escapes the site URL exactly once in the href, and leaves it raw in the text part", () => {
+    // Not a URL SITE_URL validation would allow, but the composer escapes whatever it is given (R21.5's rule).
+    const hostileSite: string = `https://site.example/o'neil&co?x="1"<b>`;
+    const email: ComposedEmail = composeWithSite([slot(HIGHBURY.id.value, "2026-12-27", "10:00")], hostileSite);
+    const link: string = footerParagraphs(email.html)[1] ?? "";
+
+    expect(link).toMatch(new RegExp(`^<a href="${escapedOnce(`${hostileSite}/alerts`).source}"[^>]*>`, "i"));
+    expect(email.html).not.toContain(hostileSite);
+    expect(email.html).not.toContain("<b>");
+    expect(email.text).toContain(`${ALERTS_LINE_TEXT}: ${hostileSite}/alerts\n`);
+  });
+});
+
+describe("S13 R7.4 both bodies are signed The CourtPing team", () => {
+  it("ends the text body with the line The CourtPing team, with no Best regards", () => {
+    const { text } = composeWithSite([slot(HIGHBURY.id.value, "2026-12-27", "10:00")]);
+
+    expect(text.split("\n").pop()).toBe("The CourtPing team");
+    expect(occurrences(text, "The CourtPing team")).toBe(1);
+    expect(text).not.toContain("Best regards");
+  });
+
+  it("ends the HTML footer with the paragraph The CourtPing team, with no Best regards", () => {
+    const { html } = composeWithSite([slot(HIGHBURY.id.value, "2026-12-27", "10:00")]);
+
+    expect(footerParagraphs(html).pop()).toBe("The CourtPing team");
+    expect(occurrences(html, "The CourtPing team")).toBe(1);
+    expect(html).not.toContain("Best regards");
+  });
+});
+
+// The five cases of EmailComposer.golden.test.ts, rebuilt here because that file's cases aren't exported and
+// importing a test file would run its tests. Same display names, recipient and slots (the venue isn't in the email).
+const GOLDEN_CATALOGUE: CourtCatalogue = new CourtCatalogue([
+  court("highbury-tennis", "Highbury Fields Tennis"),
+  court("tennis-court-outdoor", "Islington Outdoor Tennis"),
+]);
+
+function goldenRecipient(name: string | undefined): Preferences {
+  return Preferences.restore({
+    userId: USER,
+    email: "alice@example.com",
+    name,
+    courts: [CourtId.of("tennis-court-outdoor")],
+    windows: [DayTimeWindow.of({ day: 2, hourStart: 17, hourEnd: 21 })],
+    active: true,
+  });
+}
+
+function goldenSlot(courtId: string, date: string, startTime: string, costPence: number, spaces: number): CourtSlot {
+  return CourtSlot.create({
+    id: SlotId.of(CourtId.of(courtId), LondonDate.parse(date), startTime),
+    isOpen: true,
+    spaces,
+    costPence,
+    bookingUrl: `https://bookings.better.org.uk/location/islington-tennis-centre/${courtId}/${date}/by-time?ref=a&b`,
+  });
+}
+
+const GOLDEN_ONE_SLOT: CourtSlot = goldenSlot("tennis-court-outdoor", "2027-01-05", "18:00", 1285, 1);
+
+const GOLDEN_CASES: readonly (readonly [name: string, recipient: Preferences, slots: readonly CourtSlot[], subject: string])[] = [
+  ["one-slot", goldenRecipient("Alice"), [GOLDEN_ONE_SLOT], "🎾 1 tennis court available!"],
+  [
+    "two-courts",
+    goldenRecipient("Alice"),
+    [
+      goldenSlot("tennis-court-outdoor", "2027-01-06", "19:00", 940, 2),
+      goldenSlot("highbury-tennis", "2027-01-05", "20:00", 1100, 3),
+      goldenSlot("tennis-court-outdoor", "2027-01-05", "18:00", 1285, 1),
+    ],
+    "🎾 3 tennis courts available!",
+  ],
+  [
+    "dropped-court",
+    goldenRecipient("Alice"),
+    [goldenSlot("tufnell-park-tennis", "2027-01-05", "18:00", 1285, 1)],
+    "🎾 1 tennis court available!",
+  ],
+  ["no-name", goldenRecipient(undefined), [GOLDEN_ONE_SLOT], "🎾 1 tennis court available!"],
+  ["escaped-name", goldenRecipient(`<b>"Tom" & 'Jerry'</b>`), [GOLDEN_ONE_SLOT], "🎾 1 tennis court available!"],
+];
+
+function composeGolden(to: Preferences, slots: readonly CourtSlot[]): ComposedEmail {
+  return new EmailComposer(GOLDEN_CATALOGUE, SITE_URL).compose(to, slots);
+}
+
+describe("S13 R7.5 no golden case names Tennis Court Notifier", () => {
+  it.each(GOLDEN_CASES)("%s: not in the subject, the text or the HTML", (_name, to, slots) => {
+    const email: ComposedEmail = composeGolden(to, slots);
+
+    for (const part of [email.subject, email.text, email.html]) expect(part).not.toContain("Tennis Court Notifier");
+  });
+});
+
+// Written from the golden files as they were before S13 (one-slot), so a change to anything above the footer's new
+// lines fails here as well as in the golden-file diff. Passes before S13's change too: it guards what must stay.
+describe("S13 R7.7 the subject, heading, greeting, summary, slot list and Book quickly line are unchanged", () => {
+  it.each(GOLDEN_CASES)("%s keeps its subject", (_name, to, slots, subject) => {
+    expect(composeGolden(to, slots).subject).toBe(subject);
+  });
+
+  it("one-slot's text is unchanged up to and including the Book quickly line and the blank line after it", () => {
+    const before: string =
+      "Hi Alice,\n\nWe found 1 available tennis court slot matching your preferences:\n\nIslington Outdoor Tennis:\n" +
+      "  Tue 2027-01-05 at 18:00 - £12.85 (1 space)\n" +
+      "  Book: https://bookings.better.org.uk/location/islington-tennis-centre/tennis-court-outdoor/2027-01-05/by-time?ref=a&b\n\n" +
+      "Book quickly before they're gone!\n\n";
+    const { text } = composeGolden(goldenRecipient("Alice"), [GOLDEN_ONE_SLOT]);
+
+    expect(text.slice(0, before.length)).toBe(before);
+  });
+
+  it("one-slot's HTML body is unchanged from <body> to the end of the Book quickly paragraph", () => {
+    const body: string =
+      "      <body>\n" +
+      "        <h2>🎾 1 Tennis Court Available!</h2>\n" +
+      "        <p>Hi Alice,</p>\n" +
+      "        <p>Great news! We found 1 available tennis court slot matching your preferences:</p>\n" +
+      '        <div class="court-section"><div class="court-name">📍 Islington Outdoor Tennis</div>\n' +
+      '          <div class="slot">\n' +
+      '            <div class="slot-time">Tue 2027-01-05 at 18:00</div>\n' +
+      '            <div class="slot-details">£12.85 • 1 space available</div>\n' +
+      '            <a href="https://bookings.better.org.uk/location/islington-tennis-centre/tennis-court-outdoor/2027-01-05/by-time?ref=a&amp;b" class="book-button">Book Now</a>\n' +
+      "          </div>\n" +
+      "        </div>\n" +
+      '        <div class="footer">\n' +
+      "          <p><strong>Book quickly before they&#39;re gone!</strong></p>\n";
+    const { html } = composeGolden(goldenRecipient("Alice"), [GOLDEN_ONE_SLOT]);
+
+    expect(html).toContain(body);
   });
 });
 

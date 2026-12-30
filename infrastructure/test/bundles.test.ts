@@ -47,6 +47,9 @@ const CONFIG: StageConfig = {
   // S09 StageConfig fields (mechanical, S09 R15.6); no bundle reads them.
   siteDomain: "site.bundle-test.test",
   siteWwwRedirect: false,
+  // S13 StageConfig fields (mechanical): no sender for the pool, no allow-list.
+  authSenderAddress: null,
+  allowedRecipients: null,
 };
 // Stack names follow the app's `<Prefix>-<Stack>` form, as in NotificationEngine.test.ts.
 const STATEFUL_ID = "BundleTest-Stateful";
@@ -186,6 +189,9 @@ function buildBundles(): { readonly bundles: readonly Bundle[]; readonly spawnCa
       courtSubscription: stateful.tables.courtSubscription,
       notificationHistory: stateful.tables.notificationHistory,
       email,
+      allowedRecipients: CONFIG.allowedRecipients,
+      // S13 R7.1: as AppStack passes it.
+      siteUrl: `https://${CONFIG.siteDomain}`,
     });
     // The construct IDs AppStack uses, so the functions sit at the same paths as in the app.
     const api = new PreferencesApi(stack, "PreferencesApi", {

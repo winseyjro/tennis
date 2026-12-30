@@ -16,6 +16,63 @@ exports[`R8.4 stack template snapshots TennisAccount 1`] = `
       },
       "Type": "AWS::CDK::Metadata",
     },
+    "CostGuardrailsBudget58D809DD": {
+      "Properties": {
+        "Budget": {
+          "BudgetLimit": {
+            "Amount": 6,
+            "Unit": "USD",
+          },
+          "BudgetType": "COST",
+          "TimeUnit": "MONTHLY",
+        },
+        "NotificationsWithSubscribers": [
+          {
+            "Notification": {
+              "ComparisonOperator": "GREATER_THAN",
+              "NotificationType": "ACTUAL",
+              "Threshold": 50,
+              "ThresholdType": "PERCENTAGE",
+            },
+            "Subscribers": [
+              {
+                "Address": "winseyjro@googlemail.com",
+                "SubscriptionType": "EMAIL",
+              },
+            ],
+          },
+          {
+            "Notification": {
+              "ComparisonOperator": "GREATER_THAN",
+              "NotificationType": "ACTUAL",
+              "Threshold": 80,
+              "ThresholdType": "PERCENTAGE",
+            },
+            "Subscribers": [
+              {
+                "Address": "winseyjro@googlemail.com",
+                "SubscriptionType": "EMAIL",
+              },
+            ],
+          },
+          {
+            "Notification": {
+              "ComparisonOperator": "GREATER_THAN",
+              "NotificationType": "FORECASTED",
+              "Threshold": 100,
+              "ThresholdType": "PERCENTAGE",
+            },
+            "Subscribers": [
+              {
+                "Address": "winseyjro@googlemail.com",
+                "SubscriptionType": "EMAIL",
+              },
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::Budgets::Budget",
+    },
   },
   "Rules": {
     "CheckBootstrapVersion": {
@@ -458,10 +515,11 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "8df93a1d5279ec036973803276d26b0ecba3fb968e17ce75f61493f168d665a9.zip",
+          "S3Key": "41e9d38cb294eddfdee0d50648b8f9f7679e16ab8547b3caf87707d4d208cb38.zip",
         },
         "Environment": {
           "Variables": {
+            "ALLOWED_RECIPIENTS": "winseyjro@googlemail.com",
             "COURT_AVAILABILITY_TABLE": {
               "Fn::GetStackOutput": {
                 "OutputName": "PublishOutputRefDataTablesCourtAvailabilityDAB3816786AA140A",
@@ -482,6 +540,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
             "SES_CONFIGURATION_SET": {
               "Ref": "EmailSendingConfigurationSetE11EEBF4",
             },
+            "SITE_URL": "https://dev.courtping.net",
             "USER_PREFERENCES_TABLE": {
               "Fn::GetStackOutput": {
                 "OutputName": "PublishOutputRefDataTablesUserPreferencesE5A02176E1AE886F",
@@ -604,7 +663,6 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
               "Effect": "Allow",
               "Resource": [
                 "arn:aws:ses:eu-west-2:711801599713:identity/mail.dev.courtping.net",
-                "arn:aws:ses:eu-west-2:711801599713:identity/winseyjro@googlemail.com",
                 {
                   "Fn::Join": [
                     "",
@@ -686,7 +744,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "cc04294d59735a8055830f4c56cbb2b5ea141d099240669569b779359d2f4b02.zip",
+          "S3Key": "09dc39a2b7faaadd586e538ab7a61116902f374a5dc348fadf1b6232afaf6b8f.zip",
         },
         "Environment": {
           "Variables": {
@@ -1012,7 +1070,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "3181771a4a6aac81d7035cc8c9758986bb7c69c43d616887d1b9da10b0d1f454.zip",
+          "S3Key": "eb66711b83a27340c7b3b8740131ce3015082003bb9a4b27152ad760a6678c94.zip",
         },
         "Environment": {
           "Variables": {
@@ -1221,7 +1279,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "2e396451e6f29c53529f8d8b16b99f68777cdc8fc21ab6a51c30f2f42bbe4355.zip",
+          "S3Key": "9b4a5ac89dae47dfcd94ecc895a8e3392195aa908f991e34ee92e4e710d5859f.zip",
         },
         "Environment": {
           "Variables": {
@@ -1564,7 +1622,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "2cea38fe973d4903af53c1c4f86f8dbc005cee65c30c3662ca44a248a4f47e85.zip",
+          "S3Key": "942927ebcf5b2a8a1459cf4ef941ea1ae35383cc4fde11732eb8071a60ed3bfc.zip",
         },
         "Environment": {
           "Variables": {
@@ -2029,7 +2087,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "ae223a567967ac58e753a7ceb81b6a19297e37a901c6dc53cc069f57b336d0d5.zip",
+          "S3Key": "b812dac5a35799292bfcb0d3439e16da7d253366a045239259c154bc61f86e10.zip",
         },
         "Environment": {
           "Variables": {
@@ -2259,7 +2317,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "e8ad4968e06c99816f05eb7fe7329c3eeb14f4d50f7de4ddfe8526d9f8f63552.zip",
+          "S3Key": "91148bb68d93f4a6a8515fa2308248cc58a80c2a0ffd43e8f909477cc0d39d88.zip",
         },
         "Environment": {
           "Variables": {
@@ -2452,7 +2510,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "d4c3fb13860e91d7291314dcc69615864f3b708ef0a1f31fe5faac6c519753a4.zip",
+          "S3Key": "7290e4621b466e021709d419dda545eb405ac9548d155cf47008bb0d765aa679.zip",
         },
         "Environment": {
           "Variables": {
@@ -3687,6 +3745,15 @@ exports[`R8.4 stack template snapshots TennisDev-Stateful 1`] = `
     },
     "UserAuthUserPool8E40F092": {
       "DeletionPolicy": "Delete",
+      "DependsOn": [
+        "SendingDomainDmarc44EBED00",
+        "SendingDomainIdentityDkimDnsToken14BCC0232",
+        "SendingDomainIdentityDkimDnsToken2CA317E9E",
+        "SendingDomainIdentityDkimDnsToken3D2131C9F",
+        "SendingDomainIdentityMailFromMxRecord934E15A3",
+        "SendingDomainIdentityMailFromTxtRecord234B7E7B",
+        "SendingDomainIdentity93CB5B91",
+      ],
       "Properties": {
         "AccountRecoverySetting": {
           "RecoveryMechanisms": [
@@ -3704,10 +3771,12 @@ exports[`R8.4 stack template snapshots TennisDev-Stateful 1`] = `
         ],
         "DeletionProtection": "INACTIVE",
         "EmailConfiguration": {
-          "EmailSendingAccount": "COGNITO_DEFAULT",
+          "EmailSendingAccount": "DEVELOPER",
+          "From": "CourtPing <no-reply@mail.dev.courtping.net>",
+          "SourceArn": "arn:aws:ses:eu-west-2:711801599713:identity/mail.dev.courtping.net",
         },
-        "EmailVerificationMessage": "The verification code to your new account is {####}",
-        "EmailVerificationSubject": "Verify your new account",
+        "EmailVerificationMessage": "Your CourtPing verification code is {####}. Enter it in CourtPing to continue. If you didn't ask for this code, you can ignore this email.",
+        "EmailVerificationSubject": "Your CourtPing verification code",
         "EnabledMfas": [
           "SOFTWARE_TOKEN_MFA",
         ],
@@ -3748,8 +3817,8 @@ exports[`R8.4 stack template snapshots TennisDev-Stateful 1`] = `
         },
         "VerificationMessageTemplate": {
           "DefaultEmailOption": "CONFIRM_WITH_CODE",
-          "EmailMessage": "The verification code to your new account is {####}",
-          "EmailSubject": "Verify your new account",
+          "EmailMessage": "Your CourtPing verification code is {####}. Enter it in CourtPing to continue. If you didn't ask for this code, you can ignore this email.",
+          "EmailSubject": "Your CourtPing verification code",
           "SmsMessage": "The verification code to your new account is {####}",
         },
       },
@@ -4188,7 +4257,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "8df93a1d5279ec036973803276d26b0ecba3fb968e17ce75f61493f168d665a9.zip",
+          "S3Key": "41e9d38cb294eddfdee0d50648b8f9f7679e16ab8547b3caf87707d4d208cb38.zip",
         },
         "Environment": {
           "Variables": {
@@ -4212,6 +4281,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
             "SES_CONFIGURATION_SET": {
               "Ref": "EmailSendingConfigurationSetE11EEBF4",
             },
+            "SITE_URL": "https://courtping.net",
             "USER_PREFERENCES_TABLE": {
               "Fn::GetStackOutput": {
                 "OutputName": "PublishOutputRefDataTablesUserPreferencesE5A02176E1AE886F",
@@ -4415,7 +4485,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "cc04294d59735a8055830f4c56cbb2b5ea141d099240669569b779359d2f4b02.zip",
+          "S3Key": "09dc39a2b7faaadd586e538ab7a61116902f374a5dc348fadf1b6232afaf6b8f.zip",
         },
         "Environment": {
           "Variables": {
@@ -4741,7 +4811,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "3181771a4a6aac81d7035cc8c9758986bb7c69c43d616887d1b9da10b0d1f454.zip",
+          "S3Key": "eb66711b83a27340c7b3b8740131ce3015082003bb9a4b27152ad760a6678c94.zip",
         },
         "Environment": {
           "Variables": {
@@ -4950,7 +5020,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "2e396451e6f29c53529f8d8b16b99f68777cdc8fc21ab6a51c30f2f42bbe4355.zip",
+          "S3Key": "9b4a5ac89dae47dfcd94ecc895a8e3392195aa908f991e34ee92e4e710d5859f.zip",
         },
         "Environment": {
           "Variables": {
@@ -5293,7 +5363,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "2cea38fe973d4903af53c1c4f86f8dbc005cee65c30c3662ca44a248a4f47e85.zip",
+          "S3Key": "942927ebcf5b2a8a1459cf4ef941ea1ae35383cc4fde11732eb8071a60ed3bfc.zip",
         },
         "Environment": {
           "Variables": {
@@ -5757,7 +5827,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "ae223a567967ac58e753a7ceb81b6a19297e37a901c6dc53cc069f57b336d0d5.zip",
+          "S3Key": "b812dac5a35799292bfcb0d3439e16da7d253366a045239259c154bc61f86e10.zip",
         },
         "Environment": {
           "Variables": {
@@ -5987,7 +6057,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "e8ad4968e06c99816f05eb7fe7329c3eeb14f4d50f7de4ddfe8526d9f8f63552.zip",
+          "S3Key": "91148bb68d93f4a6a8515fa2308248cc58a80c2a0ffd43e8f909477cc0d39d88.zip",
         },
         "Environment": {
           "Variables": {
@@ -6180,7 +6250,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "d4c3fb13860e91d7291314dcc69615864f3b708ef0a1f31fe5faac6c519753a4.zip",
+          "S3Key": "7290e4621b466e021709d419dda545eb405ac9548d155cf47008bb0d765aa679.zip",
         },
         "Environment": {
           "Variables": {
@@ -7472,6 +7542,15 @@ exports[`R8.4 stack template snapshots TennisProd-Stateful 1`] = `
     },
     "UserAuthUserPool8E40F092": {
       "DeletionPolicy": "Retain",
+      "DependsOn": [
+        "SendingDomainDmarc44EBED00",
+        "SendingDomainIdentityDkimDnsToken14BCC0232",
+        "SendingDomainIdentityDkimDnsToken2CA317E9E",
+        "SendingDomainIdentityDkimDnsToken3D2131C9F",
+        "SendingDomainIdentityMailFromMxRecord934E15A3",
+        "SendingDomainIdentityMailFromTxtRecord234B7E7B",
+        "SendingDomainIdentity93CB5B91",
+      ],
       "Properties": {
         "AccountRecoverySetting": {
           "RecoveryMechanisms": [
@@ -7489,10 +7568,12 @@ exports[`R8.4 stack template snapshots TennisProd-Stateful 1`] = `
         ],
         "DeletionProtection": "ACTIVE",
         "EmailConfiguration": {
-          "EmailSendingAccount": "COGNITO_DEFAULT",
+          "EmailSendingAccount": "DEVELOPER",
+          "From": "CourtPing <no-reply@mail.courtping.net>",
+          "SourceArn": "arn:aws:ses:eu-west-2:711801599713:identity/mail.courtping.net",
         },
-        "EmailVerificationMessage": "The verification code to your new account is {####}",
-        "EmailVerificationSubject": "Verify your new account",
+        "EmailVerificationMessage": "Your CourtPing verification code is {####}. Enter it in CourtPing to continue. If you didn't ask for this code, you can ignore this email.",
+        "EmailVerificationSubject": "Your CourtPing verification code",
         "EnabledMfas": [
           "SOFTWARE_TOKEN_MFA",
         ],
@@ -7533,8 +7614,8 @@ exports[`R8.4 stack template snapshots TennisProd-Stateful 1`] = `
         },
         "VerificationMessageTemplate": {
           "DefaultEmailOption": "CONFIRM_WITH_CODE",
-          "EmailMessage": "The verification code to your new account is {####}",
-          "EmailSubject": "Verify your new account",
+          "EmailMessage": "Your CourtPing verification code is {####}. Enter it in CourtPing to continue. If you didn't ask for this code, you can ignore this email.",
+          "EmailSubject": "Your CourtPing verification code",
           "SmsMessage": "The verification code to your new account is {####}",
         },
       },

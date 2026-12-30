@@ -13,9 +13,12 @@
 > UserPreferences stream (§4, API and Keeping subscriptions in sync; §5). It set the row cap (§8 Q1).
 > S06 (`06-matching-and-notification`), deployed to dev on 2026-12-28, wired AP-04 to the stream handler and AP-05
 > to AP-08 to the new notifier, with their IAM grants, added a 30 s batching window to the CourtAvailability stream
-> mapping, and kept set equality for "already emailed" (§4, Matching and Notifying; §5; §8 Q7). Goes with
+> mapping, and kept set equality for "already emailed" (§4, Matching and Notifying; §5; §8 Q7).
+> S13 (`13-auth-email-from-domain`), deployed to dev on 2026-12-30, made the notifier a second reader of AP-11 (its
+> daily cap of 20 emails), made it write `failed` NotificationHistory items for permanent SES rejections (AP-08), and
+> added the dev recipient guard after AP-05 (§3.4, §4 Notifying). No table, key or access pattern was added. Goes with
 > [`component-architecture.drawio`](./component-architecture.drawio).
-> **Last updated:** December 2026 (S06)
+> **Last updated:** December 2026 (S13)
 
 This document describes the four DynamoDB tables, every query the system runs against them, and why each one has its
 shape. If code and this document disagree, one of them is wrong: fix it, don't work around it.
@@ -136,9 +139,9 @@ not for cost. The busiest pattern is a few per second at peak, so every table us
 | 5 | AP-03 | Mark a slot unavailable | worker λ | `UpdateItem` → CourtAvailability | ~300 *(guess)* | 1 × 0.3 KB | n/a | Lambda IAM role |
 | 6 | AP-05 | Get one user's preferences (engine) | notifier λ | `GetItem` → UserPreferences | ~100 | 1 × 0.5 KB | Eventual | Lambda IAM role |
 | 7 | AP-07 | Get a user's most recent notification | notifier λ | `Query` → NotificationHistory | ~100 | 1 × 0.6 KB | Eventual | Lambda IAM role |
-| 8 | AP-08 | Record a sent notification | notifier λ | `PutItem` → NotificationHistory | ~100 | 1 × 0.6 KB | n/a | Lambda IAM role |
+| 8 | AP-08 | Record a sent (or, since S13, a permanently rejected) notification | notifier λ | `PutItem` → NotificationHistory | ~100 | 1 × 0.6 KB | n/a | Lambda IAM role |
 | 9 | AP-09 | Get my preferences | get-preferences λ | `GetItem` → UserPreferences | ~10 | 1 × 0.5 KB | Eventual | JWT `sub` = `userId` |
-| 10 | AP-11 | List my notifications, newest first | list-notifications λ | `Query` → NotificationHistory | ~10 | ≤ 20 × 0.6 KB per page | Eventual | JWT `sub` = `userId` |
+| 10 | AP-11 | List my notifications, newest first | list-notifications λ; notifier λ for the daily cap (S13) | `Query` → NotificationHistory | ~10 from the API, plus up to ~100 from the notifier | ≤ 20 × 0.6 KB per page | Eventual | JWT `sub` = `userId` (API); Lambda IAM role (notifier) |
 | 11 | AP-10 | Save my preferences | put-preferences λ | `UpdateItem` → UserPreferences | ~5 | 1 × 0.5 KB | n/a | JWT `sub` = `userId` |
 | 12 | AP-12 | List a user's subscription rows | subscription-sync λ | `Query` → GSI `SubscriptionsByUser` | ~5 | ≤ row cap × keys only | Eventual (GSI) | Lambda IAM role |
 | 13 | AP-13 | Add or remove subscription rows | subscription-sync λ | `BatchWriteItem` → CourtSubscription | ~5 calls | ≤ 25 per batch | n/a | Lambda IAM role |
@@ -284,8 +287,9 @@ A partition holds one court-day: about 15–30 items, about 9 KB at most. One Qu
 
 ### 3.4 NotificationHistory
 
-A per-user log of sent emails. It has two real read patterns: the user's history page (AP-11), and the notifier's
-"did I already send this exact set?" check (AP-07). Without a read pattern, a notification table wouldn't be worth its write cost.
+A per-user log of sent emails, and since S13 of emails SES refused for good. It has two real read patterns: the
+user's history page (AP-11), and the notifier's "did I already send this exact set?" check (AP-07). Since S13 the
+notifier also reads AP-11 for its daily cap. Without a read pattern, a notification table wouldn't be worth its write cost.
 
 | | |
 |---|---|
@@ -296,7 +300,7 @@ A per-user log of sent emails. It has two real read patterns: the user's history
 | TTL | `ttl` = ⌊`sentAt` in epoch seconds⌋ + 90 days |
 | PITR | off. It's a 90-day log that expires anyway (§8 Q3). |
 | Removal policy | `RETAIN` |
-| Read by | list-notifications λ (AP-11), notifier λ (AP-07) |
+| Read by | list-notifications λ (AP-11), notifier λ (AP-07, and AP-11 since S13) |
 | Written by | notifier λ only (AP-08) |
 
 | Attribute | Type | Bytes | Source | Notes |
@@ -305,8 +309,8 @@ A per-user log of sent emails. It has two real read patterns: the user's history
 | `sentAt` | S | 24 | code | |
 | `slotIds` | L of S | 350 | guess | Sorted `{courtId}#{date}#{startTime}` values, about 10 per email. Replaces `lastNotifiedSlots` on the user record. |
 | `slotCount` | N | 2 | code | |
-| `deliveryStatus` | S | 6 | code | `sent` \| `failed` \| `bounced` |
-| `sesMessageId` | S | 60 | code | |
+| `deliveryStatus` | S | 6 | code | `sent` \| `failed` \| `bounced`. The notifier writes `sent`, and since S13 `failed` for a permanent SES rejection (AP-08); nothing writes `bounced` yet. |
+| `sesMessageId` | S | 60 | code | Absent on a `failed` item |
 | `ttl` | N | 8 | code | |
 | **Total** | | **~0.6 KB** with attribute names | | |
 
@@ -524,8 +528,9 @@ sequenceDiagram
 
 ### Notifying: notifier λ
 
-For each `{ userId }` message, the notifier runs AP-05, then AP-06 for each of the user's courts, then AP-07. It sends
-an email only if the set of matching slots differs from the last email, and then runs AP-08. The notifier treats the
+For each `{ userId }` message, the notifier runs AP-05, then AP-06 for each of the user's courts, then AP-07, and
+since S13 AP-11 for the daily cap. It sends an email only if the set of matching slots differs from the last email
+and the user is under the cap, and then runs AP-08. The notifier treats the
 user's **current preferences** as the truth. If a subscription row is stale (see AP-12), the user gets queued but no
 slots match, so no email goes out.
 
@@ -536,17 +541,25 @@ so a second message for the same user sees the first one's AP-08 write. It parse
 
 | Outcome | Log line | Reads and writes |
 |---|---|---|
-| Sent | `user notified` (info): `userId`, `slotCount`, `sesMessageId` | AP-05, AP-06, AP-07, SES, AP-08 |
+| Sent | `user notified` (info): `userId`, `slotCount`, `sesMessageId` | AP-05, AP-06, AP-07, AP-11 (since S13), SES, AP-08 |
 | No item | `notification skipped`, reason `no-preferences` | AP-05 |
 | Paused | `notification skipped`, reason `inactive` | AP-05 |
 | Nothing matches | `notification skipped`, reason `no-matching-slots` | AP-05, AP-06 |
 | Same set as the last email | `notification skipped`, reason `already-notified`, with `slotCount` | AP-05, AP-06, AP-07 |
-| Any error | `notification failed` (error): SQS `messageId`, `userId` once parsed, the error's name and message | the record fails |
+| Dev address not on the allow-list (S13) | `notification skipped`, reason `recipient-not-allowed`, `slotCount` 0 | AP-05 |
+| 20 `sent` in the last 24 hours (S13) | `notification skipped`, reason `daily-cap`, with `slotCount` | AP-05, AP-06, AP-07, AP-11 |
+| SES refused the email for good (S13) | `notification rejected` (warn): `userId`, `slotCount`, the redacted `error`; the record succeeds | AP-05, AP-06, AP-07, AP-11, SES, AP-08 (`failed`) |
+| Any other error | `notification failed` (error): SQS `messageId`, `userId` once parsed, the error's name and message | the record fails |
 
 A failed record comes back after the queue's 180 s visibility timeout, and after its 5th receive SQS moves it to the
 user-notification DLQ. No log line holds an email address, a name or a message body. The notifier's role allows
 `dynamodb:GetItem` on UserPreferences, `dynamodb:Query` on CourtAvailability, and `dynamodb:Query` and
 `dynamodb:PutItem` on NotificationHistory, and nothing else on any table, so it can't write preferences or slots.
+S13's AP-11 read is a `Query`, so it needed no new action.
+
+The dev recipient guard (S13) runs straight after AP-05: when the notifier has an `ALLOWED_RECIPIENTS` list (dev only)
+and the preferences' email, in lower case, isn't on it, the notifier skips with `recipient-not-allowed` before any
+slot read, so a blocked user costs one read.
 
 #### AP-05 Get one user's preferences
 
@@ -619,6 +632,15 @@ skip on 2026-12-28 (S06 task 15.9): repeating the controlled reopening from AP-0
 `notification skipped` with reason `already-notified` and `slotCount` 1 at 22:00:15.806Z, no second email went out,
 and NotificationHistory still held one item.
 
+Since S13 a latest notification with `deliveryStatus` `failed` counts the same way: an address SES refused isn't
+tried again until its matching set changes.
+
+**The daily cap (S13).** Straight after AP-07 passes, and only then, the notifier reads AP-11 (below) with a page limit
+of 20 (`DAILY_EMAIL_CAP`). If all 20 items are `sent` with `sentAt` inside the last 24 hours, it skips with
+`daily-cap`, records nothing and sends nothing; the user gets the next set once the window allows. Users skipped
+earlier cost no extra read. Only `sent` counts, so a `failed` item among the newest 20 lets a send through, and the
+worst case is 39 emails in 24 hours (19 sent, a rejection, then 20 more; S13 D13).
+
 #### AP-08 Record a sent notification
 
 ```
@@ -641,8 +663,17 @@ within the SES sandbox's 1 email a second, and then `SesEmailSender` (SESv2 `Sen
   of skipping.
 - **A false result** logs `notification not recorded` at warn level with the user ID and the SES message ID, and the
   record still succeeds, because the email has gone (S06 R6.9).
-- **`deliveryStatus`** is always `sent` today. Bounces and complaints go from the configuration set to the ops topic
-  (INFRASTRUCTURE.md §6.5), not back to this table, so nothing writes `failed` or `bounced` yet.
+- **`deliveryStatus`** was always `sent` until S13. Bounces and complaints go from the configuration set to the ops
+  topic (INFRASTRUCTURE.md §6.5), not back to this table, so nothing writes `bounced` yet.
+- **A `failed` item (S13 D12)** is written when SES refuses the email for good: the SDK error is named
+  `MessageRejected`, which the SES adapter turns into `PermanentEmailRejection`. The item has `sentAt` from the clock,
+  the matched slot IDs, `deliveryStatus` `failed` and no `sesMessageId`, through the same `PutItem` and condition. The
+  notifier logs `notification rejected` and the SQS record succeeds, so the email isn't retried; AP-07 then skips the
+  same set. If this write throws, the record fails and SQS retries it, so the email is attempted again. Every other
+  send error (throttling, a paused or suspended account, access denied) still writes nothing and fails the record, as
+  above. An address on the account's suppression list isn't refused: SES accepts the email and reports a bounce, so
+  the item is `sent`. `GET /me/notifications` returns `failed` items with their `deliveryStatus`. No `failed` item has
+  been written in dev yet.
 
 The S06 dev deploy wrote one item on 2026-12-28 (S06 task 15.8). After the sandbox-recipient grant was deployed, the
 message's first receive failed with `AccessDenied`, because the IAM change hadn't propagated yet, and wrote no item.
@@ -662,9 +693,18 @@ sequenceDiagram
     alt same slotIds as last time
         Note over N: skip, "notification skipped" already-notified
     else slots changed
+        N->>NH: Query userId, newest first, Limit 20 (AP-11, S13 daily cap)
+        NH-->>N: up to 20 notifications
+        opt all 20 sent within 24 hours
+            Note over N: skip, "notification skipped" daily-cap, stop
+        end
         Note over N: wait until ≥ 1,000 ms after the previous send started
         N->>SES: SendEmail
-        alt rejected
+        alt MessageRejected (S13)
+            SES-->>N: permanent rejection
+            N->>NH: PutItem { ..., deliveryStatus failed, no sesMessageId } (AP-08)
+            Note over N: "notification rejected", record succeeds
+        else any other error
             SES-->>N: error → no AP-08, record fails, SQS retries
         else accepted
             SES-->>N: MessageId
@@ -804,6 +844,10 @@ Query  NotificationHistory
 ```
 The API returns `LastEvaluatedKey` as an opaque cursor. The 90-day TTL keeps the partition small, but the query is
 paged anyway, so a heavy user can't produce an unbounded response.
+
+**Second reader: the notifier (S13).** The notifier runs the same `DynamoNotificationRepository.listFor` with
+`{ limit: 20 }` and no cursor, for the daily cap (AP-07 above). It reads only the first page. The notifier's role
+already had `dynamodb:Query` on the table for AP-07, so no permission changed.
 
 The cursor is base64url of the JSON of the table's primary key, `{"userId":"<uuid>","sentAt":"<ISO 8601>"}`, which
 is exactly `LastEvaluatedKey`. Before passing it back as `ExclusiveStartKey`, the repository checks that it decodes to

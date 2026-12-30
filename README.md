@@ -43,8 +43,12 @@ The repository is being rebuilt to a new design, one Kiro spec at a time
   subscription, and `TennisDev-Edge` (us-east-1) the site's certificate and web ACL (see
   [Bootstrap and deploy](#bootstrap-and-deploy-user-run)). Since S10 the site is the CourtPing app (`frontend/`): a
   prerendered landing page at `/` and the signed-in app (sign-up, sign-in, setup, Home, Alerts, History, Account),
-  which calls the HTTP API, including the new `GET /courts` route (see [Frontend](#frontend)). The other features
-  move across in later specs. See [Workspaces](#workspaces).
+  which calls the HTTP API, including the new `GET /courts` route (see [Frontend](#frontend)). Since S13 the user
+  pool's codes come from `CourtPing <no-reply@mail.dev.courtping.net>` through SES, alert emails from
+  `CourtPing <alerts@mail.dev.courtping.net>` with a "Change or pause these alerts" link, the account's SES is out of
+  the sandbox, the notifier caps each user at 20 alerts a day and in dev emails only an allow-list, and
+  `TennisAccount` holds a $6 monthly budget alert (see [Notifications](#notifications-dev-user-run)). The other
+  features move across in later specs. See [Workspaces](#workspaces).
 
 The target design is the [component diagram](./docs/architecture/component-architecture.drawio) together with
 [docs/architecture/](./docs/architecture/). The root `SPEC.md` and `ARCHITECTURE.md` are out of date and describe the
@@ -113,7 +117,8 @@ tennis_app/
 │   └── lib/
 │       ├── app.ts           # buildApp: stacks, tags, aspects, cdk-nag
 │       ├── config.ts        # stages: prod and dev, account 711801599713, eu-west-2; sender address, SES
-│       │                    #   identity, ops address, sandbox recipients
+│       │                    #   identity, ops address, sandbox recipients, auth sender, dev allow-list;
+│       │                    #   BUDGET_ALERT_EMAIL
 │       ├── stacks/          # StatefulStack, AppStack, AccountStack
 │       ├── constructs/
 │       │   ├── TennisFunction.ts      # shared Lambda defaults
@@ -123,8 +128,9 @@ tennis_app/
 │       │   ├── PreferencesApi.ts      # HTTP API, JWT authorizer, the three API functions (AppStack)
 │       │   ├── Monitoring.ts          # ops topic and its email subscription (AppStack)
 │       │   ├── EmailSending.ts        # SES configuration set, bounces and complaints to the ops topic, the send grant (AppStack)
-│       │   └── NotificationEngine.ts  # schedule, orchestrator, queues, worker, stream handler, subscription sync,
-│       │                              #   user-notification queue, notifier (AppStack)
+│       │   ├── NotificationEngine.ts  # schedule, orchestrator, queues, worker, stream handler, subscription sync,
+│       │   │                          #   user-notification queue, notifier (AppStack)
+│       │   └── CostGuardrails.ts      # $6 monthly budget with three email alerts (AccountStack, S13)
 │       └── aspects/RequireRetention.ts   # fails synth on unretained logs or prod tables
 ├── legacy/
 │   ├── infrastructure/      # live CDK app (TennisNotifierStack)
@@ -248,7 +254,7 @@ worker, 12 tests). `verify` never runs them.
 - `smoke.spec.ts` runs in three projects: iPhone 15 (WebKit), Pixel 8 and Desktop Chrome (Chromium). Each signs in,
   completes setup, reloads, pauses and resumes, opens History and signs out, with axe on every screen and a check for
   any CSP violation. It then forces a token refresh and checks that the refresh token changed and the next API
-  request answered 200. It leaves its user paused, so dev's SES sandbox never tries to email it.
+  request answered 200. It leaves its user paused, so the notifier never tries to email it.
 - `search.spec.ts` runs in Desktop Chrome only: status codes for `/`, `/home` and `/no-such-page`, the 301s for
   `/home/` and `/Home`, the `<h1>` in `/`'s HTML without JavaScript, and dev's `robots.txt`.
 
@@ -293,8 +299,10 @@ or NotificationHistory item is left, are under task 20.4 in [the S10 tasks](./.k
 ### Bootstrap and deploy (user-run)
 
 These commands use the `tennis` profile, so the project owner runs them. Run `npm run verify` first and only continue
-if it passes. Run the `cdk` commands from `infrastructure/` (not from `infrastructure/cdk.out/`), so they use the
-pinned CDK CLI and the app's `cdk.json`.
+if it passes. Run the `cdk` commands, `cdk diff` included, from `infrastructure/` (not from `infrastructure/cdk.out/`
+or the repo root, where the CLI stops with "--app is required"), so they use the pinned CDK CLI and the app's
+`cdk.json`. Add `--no-cli-pager` to `aws` commands (or `export AWS_PAGER=""` once per shell), so their output prints
+straight to the terminal instead of opening a pager.
 
 ```bash
 cd infrastructure
@@ -307,12 +315,19 @@ aws-vault exec tennis -- npx cdk bootstrap aws://711801599713/us-east-1 --termin
 
 # Deploy the dev stacks
 aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-Edge TennisDev-App
+
+# The account-wide budget (first deployed in S13)
+aws-vault exec tennis -- npx cdk diff TennisAccount
+aws-vault exec tennis -- npx cdk deploy TennisAccount
 ```
 
 Don't add `--bootstrap-customer-key` to either bootstrap command: it creates a KMS key at about $1 a month.
 `TennisDev-Edge` is in us-east-1 because CloudFront needs the site's ACM certificate and web ACL there; every other
 stack is in eu-west-2. The dev site is `https://dev.courtping.net`. The prod stacks (`TennisProd-Stateful`,
-`TennisProd-Edge`, `TennisProd-App`) and `TennisAccount` are not deployed yet.
+`TennisProd-Edge`, `TennisProd-App`) are not deployed yet. `TennisAccount` (eu-west-2) holds the $6 monthly budget,
+which emails `BUDGET_ALERT_EMAIL` at 50% and 80% of actual spend and 100% of forecast spend. Expect all three alerts
+every December: the `courtping.net` renewal ($17 plus VAT) is over the budget on its own
+([INFRASTRUCTURE.md §6.8](./docs/architecture/INFRASTRUCTURE.md#68-costguardrails-accountstack)).
 
 #### Check the CloudFront Free plan
 
@@ -522,24 +537,29 @@ The notification path in dev:
    CourtSubscription rows for each slot's court, day and start hour, and sends one message per subscribed user to
    `UserNotificationQueue`. It logs `subscribers queued` with `slotsOpened`, `keysQueried` and `usersQueued`.
 3. The notifier reads the user's preferences and every open slot that matches them in the next 7 days. It skips the
-   user (`notification skipped`) if they have no preferences, are paused, have no matching slot, or their last email
-   listed exactly the same slots (`already-notified`). Otherwise it sends one email through SES (each notifier instance
-   starts its sends at least a second apart) and records it in NotificationHistory (`user notified` with the `sesMessageId`).
-4. A message that fails is received again after 180 s and moves to `UserNotificationDlq` after 5 receives
-   (`notification failed` each time). Bounces and complaints go to the ops topic, which emails dev's `opsEmail`.
+   user (`notification skipped`) if they have no preferences, are paused, aren't on dev's allow-list
+   (`recipient-not-allowed`), have no matching slot, their last email listed exactly the same slots
+   (`already-notified`), or they already had 20 emails in the last 24 hours (`daily-cap`). Otherwise it sends one
+   email through SES (each notifier instance starts its sends at least a second apart) and records it in
+   NotificationHistory (`user notified` with the `sesMessageId`).
+4. If SES refuses the email for good (`MessageRejected`), the notifier records a `failed` item, logs
+   `notification rejected` and doesn't retry. Any other failure is received again after 180 s and moves to
+   `UserNotificationDlq` after 5 receives (`notification failed` each time). Bounces and complaints go to the ops
+   topic, which emails dev's `opsEmail`.
 
-Dev's emails come from `alerts@mail.dev.courtping.net` and may land in the spam folder. The SES account is in the
-sandbox, so it delivers only to verified addresses, and the notifier's IAM grant names each address in dev's
-`sandboxRecipients` (`infrastructure/lib/config.ts`). A test user must use one of those addresses. To add one,
-verify it in SES, add it to `sandboxRecipients`, run `npm run verify` and redeploy `TennisDev-App` (S06 D41); until
-then every send to it fails with `AccessDeniedException` and ends in `UserNotificationDlq`. Right after that deploy
-the first send can still be refused while IAM catches up; SQS retries it 180 s later.
+Dev's alerts come from `CourtPing <alerts@mail.dev.courtping.net>` and may land in the spam folder. They end with a
+"Change or pause these alerts" link to `https://dev.courtping.net/alerts`. The account's SES has been out of the
+sandbox since S13 (2026-12-30), but dev's notifier still emails only the addresses in dev's `allowedRecipients`
+(`infrastructure/lib/config.ts`, passed as `ALLOWED_RECIPIENTS`). A test user must use one of those addresses to get
+alerts. To add one, add it in lower case to `allowedRecipients`, run `npm run verify` and redeploy `TennisDev-App`.
+Sign-up and password codes come from `CourtPing <no-reply@mail.dev.courtping.net>` and reach any address, because
+Cognito sends them, not the notifier.
 
 #### See a dev email and its history item
 
 This uses a controlled reopening: you mark one stored open slot closed, and the next run writes it back open, which
 sends a real email without waiting for Better to free a slot. Run it in the same shell as
-[Get a dev ID token](#get-a-dev-id-token), with `EMAIL` set to an address in `sandboxRecipients` and a confirmed user
+[Get a dev ID token](#get-a-dev-id-token), with `EMAIL` set to an address in `allowedRecipients` and a confirmed user
 whose `email_verified` is true. Avoid the minutes around a scheduled run, as for the trigger.
 
 Look up the two tables and the user's `sub`:
@@ -588,7 +608,7 @@ NOTIFIER_LOGS=$(aws-vault exec tennis -- aws cloudformation describe-stack-resou
   --query 'StackResources[0].PhysicalResourceId' --output text)
 aws-vault exec tennis -- aws logs filter-log-events --log-group-name "$NOTIFIER_LOGS" --region eu-west-2 \
   --start-time $(( ($(date +%s) - 600) * 1000 )) \
-  --filter-pattern '{ $.message = "user notified" || $.message = "notification skipped" || $.message = "notification failed" }' \
+  --filter-pattern '{ $.message = "user notified" || $.message = "notification skipped" || $.message = "notification rejected" || $.message = "notification failed" }' \
   --query 'events[].message' --output text
 ```
 
@@ -782,10 +802,10 @@ users. It breaks the £5 budget under abuse, though: sign-up is open, so anyone 
 the stage throttle (2 requests a second, burst 10) costs about $21 a month in API and X-Ray charges. A script that
 alternates its saves between two preference sets also makes the sync rewrite up to about 100 subscription rows a save
 (`MAX_SUBSCRIPTION_ROWS` caps a body at 50), bounded only by the PUT throttle. The user accepted this risk for now,
-with S08's budget alert as the backstop.
+with the budget alert (planned for S08, built in S13) as the backstop.
 
 S06's notification path adds about $0.10–$0.75 a month at 10 dev users. SES costs $0.10 per 1,000 emails (about
-900 a month; the sandbox caps dev at 200 a day). The notifier's event source mapping long-polls
+900 a month; until S13's production access the sandbox capped dev at 200 a day). The notifier's event source mapping long-polls
 `UserNotificationQueue` even when idle, about 260,000 to 650,000 requests a month, which with the other queues may
 use up the account's 1 million free SQS requests. Lambda, DynamoDB, SNS, CloudWatch Logs and X-Ray stay inside the
 free tiers. The `courtping.net` hosted zone ($0.50 a month) and the domain's yearly registration started when the
@@ -794,10 +814,19 @@ domain was registered, not with S06.
 **£5 flag (S06): open sign-up exceeds £5.** A scripted user can subscribe to 50 court-hours and be queued on almost
 every opening. In the sandbox, sends to unverified addresses fail and are retried 5 times into the DLQ; at the
 notifier's limit (`maxConcurrency` 2, sends a second apart) that is about $45–$65 a month in DynamoDB, Lambda, X-Ray
-and SQS charges. After SES production access (S11), sends succeed and the SES quota is the bound: about $150 a month
-in SES alone. Both apply only under attack or abuse. The user accepted this for S06 as is, with S08's budget alert
-as the backstop and two controls for S11 to add before production access: a per-user daily email cap, and recording
-a permanent SES rejection as a failed notification instead of retrying it. See
+and SQS charges. After SES production access, sends succeed and the SES quota is the bound: about $150 a month
+in SES alone. Both apply only under attack or abuse. The user accepted this for S06 as is, with the budget alert
+as the backstop and two controls to add before production access: a per-user daily email cap, and recording
+a permanent SES rejection as a failed notification instead of retrying it.
+
+**£5 flag, revised in S13.** S13 built both controls and the $6 budget alert, then the account got SES production
+access (50,000 emails a day). The cap limits each account to 20 alerts a day (39 at worst, when a rejection is among
+the newest 20), and a rejected address costs one attempt instead of five, which removes the $45–$65 sandbox figure.
+The number of accounts is still bounded only by sign-ups, and a script can make Cognito send codes to addresses it
+doesn't own, so the worst case stays about $150 a month at the granted quota. Normal use adds about $0.01 a month.
+The budget alert and SES's own enforcement (it pauses sending when bounce or complaint rates get too high) are the
+backstops. December 2026 cost $21.29 to the 30th, almost all of it the one-off `courtping.net` registration ($17) and
+its VAT; running costs were about $0.75. See
 [INFRASTRUCTURE.md §11](./docs/architecture/INFRASTRUCTURE.md#11-cost-summary).
 
 ## Known Issues & Solutions

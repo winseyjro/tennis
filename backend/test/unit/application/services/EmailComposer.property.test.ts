@@ -262,7 +262,7 @@ describe("Feature: 03-domain-model, Property 17: Composed emails list every slot
       fc.property(caseArb, (c: Case) => {
         const slots: CourtSlot[] = slotsOf(c.slots, urlOf);
         const callerCopy: CourtSlot[] = [...slots];
-        const email: OutgoingEmail = new EmailComposer(catalogueOf(c.displayNames)).compose(
+        const email: OutgoingEmail = new EmailComposer(catalogueOf(c.displayNames), "https://dev.courtping.net").compose(
           recipientOf(c.userId, c.email, c.name),
           slots,
         );
@@ -296,7 +296,7 @@ describe("Feature: 03-domain-model, Property 17: Composed emails list every slot
   it("adds no raw <, >, \" or ' to the HTML from inputs, and every & starts an entity", async () => {
     await fc.assert(
       fc.property(caseArb, (c: Case) => {
-        const hostile: string = new EmailComposer(catalogueOf(c.displayNames)).compose(
+        const hostile: string = new EmailComposer(catalogueOf(c.displayNames), "https://dev.courtping.net").compose(
           recipientOf(c.userId, c.email, c.name),
           slotsOf(c.slots, urlOf),
         ).html;
@@ -304,7 +304,7 @@ describe("Feature: 03-domain-model, Property 17: Composed emails list every slot
         const benignNames: Map<string, string> = new Map<string, string>(
           [...c.displayNames.keys()].map((id: string): [string, string] => [id, "Court"]),
         );
-        const benign: string = new EmailComposer(catalogueOf(benignNames)).compose(
+        const benign: string = new EmailComposer(catalogueOf(benignNames), "https://dev.courtping.net").compose(
           recipientOf(c.userId, c.email, c.name === undefined ? undefined : "Pat"),
           slotsOf(c.slots, (_: SlotLiteral, index: number) => benignUrlOf(index)),
         ).html;

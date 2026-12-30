@@ -64,6 +64,11 @@ export class StatefulStack extends Stack {
 
     // Construct ID "SendingDomain" is part of the identity's and records' logical IDs; renaming it replaces the
     // identity and its DKIM tokens (S06 D36).
-    new SendingDomain(this, "SendingDomain", { config });
+    const sendingDomain = new SendingDomain(this, "SendingDomain", { config });
+
+    // The pool names the identity in its SourceArn only as a string, so CloudFormation wouldn't order them; a fresh
+    // stage must create the identity first (S13 D7, R1.5). Only the pool needs it: the SPA client already depends on
+    // the pool through its UserPoolId reference.
+    userAuth.userPool.node.addDependency(sendingDomain);
   }
 }
