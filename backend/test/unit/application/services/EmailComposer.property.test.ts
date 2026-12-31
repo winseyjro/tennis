@@ -144,7 +144,12 @@ function benignUrlOf(index: number): string {
 }
 
 function court(id: string, displayName: string): Court {
-  return { id: CourtId.of(id), displayName, venue: { system: "better", venueSlug: "test-venue", activitySlug: id } };
+  return {
+    id: CourtId.of(id),
+    displayName,
+    venue: { system: "better", venueSlug: "test-venue", activitySlug: id },
+    daysAhead: 6,
+  };
 }
 
 function catalogueOf(displayNames: ReadonlyMap<string, string>): CourtCatalogue {

@@ -347,7 +347,20 @@ function courtsSchema(name: CourtsSchemaName): SafeParser {
 
 // Highbury's Better page with the date left as a placeholder (design "Courts route").
 const VALID_TEMPLATE = "https://bookings.better.org.uk/location/islington-tennis-centre/highbury-tennis/{date}/by-time";
-const VALID_COURT = { id: "highbury-tennis", name: "Highbury Fields Tennis", bookingUrlTemplate: VALID_TEMPLATE };
+const VALID_COURT = {
+  id: "highbury-tennis",
+  name: "Highbury Fields Tennis",
+  providerName: "Better",
+  bookingUrlTemplate: VALID_TEMPLATE,
+};
+// A ClubSpark venue's LTA Play page, which takes no date (S12 R17.1, R17.2, design Q8 option 1).
+const CLUBSPARK_COURT = {
+  id: "brockwell-park-tennis",
+  name: "Brockwell Park Tennis",
+  providerName: "ClubSpark",
+  bookingUrlTemplate:
+    "https://www.lta.org.uk/play/book-a-tennis-court/courts/brockwell-park_03a2d315-2b9a-411d-8891-1bfde4cb4cf3/",
+};
 const VALID_LIMITS = { maxCourts: 10, maxSubscriptionRows: 50 };
 const VALID_COURTS = {
   courts: [
@@ -355,9 +368,11 @@ const VALID_COURTS = {
     {
       id: "tufnell-park-tennis",
       name: "Tufnell Park Tennis",
+      providerName: "Better",
       bookingUrlTemplate:
         "https://bookings.better.org.uk/location/islington-tennis-centre/tufnell-park-tennis/{date}/by-time",
     },
+    CLUBSPARK_COURT,
   ],
   limits: VALID_LIMITS,
 };
@@ -399,13 +414,39 @@ describe("S10 R1.1 CourtView", () => {
     row("a 101-character name", court("name", chars(101)), false),
     row("a 512-character template", court("bookingUrlTemplate", templateOfLength(512)), true),
     row("a 513-character template", court("bookingUrlTemplate", templateOfLength(513)), false),
+    // S12 R17.2 (design Q8 option 1): a template may omit {date}, so a ClubSpark venue page is a valid template.
     row(
       "a template without {date}",
       court("bookingUrlTemplate", VALID_TEMPLATE.replace("{date}", "2027-01-12")),
-      false,
+      true,
     ),
     row("an http:// template", court("bookingUrlTemplate", VALID_TEMPLATE.replace("https://", "http://")), false),
     row("a template with no scheme", court("bookingUrlTemplate", VALID_TEMPLATE.replace("https://", "")), false),
+  ])("$label", ({ schema, value, accepted }) => {
+    expect(courtsSchema(schema).safeParse(value).success).toBe(accepted);
+  });
+});
+
+describe("S12 R17.1 CourtView providerName", () => {
+  const court = (key: string, value: unknown): unknown => withKey(VALID_COURT, key, value);
+  const row = (label: string, value: unknown, accepted: boolean): CourtsRow => ({
+    label: `${label} is ${accepted ? "accepted" : "rejected"}`,
+    schema: "CourtView",
+    value,
+    accepted,
+  });
+
+  it("accepts a ClubSpark court whose template is its LTA Play page, and keeps it unchanged", () => {
+    expect(courtsSchema("CourtView").safeParse(CLUBSPARK_COURT)).toEqual({ success: true, data: CLUBSPARK_COURT });
+  });
+
+  it.each<CourtsRow>([
+    row("a missing providerName", court("providerName", undefined), false),
+    row("an empty providerName", court("providerName", ""), false),
+    row("a 1-character providerName", court("providerName", chars(1)), true),
+    row("a 50-character providerName", court("providerName", chars(50)), true),
+    row("a 51-character providerName", court("providerName", chars(51)), false),
+    row("a numeric providerName", court("providerName", 1), false),
   ])("$label", ({ schema, value, accepted }) => {
     expect(courtsSchema(schema).safeParse(value).success).toBe(accepted);
   });
@@ -429,9 +470,15 @@ describe("S10 R1.2 CourtsResponse", () => {
     row("an extra key", { ...VALID_COURTS, extra: 1 }, false),
     row("an extra key in limits", response("limits", { ...VALID_LIMITS, extra: 1 }), false),
     row("a court with an extra key", response("courts", [{ ...VALID_COURT, extra: 1 }]), false),
+    // S12 R17.2: a template without {date} is now valid; one that isn't https:// still isn't.
     row(
       "a court without {date} in its template",
       response("courts", [{ ...VALID_COURT, bookingUrlTemplate: "https://x" }]),
+      true,
+    ),
+    row(
+      "a court with an http:// template",
+      response("courts", [{ ...VALID_COURT, bookingUrlTemplate: "http://x" }]),
       false,
     ),
     row("no limits", response("limits", undefined), false),

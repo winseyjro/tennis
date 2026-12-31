@@ -173,7 +173,7 @@ them are built (S02 and S03); the code under `backend/src/domain/` is authoritat
 | `Preferences` | aggregate root | A user's identity fields (`userId`, `email`, optional `name`), courts, windows and `active` flag. Two factories: `create(input, policy)` for new input checks every rule, including catalogue membership and the `PreferencePolicy` caps (`maxCourts`, `maxSubscriptionRows`), and reports every problem in one `ValidationError`; `restore(props)` for stored data checks only the structural rules, so a court later removed from the catalogue or a lowered cap never makes a stored item unreadable. `subscriptionKeys()` expands to `CourtDayHour`s (sorted, each once, empty when inactive), `wants(slotId)` matches, and `pause()`. |
 | `SubscriptionPlan` | domain service | `reconcile(desired, actual)` → `{ add, remove }` for the sync, each sorted, repeats in either input ignored |
 | `Notification` | entity | A sent email: user, `sentAt`, `SlotId` set (≥ 1, no repeats, stored sorted), `slotCount`, delivery status (`sent`, `failed`, `bounced`), SES message ID. `coversSameSlotsAs(slotIds)` is set equality for the AP-07 dedupe. |
-| `CourtCatalogue` | domain reference data | Court ID → `Court` (display name, venue identifiers). `all()`, `get(id)` (throws for an unknown court) and `find(id)` (returns `undefined`). Built from `COURTS` in `domain/courts/courts.ts`. Code, not data, and not a port: use cases receive it through the constructor like any other value. |
+| `CourtCatalogue` | domain reference data | Court ID → `Court` (display name, venue identifiers). `all()`, `get(id)` (throws for an unknown court) and `find(id)` (returns `undefined`). Built from `COURTS` in `domain/courts/courts.ts`, which holds the three Better courts and then the five ClubSpark courts (S12 D10). Code, not data, and not a port: use cases receive it through the constructor like any other value. |
 | Domain errors | classes | `ValidationError` (with one `details` entry per problem), `NotFoundError`. The entrypoints map them to responses. |
 
 Inheritance only appears for error classes. Everything else uses composition.
@@ -1051,8 +1051,9 @@ What each route handler does, in order:
   one `<path>: unknown field` detail per key, with the key as the path's last part (`email: unknown field`,
   `dayTimeWindows.0.x: unknown field`): each unknown key is a separate field the client must remove. An empty path is
   named `body` (`body: Invalid input: expected object, received array`), as `itemErrors.ts` names it `item`.
-- `toCourtsResponse(list, bookingUrlTemplate)` (S10) maps each catalogue `Court` to `{ id, name, bookingUrlTemplate }`
-  (the ID's value, its `displayName` and the template built from its venue) and copies the two limits.
+- `toCourtsResponse(list, bookingUrlTemplate)` (S10) maps each catalogue `Court` to
+  `{ id, name, providerName, bookingUrlTemplate }` (the ID's value, its `displayName`, "Better" or "ClubSpark" from
+  its booking system (S12 D14) and the template built from its venue) and copies the two limits.
 
 API log lines (S07):
 
@@ -1071,7 +1072,8 @@ against, so the SPA copies neither. The pieces:
   `SavePreferences` validates against and returns `{ courts: catalogue.all(), limits: { maxCourts,
   maxSubscriptionRows } }`. `execute()` is synchronous, because the catalogue and caps are in memory.
 - **Composition.** `buildListCourts()` (`composition/listCourts.ts`) builds that policy from `COURTS`, `MAX_COURTS`
-  and `MAX_SUBSCRIPTION_ROWS` and returns it with Better's `bookingUrlTemplate`. It builds the policy itself instead
+  and `MAX_SUBSCRIPTION_ROWS` and returns it with `bookingUrlTemplate` from
+  `adapters/booking-providers/bookingUrlTemplate.ts`, which picks the template by booking system (S12 R17.1). It builds the policy itself instead
   of importing it from `savePreferences.ts`, because that module pulls in the DynamoDB client;
   `composition/listCourts.test.ts` checks the two policies agree. It reads no environment and imports no SDK client,
   so the function can't reach DynamoDB, SQS or SES.
@@ -1091,8 +1093,10 @@ What the route handler does, in order:
 
 The route writes only the `request rejected` and `request failed` lines above, and none on success. A property test
 (`createListCourtsHandler.property.test.ts`) checks that the body is identical for any valid ID-token claims.
-`bookingUrlTemplate(venue)` sits next to `bookingUrl` in `BetterProvider.ts` and builds the same URL with `{date}` in
-place of the date. Property 9 checks the two agree for every catalogue court and London date.
+Better's `bookingUrlTemplate(venue)` sits next to `bookingUrl` in `BetterProvider.ts` and builds the same URL with
+`{date}` in place of the date. Property 9 checks the two agree for every Better catalogue court and London date. A
+ClubSpark court's template is its `bookingPageUrl`, with no `{date}`, because LTA Play's venue page takes no date
+(S12 D13, Q8 option 1).
 
 **Subscription-sync handler (S07).** `createSubscriptionSyncHandler` takes `decode`, the use case and a `LogSink`. Per
 record it decodes, runs `SyncSubscriptions.execute(userId, current)` and logs `subscriptions synced` (info: `userId`,

@@ -21,7 +21,7 @@ const CACHE_CONTROL: string = "private, max-age=3600";
 
 export interface ListCourtsHandlerDeps {
   readonly listCourts: Pick<ListCourts, "execute">;
-  /** Better's template builder, passed in by the composition builder because entrypoints may not import adapters. */
+  /** The booking template builder, passed in by the composition builder because entrypoints may not import adapters. */
   readonly bookingUrlTemplate: (venue: Court["venue"]) => string;
   readonly logger: LogSink;
 }

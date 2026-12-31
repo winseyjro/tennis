@@ -368,6 +368,7 @@ preview when the link is shared, so that I'm tempted to sign up.
 #### Acceptance Criteria
 
 1. THE Landing_Page SHALL show, in this order: a hero with the product name, the promise "Get an email the moment an Islington court opens up", "Create free account" (to `/sign-up`) and "Sign in"; "How it works" in three steps; "Courts we watch", one heading per catalogue court with its area; a sample alert card built from HTML elements; a short FAQ ("Is it free?", "Does it book for me?", "Is it run by Better?", "When do new slots appear?"); and the footer.
+   - S12 changed the wording (user-approved, 2026-12-30): the promise is now "Get an email the moment a London court opens up" and the third question "Is it run by Better or ClubSpark?".
 2. THE Landing_Page SHALL make no Http_Api request.
 3. THE built `index.html` SHALL include a description meta tag, Open Graph `og:title`, `og:description`, `og:type`, `og:url` and `og:image` tags, and `twitter:card` `summary_large_image`; `og:url` SHALL be `https://courtping.net/` and `og:image` an absolute `https://courtping.net/assets/…` URL of a 1200 × 630 PNG (D32); the Landing_Page SHALL have a canonical link to `https://courtping.net/`.
 4. THE Spa SHALL ship a web app manifest with `display` `standalone`, the CourtPing name, theme colours and icons of 192 and 512 px, plus an `apple-touch-icon` and `theme-color` meta tags for light and dark, all served from `/assets/`, and a `start_url` of `/home`.
@@ -376,6 +377,7 @@ preview when the link is shared, so that I'm tempted to sign up.
 7. THE Landing_Page court list SHALL name exactly the backend catalogue courts, checked by a test that imports `backend/src/domain/courts/courts.ts` (test only).
 8. THE Landing_Page SHALL have one `<h1>`, headings in order, a `<title>` of at most 60 characters and a meta description of 70 to 155 characters.
 9. THE footer of the Landing_Page SHALL say "CourtPing is independent and isn't affiliated with Better, GLL or Islington Council.", and the Landing_Page SHALL show no Better logo.
+   - S12 changed the wording (user-approved, 2026-12-30): the footer now says "CourtPing is independent and isn't affiliated with Better, GLL, ClubSpark, the LTA or any council.", and the web app manifest description is "Email alerts when a London tennis court opens up.".
 10. THE Landing_Page SHALL carry JSON-LD `WebSite` and `SoftwareApplication` (free, `applicationCategory` `SportsApplication`) objects that parse and hold their required properties.
 
 ### Requirement 21: Visual design system

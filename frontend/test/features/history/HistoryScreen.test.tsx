@@ -14,10 +14,10 @@
 //   danger-tone Badge). The failed and bounced labels are Badges (they carry the Badge's data-tone).
 // - Its slots are grouped by court: the card's only lists are one list per court, named by the court's name from
 //   GET /courts. Each slot is a list item holding the slot's date ("Thu 2 Apr") and start time ("19:00").
-// - A slot dated today or later in London has a link whose accessible name starts "Book on Better", with href the
-//   court's bookingUrlTemplate with {date} replaced by the slot's date, target "_blank" and
+// - A slot dated today or later in London has a link whose accessible name starts "Book on <providerName>" (S12
+//   R17.1), with href the court's bookingUrlTemplate with {date} replaced by the slot's date, target "_blank" and
 //   rel "noopener noreferrer" (LinkButton with target "_blank" gives both). No link when that URL doesn't start with
-//   "https://bookings.better.org.uk/".
+//   "https://bookings.better.org.uk/" or, since S12, "https://www.lta.org.uk/play/book-a-tennis-court/courts/".
 // - When the newest notification is bounced, a status or alert banner after the <h1> and before the first day heading
 //   reads "Alert emails to <email> are bouncing.", with the email from the Auth_Service's current user.
 // - A "Load more" button while nextCursor isn't null; nothing loads on scroll or on intersection.
@@ -33,7 +33,7 @@ import { createQueryClient } from "../../../src/lib/api/queryClient";
 import { AuthProvider } from "../../../src/lib/auth/AuthProvider";
 import { FakeApi } from "../../fakes/FakeApi";
 import { FakeAuthService } from "../../fakes/FakeAuthService";
-import { COURTS_RESPONSE, PREFERENCES_RESPONSE } from "../../fixtures/api";
+import { CLUBSPARK_COURT, COURTS_RESPONSE, COURTS_WITH_CLUBSPARK, PREFERENCES_RESPONSE } from "../../fixtures/api";
 import { expectNoAxeViolations } from "../../support/expectNoAxeViolations";
 import { restoreViewport, stubViewport } from "../../support/viewport";
 
@@ -388,6 +388,52 @@ describe("R18.4 booking links only to Better", () => {
       expect(anchor.getAttribute("href")).not.toMatch(/evil|better\.org\.uk2026/);
     }
     await expectNoAxeViolations();
+  });
+});
+
+// S12 R17.1 (design D14): the link names the court's booking system, and a ClubSpark court links to its LTA Play page,
+// whose template has no {date} (Q8 option 1).
+describe("S12 R17.1 booking links name the court's booking system", () => {
+  const CLUBSPARK_SLOTS: NotificationView = notification("2026-04-01T23:15:00Z", "sent", [
+    slot(CLUBSPARK_COURT.id, "2026-04-03", "10:00"),
+    slot(HIGHBURY_ID, "2026-04-02", "19:00"),
+  ]);
+
+  it("reads Book on ClubSpark for a ClubSpark court and opens its LTA Play page, and Book on Better for Better", async () => {
+    await openHistory({ notifications: [CLUBSPARK_SLOTS], courts: COURTS_WITH_CLUBSPARK });
+
+    const card: HTMLElement = cards()[0] as HTMLElement;
+    const brockwell: HTMLElement = within(card).getByRole("list", { name: CLUBSPARK_COURT.name });
+    const clubSparkLinks: HTMLElement[] = within(brockwell).getAllByRole("link", { name: /^Book on ClubSpark/ });
+    expect(clubSparkLinks.map((link: HTMLElement) => link.getAttribute("href"))).toEqual([
+      CLUBSPARK_COURT.bookingUrlTemplate,
+    ]);
+    expect(clubSparkLinks[0]).toHaveAttribute("target", "_blank");
+    expect(clubSparkLinks[0]).toHaveAttribute("rel", "noopener noreferrer");
+    expect(within(brockwell).queryByRole("link", { name: BOOK })).not.toBeInTheDocument();
+    const highbury: HTMLElement = within(card).getByRole("list", { name: HIGHBURY });
+    expect(bookingLinks(highbury).map((link: HTMLElement) => link.getAttribute("href"))).toEqual([
+      bookingUrl(HIGHBURY_ID, "2026-04-02"),
+    ]);
+    await expectNoAxeViolations();
+  });
+
+  it("renders no link when a ClubSpark template doesn't start with the LTA Play courts path", async () => {
+    const courts: CourtsResponse = {
+      ...COURTS_WITH_CLUBSPARK,
+      courts: COURTS_WITH_CLUBSPARK.courts.map((court) =>
+        court.id === CLUBSPARK_COURT.id
+          ? { ...court, bookingUrlTemplate: "https://www.lta.org.uk.evil.example/play/book-a-tennis-court/courts/x/" }
+          : court,
+      ),
+    };
+    await openHistory({ notifications: [CLUBSPARK_SLOTS], courts });
+
+    const brockwell: HTMLElement = within(cards()[0] as HTMLElement).getByRole("list", { name: CLUBSPARK_COURT.name });
+    expect(within(brockwell).queryAllByRole("link")).toHaveLength(0);
+    for (const anchor of Array.from(document.querySelectorAll("a[href]"))) {
+      expect(anchor.getAttribute("href")).not.toMatch(/evil/);
+    }
   });
 });
 

@@ -41,6 +41,7 @@ export const HIGHBURY: Court = {
   id: CourtId.of("highbury-tennis"),
   displayName: "Highbury Fields Tennis",
   venue: HIGHBURY_VENUE,
+  daysAhead: 6,
 };
 
 export interface RecordedRequest {

@@ -10,9 +10,8 @@ import type { PreferencePolicy } from "../domain/preferences/Preferences";
 import { documentClient } from "./clients";
 
 /**
- * Built here rather than in config/ so config/ holds only values and imports nothing from the domain (D14), as
- * courtLimit.ts does. The catalogue is the same COURTS list the poller checks, so a saved court is always one that
- * gets polled.
+ * Built here rather than in config/ so config/ holds only values and imports nothing from the domain (D14). The
+ * catalogue is the same COURTS list the poller checks, so a saved court is always one that gets polled.
  */
 function preferencePolicy(): PreferencePolicy {
   return {

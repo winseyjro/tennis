@@ -1,6 +1,9 @@
 // API bodies shared by the API client tests, the Fake_Api and the component tests (S10 task 7.3). Each one passes
-// its contract schema, and the courts are the backend catalogue's three courts with their real booking templates.
+// its contract schema. COURTS_RESPONSE holds the backend catalogue's three Better courts with their real booking
+// templates, and CLUBSPARK_COURT is one of the catalogue's five ClubSpark courts, for the booking-link tests (S12
+// R17.1).
 import type {
+  CourtView,
   CourtsResponse,
   NotificationView,
   NotificationsResponse,
@@ -13,20 +16,38 @@ export const COURTS_RESPONSE: CourtsResponse = {
     {
       id: "highbury-tennis",
       name: "Highbury Fields Tennis",
+      providerName: "Better",
       bookingUrlTemplate: `${BETTER_LOCATION}/highbury-tennis/{date}/by-time`,
     },
     {
       id: "tennis-court-outdoor",
       name: "Islington Outdoor Tennis",
+      providerName: "Better",
       bookingUrlTemplate: `${BETTER_LOCATION}/tennis-court-outdoor/{date}/by-time`,
     },
     {
       id: "tufnell-park-tennis",
       name: "Tufnell Park Tennis",
+      providerName: "Better",
       bookingUrlTemplate: `${BETTER_LOCATION}/tufnell-park-tennis/{date}/by-time`,
     },
   ],
   limits: { maxCourts: 10, maxSubscriptionRows: 50 },
+};
+
+/** Brockwell Park as GET /courts lists it: its LTA Play page, which takes no {date} (S12 D13, Q8 option 1). */
+export const CLUBSPARK_COURT: CourtView = {
+  id: "brockwell-park-tennis",
+  name: "Brockwell Park Tennis",
+  providerName: "ClubSpark",
+  bookingUrlTemplate:
+    "https://www.lta.org.uk/play/book-a-tennis-court/courts/brockwell-park_03a2d315-2b9a-411d-8891-1bfde4cb4cf3/",
+};
+
+/** COURTS_RESPONSE with CLUBSPARK_COURT after the Better courts, where S12 put the ClubSpark courts. */
+export const COURTS_WITH_CLUBSPARK: CourtsResponse = {
+  ...COURTS_RESPONSE,
+  courts: [...COURTS_RESPONSE.courts, CLUBSPARK_COURT],
 };
 export const PREFERENCES_BODY: PreferencesBody = {
   courts: ["highbury-tennis", "tufnell-park-tennis"],

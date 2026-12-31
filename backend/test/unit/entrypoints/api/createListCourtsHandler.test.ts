@@ -4,7 +4,7 @@
 // statusCode, headers and the body string of that result.
 import { CourtsResponse, ErrorResponse } from "@tennis/api-contracts";
 import type { APIGatewayProxyStructuredResultV2, Context } from "aws-lambda";
-import { bookingUrlTemplate } from "../../../../src/adapters/booking-providers/better/BetterProvider";
+import { bookingUrlTemplate } from "../../../../src/adapters/booking-providers/bookingUrlTemplate";
 import { type CourtList, ListCourts } from "../../../../src/application/use-cases/ListCourts";
 import { MAX_COURTS, MAX_SUBSCRIPTION_ROWS } from "../../../../src/config/preferencePolicy";
 import type { Court } from "../../../../src/domain/courts/Court";
@@ -22,27 +22,69 @@ const CACHE_CONTROL: string = "private, max-age=3600";
 
 type TemplateFor = (venue: Court["venue"]) => string;
 
-/** The production catalogue as the R2.2 body: catalogue order, display names, Better templates, limits 10 and 50. */
+/**
+ * The production catalogue as the R2.2 body: catalogue order, display names, booking templates, limits 10 and 50.
+ * S12 R17.1 adds each court's providerName and the five ClubSpark courts, whose templates are their LTA Play pages.
+ */
 const EXPECTED_BODY: CourtsResponse = {
   courts: [
     {
       id: "highbury-tennis",
       name: "Highbury Fields Tennis",
+      providerName: "Better",
       bookingUrlTemplate:
         "https://bookings.better.org.uk/location/islington-tennis-centre/highbury-tennis/{date}/by-time",
     },
     {
       id: "tennis-court-outdoor",
       name: "Islington Outdoor Tennis",
+      providerName: "Better",
       bookingUrlTemplate:
         "https://bookings.better.org.uk/location/islington-tennis-centre/tennis-court-outdoor/{date}/by-time",
     },
     {
       id: "tufnell-park-tennis",
       name: "Tufnell Park Tennis",
+      providerName: "Better",
       bookingUrlTemplate:
         "https://bookings.better.org.uk/location/islington-tennis-centre/tufnell-park-tennis/{date}/by-time",
     },
+    // The five ClubSpark courts are withheld from COURTS (Cloudflare challenges AWS IPs).
+    // {
+    //   id: "brockwell-park-tennis",
+    //   name: "Brockwell Park Tennis",
+    //   providerName: "ClubSpark",
+    //   bookingUrlTemplate:
+    //     "https://www.lta.org.uk/play/book-a-tennis-court/courts/brockwell-park_03a2d315-2b9a-411d-8891-1bfde4cb4cf3/",
+    // },
+    // {
+    //   id: "clapham-common-tennis",
+    //   name: "Clapham Common Tennis",
+    //   providerName: "ClubSpark",
+    //   bookingUrlTemplate:
+    //     "https://www.lta.org.uk/play/book-a-tennis-court/courts/clapham-common_2fb20762-62d1-4fc7-961c-f4404d4d1ae8/",
+    // },
+    // {
+    //   id: "finsbury-park-tennis",
+    //   name: "Finsbury Park Tennis",
+    //   providerName: "ClubSpark",
+    //   bookingUrlTemplate:
+    //     "https://www.lta.org.uk/play/book-a-tennis-court/courts/finsbury-park_422ffc17-2283-483d-8ec3-65f7fda31a05/",
+    // },
+    // {
+    //   id: "victoria-park-tennis",
+    //   name: "Victoria Park Tennis",
+    //   providerName: "ClubSpark",
+    //   bookingUrlTemplate:
+    //     "https://www.lta.org.uk/play/book-a-tennis-court/courts/victoria-park-tennis-courts_ad10232d-557e-49d8-a9fe-33cfa275be15/",
+    // },
+    // {
+    //   id: "wimbledon-park-tennis",
+    //   name: "Wimbledon Park Tennis",
+    //   providerName: "ClubSpark",
+    //   bookingUrlTemplate:
+    //     "https://www.lta.org.uk/play/book-a-tennis-court/courts/wimbledon-park_b1a2dc34-d3b5-4b01-930e-bbd9c40b2464/",
+    // },
   ],
   limits: { maxCourts: 10, maxSubscriptionRows: 50 },
 };
@@ -137,7 +179,9 @@ describe("R2.2 a caller with a valid ID token gets 200 and the Courts_Response",
   // adapters (entrypoint-layout.test.ts).
   it("builds each court's bookingUrlTemplate with the function it was given", async () => {
     const templateFor: TemplateFor = (venue: Court["venue"]): string =>
-      `https://example.test/${venue.activitySlug}/{date}`;
+      venue.system === "better"
+        ? `https://example.test/${venue.activitySlug}/{date}`
+        : `https://example.test/${venue.venueIdentifier}`;
     const { handler } = harness(templateFor);
 
     const body: unknown = jsonBody(await invoke(handler));
@@ -146,6 +190,12 @@ describe("R2.2 a caller with a valid ID token gets 200 and the Courts_Response",
       "https://example.test/highbury-tennis/{date}",
       "https://example.test/tennis-court-outdoor/{date}",
       "https://example.test/tufnell-park-tennis/{date}",
+      // The five ClubSpark courts are withheld from COURTS (Cloudflare challenges AWS IPs).
+      // "https://example.test/brockwellpark",
+      // "https://example.test/ClaphamCommon",
+      // "https://example.test/FinsburyPark",
+      // "https://example.test/VictoriaParkTennis",
+      // "https://example.test/WimbledonPark",
     ]);
   });
 });

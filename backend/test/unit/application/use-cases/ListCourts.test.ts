@@ -11,6 +11,7 @@ function court(id: string, displayName: string): Court {
     id: CourtId.of(id),
     displayName,
     venue: { system: "better", venueSlug: "some-centre", activitySlug: id },
+    daysAhead: 6,
   };
 }
 
@@ -42,6 +43,12 @@ describe("R2.1 ListCourts returns every catalogue court in catalogue order", () 
       "highbury-tennis",
       "tennis-court-outdoor",
       "tufnell-park-tennis",
+      // The five ClubSpark courts are withheld from COURTS (Cloudflare challenges AWS IPs).
+      // "brockwell-park-tennis",
+      // "clapham-common-tennis",
+      // "finsbury-park-tennis",
+      // "victoria-park-tennis",
+      // "wimbledon-park-tennis",
     ]);
   });
 });

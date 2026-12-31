@@ -27,10 +27,10 @@ import { expectNoAxeViolations } from "../../support/expectNoAxeViolations";
 import { restoreViewport, stubViewport } from "../../support/viewport";
 import { expectLocation, renderAuthApp, unmountAuthApp, type AuthApp } from "../auth/authScreens";
 
-const PROMISE: string = "Get an email the moment an Islington court opens up";
+const PROMISE: string = "Get an email the moment a London court opens up";
 const PRODUCT_NAME: string = "CourtPing";
 const INDEPENDENCE_LINE: string =
-  "CourtPing is independent and isn't affiliated with Better, GLL or Islington Council.";
+  "CourtPing is independent and isn't affiliated with Better, GLL, ClubSpark, the LTA or any council.";
 const SUPPORT_ADDRESS: string = "help@courtping.net";
 
 /** The <h2> of each R20.1 section after the hero, in order. */
@@ -45,7 +45,7 @@ const HEADINGS = {
 const FAQ_QUESTIONS: readonly string[] = [
   "Is it free?",
   "Does it book for me?",
-  "Is it run by Better?",
+  "Is it run by Better or ClubSpark?",
   "When do new slots appear?",
 ];
 

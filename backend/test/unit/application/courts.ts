@@ -8,5 +8,6 @@ export function testCourt(id: string): Court {
     id: CourtId.of(id),
     displayName: `Test court ${id}`,
     venue: { system: "better", venueSlug: "test-venue", activitySlug: id },
+    daysAhead: 6,
   };
 }

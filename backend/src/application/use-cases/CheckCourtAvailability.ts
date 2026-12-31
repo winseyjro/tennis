@@ -9,9 +9,6 @@ import type { BookingProviders } from "../ports/BookingProviders";
 import type { Clock } from "../ports/Clock";
 import type { SlotRepository } from "../ports/SlotRepository";
 
-/** How many London dates one check covers: today and the next 6 (DATA_MODEL.md §4). */
-const DAYS_CHECKED: number = 7;
-
 /** The work that succeeded, summed over the 7 dates. */
 export interface CourtCheckCounts {
   readonly slotsFetched: number; // open slots returned by every fetch that succeeded
@@ -74,7 +71,8 @@ export class CheckCourtAvailability {
     const court: Court = this.catalogue.get(courtId);
     const provider: BookingProvider = this.providers.forCourt(court);
     // One clock read for the week, so a check that runs across midnight still covers one consistent week (R3.1).
-    const dates: readonly LondonDate[] = LondonDate.today(this.clock.now()).next(DAYS_CHECKED);
+    // Each court covers its own booking window, today to today + daysAhead, so a venue's newest day is seen (S12 D5).
+    const dates: readonly LondonDate[] = LondonDate.today(this.clock.now()).next(court.daysAhead + 1);
 
     // map() calls checkDate for every date before anything is awaited, and each call starts its fetch before its
     // own first await, so all 7 fetches are in flight before any completes (R3.1). A check then takes about as long

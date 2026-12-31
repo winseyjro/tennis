@@ -5,8 +5,11 @@ export const CourtView = z
   .object({
     id: z.string().min(1).max(64),
     name: z.string().min(1).max(100),
-    // The Better page for one date: replace {date} with YYYY-MM-DD.
-    bookingUrlTemplate: z.string().max(512).startsWith("https://").includes("{date}"),
+    // The booking system's name for the link label, "Book on {providerName}": "Better" or "ClubSpark" (S12 D14).
+    providerName: z.string().min(1).max(50),
+    // The booking page; replace any {date} with YYYY-MM-DD. ClubSpark's LTA Play page takes no date, so {date} is
+    // optional (S12 R17.2, design Q8 option 1).
+    bookingUrlTemplate: z.string().max(512).startsWith("https://"),
   })
   .strict();
 export type CourtView = z.infer<typeof CourtView>;

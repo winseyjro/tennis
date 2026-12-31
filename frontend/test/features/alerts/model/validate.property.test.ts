@@ -38,6 +38,7 @@ const CATALOGUE_IDS: readonly string[] = CATALOGUE_COURTS.map((court: Court) => 
 const COURT_VIEWS: readonly CourtView[] = CATALOGUE_COURTS.map((court: Court) => ({
   id: court.id.value,
   name: court.displayName,
+  providerName: court.venue.system === "better" ? "Better" : "ClubSpark",
   bookingUrlTemplate: `https://bookings.example.org/${court.id.value}/{date}`,
 }));
 const POLICY: PreferencePolicy = {

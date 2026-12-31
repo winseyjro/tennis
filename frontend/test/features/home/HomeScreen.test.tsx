@@ -10,7 +10,8 @@
 //   reads "Alerts paused. Your choices are saved." and has a "Resume" button (RI1: no duration).
 // - The week heatmap is the ui/ WeekHeatmap table, captioned "Your week".
 // - The latest notification is a region named "Latest alert", with the London send time ("Sat 4 Jul" and "21:58"),
-//   "<n> slots", a "Book on Better…" link per slot dated today or later and a "See all" link to /history; with no
+//   "<n> slots", a "Book on <providerName>…" link per slot dated today or later (S12 R17.1) and a "See all" link to
+//   /history; with no
 //   notification it shows an empty state headed "No alerts yet".
 // - "<n> alerts in the last 30 days", or "20+ alerts in the last 30 days" (RI2), from the first page only.
 // - "Know someone who plays?" with a "Share CourtPing" button; without navigator.share the button may say
@@ -30,7 +31,13 @@ import { createQueryClient } from "../../../src/lib/api/queryClient";
 import { AuthProvider } from "../../../src/lib/auth/AuthProvider";
 import { FakeApi } from "../../fakes/FakeApi";
 import { FakeAuthService } from "../../fakes/FakeAuthService";
-import { COURTS_RESPONSE, PREFERENCES_BODY, PREFERENCES_RESPONSE } from "../../fixtures/api";
+import {
+  CLUBSPARK_COURT,
+  COURTS_RESPONSE,
+  COURTS_WITH_CLUBSPARK,
+  PREFERENCES_BODY,
+  PREFERENCES_RESPONSE,
+} from "../../fixtures/api";
 import { expectNoAxeViolations } from "../../support/expectNoAxeViolations";
 import { restoreViewport, stubViewport } from "../../support/viewport";
 import { textMatcher } from "../alerts/editorQueries";
@@ -412,6 +419,41 @@ describe("R17.5 the latest notification", () => {
     await waitFor(() => expect(within(latest).getByRole("heading", { name: /No alerts yet/i })).toBeInTheDocument());
     expect(within(latest).queryByRole("link", { name: /^Book on Better/ })).not.toBeInTheDocument();
     expect(api.callsTo("listNotifications")).toHaveLength(1);
+    await expectNoAxeViolations();
+  });
+});
+
+// S12 R17.1 (design D14): the link names the court's booking system; a ClubSpark court's template is its LTA Play
+// page, with no {date} to fill in (Q8 option 1).
+describe("S12 R17.1 the latest notification's booking links name the booking system", () => {
+  it("reads Book on ClubSpark for a ClubSpark court, opening its LTA Play page", async () => {
+    const today: string = londonToday();
+    const newest: NotificationView = {
+      sentAt: "2026-07-04T20:58:00.000Z",
+      slots: [
+        { courtId: CLUBSPARK_COURT.id, date: today, startTime: "19:00" },
+        { courtId: "highbury-tennis", date: today, startTime: "20:00" },
+      ],
+      slotCount: 2,
+      deliveryStatus: "sent",
+    };
+    await openHome({
+      notifications: [newest],
+      setUp: (api: FakeApi) => {
+        api.courts = COURTS_WITH_CLUBSPARK;
+      },
+    });
+
+    const latest: HTMLElement = await screen.findByRole("region", { name: "Latest alert" });
+    await waitFor(() => expect(within(latest).getAllByRole("link", { name: /^Book on ClubSpark/ })).toHaveLength(1));
+    const clubSpark: HTMLElement = within(latest).getByRole("link", { name: /^Book on ClubSpark/ });
+    expect(clubSpark).toHaveAttribute("href", CLUBSPARK_COURT.bookingUrlTemplate);
+    expect(clubSpark).toHaveAttribute("target", "_blank");
+    expect(clubSpark).toHaveAttribute("rel", "noopener noreferrer");
+    expect(within(latest).getByRole("link", { name: /^Book on Better/ })).toHaveAttribute(
+      "href",
+      bookingUrl("highbury-tennis", today),
+    );
     await expectNoAxeViolations();
   });
 });

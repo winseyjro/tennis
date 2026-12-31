@@ -5,6 +5,19 @@ import { COURTS } from "../../../../src/domain/courts/courts";
 import { RecordingCourtCheckQueue } from "../../../fakes/RecordingCourtCheckQueue";
 import { testCourt } from "../courts";
 
+/** The catalogue's three court IDs in COURTS order: the three Better courts (the ClubSpark ones are withheld). */
+const COURT_IDS: readonly string[] = [
+  "highbury-tennis",
+  "tennis-court-outdoor",
+  "tufnell-park-tennis",
+  // The five ClubSpark courts are withheld from COURTS (Cloudflare challenges AWS IPs).
+  // "brockwell-park-tennis",
+  // "clapham-common-tennis",
+  // "finsbury-park-tennis",
+  // "victoria-park-tennis",
+  // "wimbledon-park-tennis",
+];
+
 // Flattened, because how the use case splits the IDs across enqueue calls is the queue adapter's concern (batches of
 // 10 are tested on SqsCourtCheckQueue), not part of this use case's contract.
 function queuedIds(queue: RecordingCourtCheckQueue): string[] {
@@ -22,12 +35,12 @@ describe("R2.1 QueueCourtChecks enqueues every catalogue court once", () => {
     expect(result).toEqual({ courtsQueued: 3 });
   });
 
-  it("enqueues the three catalogue courts once each, in order, and reports three courts queued (D33, S05 D3)", async () => {
+  it("enqueues the three catalogue courts once each, in order, and reports three courts queued (D33, S05 D3, S12 D10)", async () => {
     const queue: RecordingCourtCheckQueue = new RecordingCourtCheckQueue();
 
     const result: QueueCourtChecksResult = await new QueueCourtChecks(new CourtCatalogue(COURTS), queue).execute();
 
-    expect(queuedIds(queue)).toEqual(["highbury-tennis", "tennis-court-outdoor", "tufnell-park-tennis"]);
+    expect(queuedIds(queue)).toEqual(COURT_IDS);
     expect(result).toEqual({ courtsQueued: 3 });
   });
 });

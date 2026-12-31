@@ -18,8 +18,14 @@ import { Skeleton } from "../../ui/Skeleton";
 
 const HEADING = "text-2xl font-bold text-ink";
 
-/** The only booking site a link may lead to (R18.4); a template that resolves anywhere else gets no link. */
-const BETTER_BOOKINGS = "https://bookings.better.org.uk/";
+/**
+ * The only booking pages a link may lead to (R18.4): Better's, and since S12 the LTA Play court pages ClubSpark
+ * venues book through (S12 D13). A template that resolves anywhere else gets no link.
+ */
+const BOOKING_SITES: readonly string[] = [
+  "https://bookings.better.org.uk/",
+  "https://www.lta.org.uk/play/book-a-tennis-court/courts/",
+];
 
 /** A day heading's notifications, in the order the API sent them. */
 interface Day {
@@ -53,7 +59,8 @@ function byCourt(slots: readonly NotificationSlot[]): Map<string, NotificationSl
 function bookingUrl(court: CourtView | undefined, date: string): string | null {
   if (court === undefined) return null;
   const url: string = court.bookingUrlTemplate.replaceAll("{date}", date);
-  return url.startsWith(BETTER_BOOKINGS) ? url : null;
+  // replaceAll leaves a template without {date} as it is, as ClubSpark's are (S12 design Q8).
+  return BOOKING_SITES.some((site: string) => url.startsWith(site)) ? url : null;
 }
 
 /** True when the device isn't on UK time, so the screen says which clock its times use. */
@@ -236,7 +243,7 @@ function CourtSlots({
                   rel="noopener noreferrer"
                   className={buttonClasses("secondary", "text-sm")}
                 >
-                  Book on Better
+                  Book on {court?.providerName}
                   <span className="sr-only">
                     {" "}
                     for {slot.startTime} on {date} at {name} (opens in a new tab)

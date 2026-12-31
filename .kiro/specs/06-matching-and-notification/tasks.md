@@ -794,7 +794,7 @@ Conventions:
   - [x] 16.4 Update README.md
     - The notification path in dev; how to see a dev email and its NotificationHistory item (with the `aws-vault exec tennis --` prefix, no real address or token); the trigger's new output and `--wait 90`
     - _Requirements: 18.5_
-  - [-] 16.5 Mark S06 done in SPEC_IMPLEMENTATION_PLAN.md
+  - [x] 16.5 Mark S06 done in SPEC_IMPLEMENTATION_PLAN.md
     - Status and evidence (tasks 10, 14 and 15); scope changes, including the absorbed Better fix that S07 handed to an S05 bugfix spec, RI1 and RI2, and the "Existing tests that change" list; correct the S05 entry's note about one `no-such-court` message in `CourtCheckDlq` with 15.6's record; the Q11 project-domain change (Stateful `SendingDomain`); hand-offs to S08 (alarms on the ops topic and `UserNotificationDlq`), S09 (the websites on `courtping.net` and `dev.courtping.net`, ACM in us-east-1, `siteOrigins`) and S11 (prod's `opsEmail`, the dev-recipient guard before production access, empty `sandboxRecipients` after production access, the per-user email cap and permanent-rejection rule from the Cost flag, the prod identity's creation and verification at the first prod deploy, the optional apex hardening `v=spf1 -all` with DMARC `p=reject`) (R18.6)
     - _Requirements: 18.6_
   - [x] 16.6 Run the final verify

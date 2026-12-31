@@ -298,10 +298,17 @@ function filesUnder(dir: string): string[] {
     .sort();
 }
 
-/** Every `file: needle` pair where the file's text contains the needle. */
+// S12 R5.2 fixes ClubSpark's User-Agent as this literal, so Clubspark can see who is calling (S12 D11). Only this
+// exact string is removed before the scan; any other mention of the domain in that file still fails.
+const ALLOWED_MENTIONS: Readonly<Record<string, readonly string[]>> = {
+  "backend/src/adapters/booking-providers/clubspark/ClubSparkApiClient.ts": ["CourtPing/1.0 (+https://courtping.net)"],
+};
+
+/** Every `file: needle` pair where the file's text, less its ALLOWED_MENTIONS, contains the needle. */
 function domainMentions(files: readonly string[], needles: readonly string[]): string[] {
   return files.flatMap((f: string) => {
-    const text = readFileSync(f, "utf8");
+    const allowed: readonly string[] = ALLOWED_MENTIONS[path.relative(REPO_ROOT, f)] ?? [];
+    const text = allowed.reduce((t: string, a: string) => t.split(a).join(""), readFileSync(f, "utf8"));
     return needles.filter((n: string) => text.includes(n)).map((n: string) => `${path.relative(REPO_ROOT, f)}: ${n}`);
   });
 }

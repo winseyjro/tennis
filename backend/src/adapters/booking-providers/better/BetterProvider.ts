@@ -15,8 +15,13 @@ export class BetterProvider implements BookingProvider {
   constructor(private readonly client: BetterApiClient) {}
 
   async fetchAvailability(court: Court, date: LondonDate): Promise<readonly CourtSlot[]> {
-    const entries: readonly BetterSlot[] = await this.client.fetchTimes(court.venue, date);
-    const url: string = bookingUrl(court.venue, date);
+    // Court.venue is a union since S12, so a wiring mistake fails loudly here instead of calling Better with no slugs.
+    const venue: Court["venue"] = court.venue;
+    if (venue.system !== "better") {
+      throw new ValidationError(`BetterProvider was given ${court.id.value}, a ${venue.system} court`);
+    }
+    const entries: readonly BetterSlot[] = await this.client.fetchTimes(venue, date);
+    const url: string = bookingUrl(venue, date);
     // Filter before parsing the price, so an odd price on an entry nobody can book can't fail the court.
     return entries.filter(isBookable).map(
       (entry: BetterSlot): CourtSlot =>

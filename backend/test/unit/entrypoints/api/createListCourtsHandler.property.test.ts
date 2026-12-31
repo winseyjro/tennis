@@ -5,7 +5,7 @@
 import * as fc from "fast-check";
 import { CourtsResponse } from "@tennis/api-contracts";
 import type { APIGatewayProxyEventV2WithJWTAuthorizer, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
-import { bookingUrlTemplate } from "../../../../src/adapters/booking-providers/better/BetterProvider";
+import { bookingUrlTemplate } from "../../../../src/adapters/booking-providers/bookingUrlTemplate";
 import { ListCourts } from "../../../../src/application/use-cases/ListCourts";
 import { MAX_COURTS, MAX_SUBSCRIPTION_ROWS } from "../../../../src/config/preferencePolicy";
 import { CourtCatalogue } from "../../../../src/domain/courts/CourtCatalogue";

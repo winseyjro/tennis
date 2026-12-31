@@ -342,8 +342,9 @@ ten screens and checks 320 px and 1440 px widths. The manual VoiceOver and TalkB
   Rolldown's tree-shaking (`build.rolldownOptions.treeshake.manualPureFunctions`); Vite 8's Oxc minifier ignores
   `esbuild.drop`, and Oxc's `dropConsole` would also remove `warn` and `error`. Nothing logs a token, email or body.
 - **Links.** `next` and deep links accept only same-origin paths (§7). Booking links are built from the court's
-  `bookingUrlTemplate` and rendered only when the result starts with `https://bookings.better.org.uk/`, with
-  `target="_blank"` and `rel="noopener noreferrer"` (R18.3, R18.4).
+  `bookingUrlTemplate` and rendered only when the result starts with `https://bookings.better.org.uk/` or, since S12,
+  `https://www.lta.org.uk/play/book-a-tennis-court/courts/`, with `target="_blank"` and `rel="noopener noreferrer"`
+  (R18.3, R18.4). The link reads "Book on {providerName}" (S12 D14).
 - **Auth supply chain (D29).** Three checks keep sign-in code on AWS-maintained packages:
   1. `scripts/test/workspace.test.ts` (R6.2) reads `npm ls --all --omit=dev amazon-cognito-identity-js` and fails on
      any package outside `amazon-cognito-identity-js`, `@aws-crypto/*`, `@aws-sdk/*`, `aws-jwt-verify`,
@@ -395,7 +396,9 @@ Design "Search and discovery" (D33 to D42) has the reasoning; this section is wh
 
 **One public page (D33).** `/` is the only indexable page. Its copy is in `src/content/landing.ts`, with a source and
 a checked date for every fact and no prices. `test/content/landing.drift.test.ts` fails if its court list differs from
-the backend catalogue (`backend/src/domain/courts/courts.ts`). A privacy page and per-court pages are hand-offs.
+the backend catalogue (`backend/src/domain/courts/courts.ts`), which is eight courts: the three Better courts and
+the five ClubSpark courts. The five ClubSpark areas haven't been checked against the live venue pages. A privacy page
+and per-court pages are hand-offs.
 
 **Prerendering (D35, R30.1).** `npm run build -w frontend` runs `vite build`, then `NODE_ENV=production tsx
 scripts/prerender.ts`, which reads Vite's `dist/index.html` as the template and:

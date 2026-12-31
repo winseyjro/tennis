@@ -60,6 +60,8 @@ interface HarnessOptions {
   readonly hold?: boolean;
   /** Builds the repository with the shared journal, so a failing subclass still journals its calls. */
   readonly makeRepository?: (options: InMemorySlotRepositoryOptions) => InMemorySlotRepository;
+  /** The catalogue courts. Defaults to HIGHBURY and OTHER; S12 adds courts with other `daysAhead` values. */
+  readonly courts?: readonly Court[];
 }
 
 interface Harness {
@@ -87,7 +89,7 @@ function harness(options: HarnessOptions = {}): Harness {
     },
   };
   const useCase: CheckCourtAvailability = new CheckCourtAvailability(
-    new CourtCatalogue([HIGHBURY, OTHER]),
+    new CourtCatalogue(options.courts ?? [HIGHBURY, OTHER]),
     providers,
     repository,
     options.clock ?? new FixedClock(options.now ?? NOW),
@@ -272,6 +274,39 @@ describe("R6.2 CheckCourtAvailability fetches the 7 London dates in order for th
     const dates: string[] = provider.calls.map((call: FetchCall) => call.date.toString());
     expect(dates[0]).toBe("2026-07-01");
     expect(dates[6]).toBe("2026-07-07");
+  });
+});
+
+describe("S12 R4.1, R4.3 CheckCourtAvailability fetches today to today + court.daysAhead", () => {
+  // Wimbledon Park's window (design D10): today + 8, so 9 dates.
+  const NINE_DAYS: readonly string[] = [...WEEK, "2027-01-03", "2027-01-04"];
+  const EIGHT_AHEAD: Court = { ...testCourt("eight-ahead"), daysAhead: 8 };
+  const TODAY_ONLY: Court = { ...testCourt("today-only"), daysAhead: 0 };
+
+  it("R4.3 a court with daysAhead 8 gets 9 fetches, today to today + 8, all started before any completes", async () => {
+    const { journal, provider, useCase } = harness({ courts: [HIGHBURY, EIGHT_AHEAD], hold: true });
+
+    const run: Promise<CheckCourtAvailabilityResult> = useCase.execute(CourtId.of("eight-ahead"));
+    await flush();
+
+    expect(provider.calls.map((call: FetchCall) => call.date.toString())).toEqual(NINE_DAYS);
+    for (const call of provider.calls) {
+      expect(call.court).toBe(EIGHT_AHEAD);
+    }
+    // Only fetches so far: no date has completed, so none has been read or written.
+    expect(journal.filter((line: string) => !line.startsWith("fetch "))).toEqual([]);
+
+    provider.releaseAll();
+    expect((await run).dates).toEqual(NINE_DAYS);
+  });
+
+  it("R4.1 a court with daysAhead 0 gets one fetch, for today", async () => {
+    const { provider, useCase } = harness({ courts: [HIGHBURY, TODAY_ONLY] });
+
+    const result: CheckCourtAvailabilityResult = await useCase.execute(CourtId.of("today-only"));
+
+    expect(provider.calls.map((call: FetchCall) => call.date.toString())).toEqual([day(0)]);
+    expect(result.dates).toEqual([day(0)]);
   });
 });
 

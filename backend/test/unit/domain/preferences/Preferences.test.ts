@@ -21,6 +21,7 @@ function court(id: string): Court {
     id: CourtId.of(id),
     displayName: `Court ${id}`,
     venue: { system: "better", venueSlug: `${id}-venue`, activitySlug: id },
+    daysAhead: 6,
   };
 }
 

@@ -85,8 +85,8 @@ describe("R7.5 the use case buildSavePreferences returns uses COURTS, maxCourts 
     expect((error as ValidationError).details).toContain("courts: 11 given, at most 10 allowed");
   });
 
-  // 3 catalogue courts × 17 hours = 51 rows, one over the cap. The row cap is checked only when nothing else fails,
-  // so a single detail also shows that every catalogue court is accepted and 3 courts are within maxCourts.
+  // 3 catalogue courts × 17 hours = 51 rows, over the cap. The row cap is checked only when nothing else fails, so a
+  // single detail also shows that every catalogue court is accepted and 3 courts are within maxCourts.
   it("rejects all three catalogue courts for 17 hours with the row-cap detail, before any DynamoDB request", async () => {
     expect(COURTS).toHaveLength(3);
     const seventeenHours: DayTimeWindowProps[] = [{ day: 1, hourStart: 6, hourEnd: 23 }];
