@@ -213,7 +213,7 @@ that I can book before someone else does.
 9. IF AP-08 resolves false, THEN THE Notifier SHALL log `notification not recorded` at warn level with the user ID and the SES message ID, and SHALL treat the record as processed.
 10. FOR ALL users and stored states, WHEN the Notifier processes the same User_Notification_Message twice with no change to the stored state in between, THE Notifier SHALL send at most one email (idempotence through AP-07).
 11. THE Notifier SHALL process the records of one batch one after another.
-12. WHEN the Notifier sends more than one email in one invocation, THE Notifier SHALL start each send at least 1,000 milliseconds after the previous send started, to stay within the Ses_Sandbox rate of 1 email a second.
+12. WHEN the Notifier sends more than one email in one invocation, THE Notifier SHALL start each send at least 1,000 milliseconds after the previous send started, to stay within the Ses_Sandbox rate of 1 email a second. **Amended by S14** (`14-welcome-email` R13, Q8 (a)): the interval is 150 milliseconds since SES production access (14 emails a second; 2 concurrent Notifier invocations × 1,000 / 150 ≈ 13.3). The sandbox rate no longer applies.
 
 ### Requirement 7: No duplicate email from overlapping messages
 

@@ -16,9 +16,12 @@
 > mapping, and kept set equality for "already emailed" (§4, Matching and Notifying; §5; §8 Q7).
 > S13 (`13-auth-email-from-domain`), deployed to dev on 2026-12-30, made the notifier a second reader of AP-11 (its
 > daily cap of 20 emails), made it write `failed` NotificationHistory items for permanent SES rejections (AP-08), and
-> added the dev recipient guard after AP-05 (§3.4, §4 Notifying). No table, key or access pattern was added. Goes with
-> [`component-architecture.drawio`](./component-architecture.drawio).
-> **Last updated:** December 2026 (S13)
+> added the dev recipient guard after AP-05 (§3.4, §4 Notifying). No table, key or access pattern was added.
+> S14 (`14-welcome-email`), deployed to dev on 2026-12-31, made the subscription sync queue a welcome message on a
+> user's first save, and the notifier send it (AP-05, AP-07, AP-06 and, when it lists courts, AP-08), with the send
+> interval cut to 150 ms (§4 Keeping subscriptions in sync, Notifying). No table, key or access pattern was added.
+> Goes with [`component-architecture.drawio`](./component-architecture.drawio).
+> **Last updated:** December 2026 (S14)
 
 This document describes the four DynamoDB tables, every query the system runs against them, and why each one has its
 shape. If code and this document disagree, one of them is wrong: fix it, don't work around it.
@@ -534,6 +537,16 @@ and the user is under the cap, and then runs AP-08. The notifier treats the
 user's **current preferences** as the truth. If a subscription row is stale (see AP-12), the user gets queued but no
 slots match, so no email goes out.
 
+**The welcome (S14).** A message with `kind: "welcome"` runs `SendWelcomeEmail` instead of `NotifyUser`: AP-05 (skip
+`no-preferences` or `inactive`), the dev recipient guard (`recipient-not-allowed`), then AP-07, skipping
+`already-emailed` if the user has any notification at all, so it is sent once, before any alert. It then runs AP-06
+for each court and date with the same matching as alerts, and drops slots on today's London date that start at or
+before the current London time. The AP-11 daily cap isn't read, because a user with no notifications can't be over it.
+**When it is and isn't recorded:** a welcome that lists courts is sent and then recorded with AP-08 as a normal `sent`
+notification, so it shows in History and AP-07 won't email the same set again. A welcome with no courts is sent and
+**not** recorded (`Notification` needs at least one slot, and History lists slots), so a rare repeat is possible
+(S14 D11). A permanent rejection records a `failed` notification only when courts were listed. Log lines:
+`welcome sent` (`userId`, `slotCount`, `sesMessageId`), `welcome skipped` (`reason`), `welcome rejected`.
 As built in S06 (`createNotifierHandler`, `NotifyUser`). The notifier reads the user-notification queue in batches
 of up to 10, with at most 2 invocations at once. Within a batch it handles the records one after another (S06 D16),
 so a second message for the same user sees the first one's AP-08 write. It parses each body with
@@ -656,8 +669,9 @@ returns `false` and writes nothing, rather than throwing (SOFTWARE_ARCHITECTURE.
 As built in S06. `NotifyUser` sends first, then builds the item with `Notification.create`: `sentAt` from the clock,
 the matching slot IDs, `deliveryStatus` `sent` and the SES message ID. The S04 mapper, unchanged, sorts `slotIds`
 and sets `slotCount` and a `ttl` 90 days after `sentAt` in whole seconds (§3.4). The email goes through
-`PacedEmailSender`, which starts each send at least 1,000 ms after the previous one from the same container, to stay
-within the SES sandbox's 1 email a second, and then `SesEmailSender` (SESv2 `SendEmail` with the configuration set).
+`PacedEmailSender`, which starts each send at least 150 ms after the previous one from the same container (S14 Q8,
+amending S06 R6.12's 1,000 ms for the sandbox's 1 email a second), so that the notifier's 2 concurrent invocations
+stay under the 14 a second granted with production access (2 × 1,000 / 150 ≈ 13.3), and then `SesEmailSender` (SESv2 `SendEmail` with the configuration set).
 
 - **A failed send** makes no AP-08 call and fails the record, so SQS redelivers it and the retry sends again instead
   of skipping.
@@ -698,7 +712,7 @@ sequenceDiagram
         opt all 20 sent within 24 hours
             Note over N: skip, "notification skipped" daily-cap, stop
         end
-        Note over N: wait until ≥ 1,000 ms after the previous send started
+        Note over N: wait until ≥ 150 ms after the previous send started
         N->>SES: SendEmail
         alt MessageRejected (S13)
             SES-->>N: permanent rejection
@@ -904,7 +918,14 @@ match makes no AP-13 call, so it writes nothing.
 - **Re-runs.** Running the same batch again leaves every user's rows as they were, but it may write. With two records
   for one user, the re-run re-applies the earlier record's keys and then the later record restores them (S07 R11.9).
 - **Permissions.** `Query` on `index/SubscriptionsByUser` and `BatchWriteItem` on the CourtSubscription table, and
-  nothing on the UserPreferences table itself, so the sync can't write a record back onto the stream it reads.
+  nothing on the UserPreferences table itself, so the sync can't write a record back onto the stream it reads. Since
+  S14 it also has `sqs:SendMessage` on `UserNotificationQueue`, for the welcome below.
+- **The welcome (S14).** After a record is synced, the handler queues `{ userId, kind: "welcome" }` when the record is
+  an INSERT (the user's first save: every later save writes `updatedAt`, so it's a MODIFY), the decoded preferences are
+  active, and the record's `ApproximateCreationDateTime` is under 15 minutes old. A MODIFY, a REMOVE, an inactive
+  INSERT, an old record, a record without a creation time, and a failed decode or sync queue nothing. The enqueue is
+  best effort: a failure logs `welcome not queued` at warn and the record still succeeds. A queued welcome logs
+  `welcome queued` with the user ID. This reads no table.
 
 #### AP-12 List a user's subscription rows
 

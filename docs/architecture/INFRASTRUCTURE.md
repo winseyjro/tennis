@@ -23,6 +23,9 @@
 > notifier the dev recipient guard, the daily cap, the permanent-rejection rule and the alerts link (§6.4, §7),
 > took the account's SES out of the sandbox in eu-west-2 (§6.5), built the budget in `AccountStack` (§6.8), and
 > deployed `TennisDev-Stateful`, `TennisDev-App` and `TennisAccount` (§10).
+> S14 (`14-welcome-email`) made `SubscriptionSync` a producer on `UserNotificationQueue` (one environment variable and
+> one `sqs:SendMessage` grant), added the Notifier's welcome path, cut the send interval to 150 ms (§6.4, §7), and
+> deployed `TennisDev-App` (§10).
 > Each section marks what is built; everything else is still the proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where),
@@ -1015,8 +1018,49 @@ resources (dev 74, with the ops subscription, §6.7).
 - **Pacing and the sandbox.** `PacedEmailSender` starts each send at least 1,000 ms after the previous one in the same
   execution environment, so a batch of 10 takes about 10 s, inside the 30 s timeout. With `maxConcurrency` 2, two
   environments can still send in the same second; SES then throttles, the SDK's standard retry tries again, and if
-  that fails SQS retries the record. Production access raised the account's rate to 14 a second (§6.5); the pacing
-  is unchanged.
+  that fails SQS retries the record. Production access raised the account's rate to 14 a second (§6.5).
+  **S14 Q8 (a): the interval is now 150 ms.** `SEND_INTERVAL_MS` is 150, so one environment sends at most
+  about 6.7 a second and two (`maxConcurrency` 2) about 13.3 a second, under the 14 a second quota
+  (2 × 1,000 / 150). A batch of 10 takes about 1.5 s. A unit test (`S14 R13.2`) fails if either number changes so
+  that the product passes 14, and the comment above the Notifier's `maxConcurrency` says that raising it means
+  working out the interval again. `PacedEmailSender` is unchanged, and the Notifier's `batchSize` and
+  `maxConcurrency` are unchanged. This amends S06 R6.12.
+
+**As built (S14): the welcome email.** Saving preferences used to send nothing. Now `SubscriptionSync`, after it has
+synced a stream record, queues one welcome on `UserNotificationQueue` when the record is an INSERT (the user's first
+save), the preferences are active and the record's `ApproximateCreationDateTime` is under 15 minutes old (D1, D4; the
+mapping starts at `TRIM_HORIZON` with a 24-hour `maxRecordAge`, so a recreated mapping would otherwise welcome old
+saves). The enqueue is best effort (D3): a failure logs `welcome not queued` at warn and the record still succeeds,
+because the rows are synced and a retry would only repeat an idempotent sync. The message is
+`{ "userId": "…", "kind": "welcome" }`; a message without `kind` is a slot-opened alert, byte for byte as before (D5).
+The queue, the Notifier, the table set, the construct IDs and the event source mapping don't change. The new pieces
+are `USER_NOTIFICATION_QUEUE_URL` on `SubscriptionSync` (required by its env schema, so a deploy without it fails at
+cold start) and the one grant (§7).
+
+The Notifier handler dispatches on `kind`. A `welcome` message runs `SendWelcomeEmail` (D6), in this order:
+1. AP-05: skip `no-preferences` or `inactive`.
+2. The dev recipient guard (S13 D14): skip `recipient-not-allowed`. The daily cap isn't read (D10): a user with no
+   notifications can't be over it.
+3. AP-07: skip `already-emailed` if the user has any notification. This stops a second welcome after a retry when the
+   first listed courts, and skips the welcome if a slot-opened alert got there first (D7).
+4. AP-06 and the same matching as alerts (`wantedOpenSlots`, shared with `NotifyUser`), then drop slots that start at
+   or before the current London time today (D9). Alerts don't filter this way.
+5. Send the welcome with courts or the no-courts form, through the same paced sender as alerts. A welcome that waits
+   behind alerts in the same container waits for the send interval.
+6. With courts, record a `sent` notification (AP-08), so History lists it and AP-07 won't email the same set again.
+   Without courts nothing is recorded (D8): `Notification` needs a slot, and History lists slots.
+`PermanentEmailRejection` follows the alert rule: with courts, a `failed` notification is recorded; either way it is
+logged `welcome rejected` at warn and the SQS record succeeds. Other send errors rethrow and take the retry and DLQ
+path. Log lines carry the user ID only: `welcome queued` (sync), `welcome sent` (`slotCount`, `sesMessageId`),
+`welcome skipped` (`reason`), `welcome rejected`. A rare second no-courts welcome is accepted (D11): it needs a sync
+record reprocessed after success, or SQS delivering twice, and preventing it needs a write grant the Notifier doesn't
+have. During a deploy, an old Notifier that receives a `kind` message fails its strict parse and SQS redelivers after
+180 s, by when the new code is live.
+
+*Dev evidence (2026-12-31):* a first save at 12:33:43.448Z (`subscriptions synced`), `welcome queued` at
+12:33:43.570Z and `welcome sent` at 12:33:45.270Z with 13 slots, about 1.8 s from save to send. A second save queued
+no welcome. A user with no courts free got the no-courts form and no History record. The allow-list skip was not run
+(see SPEC_IMPLEMENTATION_PLAN.md S14).
 
 **As built (S13): the notifier's controls before production access.** S06 and S11 required three controls before
 SES production access, and S13 built them (S13 design D12 to D14), with the alerts link (D15) and the CourtPing
@@ -1442,7 +1486,7 @@ from `SqsDlq`.
 | worker | CourtAvailability: `Query` (AP-01), `PutItem` (AP-02), `UpdateItem` (AP-03, added in S05) | outbound HTTPS only |
 | stream-handler | CourtSubscription (table only): `Query` | `sqs:SendMessage` on user-notification |
 | notifier | UserPreferences: `GetItem`. CourtAvailability: `Query`. NotificationHistory: `Query` (AP-07, and AP-11 for the daily cap since S13), `PutItem` | `ses:SendEmail` (identity + configuration set + each sandbox recipient's identity, none since S13; `ses:FromAddress` condition) |
-| subscription-sync | CourtSubscription: `BatchWriteItem`; index `SubscriptionsByUser`: `Query` | none. **No write access to UserPreferences**, so a stream loop is impossible. |
+| subscription-sync | CourtSubscription: `BatchWriteItem`; index `SubscriptionsByUser`: `Query` | `sqs:SendMessage` on user-notification (S14, the welcome). **No write access to UserPreferences**, so a stream loop is impossible. |
 | get-preferences | UserPreferences: `GetItem` | none |
 | put-preferences | UserPreferences: `UpdateItem` | none |
 | list-notifications | NotificationHistory: `Query` | none |
@@ -1494,7 +1538,7 @@ attached, like the S02 ones. Each `DefaultPolicy` holds exactly these statements
 | get-preferences | X-Ray write on `*`; `dynamodb:GetItem` on the UserPreferences table ARN |
 | put-preferences | X-Ray write on `*`; `dynamodb:UpdateItem` on the UserPreferences table ARN |
 | list-notifications | X-Ray write on `*`; `dynamodb:Query` on the NotificationHistory table ARN, with no index |
-| subscription-sync | X-Ray write on `*`; `dynamodb:BatchWriteItem` on the CourtSubscription table ARN; `dynamodb:Query` on `<CourtSubscription ARN>/index/SubscriptionsByUser`; `dynamodb:DescribeStream`, `GetRecords`, `GetShardIterator` and `ListStreams` on the UserPreferences stream ARN (from `DynamoEventSource`); `sqs:GetQueueAttributes`, `GetQueueUrl` and `SendMessage` on `SyncFailures` (from `SqsDlq`) |
+| subscription-sync | X-Ray write on `*`; `dynamodb:BatchWriteItem` on the CourtSubscription table ARN; `dynamodb:Query` on `<CourtSubscription ARN>/index/SubscriptionsByUser`; `dynamodb:DescribeStream`, `GetRecords`, `GetShardIterator` and `ListStreams` on the UserPreferences stream ARN (from `DynamoEventSource`); `sqs:GetQueueAttributes`, `GetQueueUrl` and `SendMessage` on `SyncFailures` (from `SqsDlq`); **S14:** `sqs:SendMessage` on `UserNotificationQueue` |
 
 - **CourtSubscription statements are hand-written (S07 D18).** In aws-cdk-lib 2.279.0, `TableV2.grant` adds
   `<table ARN>/index/*` whenever the table has an index, and CourtSubscription has `SubscriptionsByUser`. A
@@ -1526,6 +1570,11 @@ action.
 - **`sqs:SendMessage` alone on `UserNotificationQueue`.** The stream handler calls only `SendMessageBatch`, which
   `sqs:SendMessage` authorises, and gets the URL from its environment, so the construct uses
   `queue.grant(fn, "sqs:SendMessage")` rather than `grantSendMessages`, as for the orchestrator.
+- **S14: subscription-sync sends the welcome with the same single action.** `SqsUserNotificationQueue.enqueueWelcome`
+  uses `SendMessageBatch` with one entry, which `sqs:SendMessage` authorises, so the grant is
+  `queue.grant(fn, "sqs:SendMessage")` as for the stream handler. The function still has no statement on the
+  UserPreferences table (S07 R13.5), and the Notifier's policy and environment are unchanged. The only logical-ID
+  effect is in `SubscriptionSync`'s own environment and default policy.
 - **The notifier's table grants use `table.grant`.** None of the three tables has an index, so no `index/*` resource
   is added. The notifier has no permission on CourtSubscription and no write on UserPreferences or
   CourtAvailability.
@@ -2228,6 +2277,20 @@ Nothing was deployed to `TennisProd-*`. Evidence is in S13 tasks 1 and 8 to 14 i
 - **An earlier alert wasn't S13's:** the 18:09 alert that day came from the bare `alerts@mail.dev.courtping.net` with
   the old sign-off; the notifier from before task 9's App deploy (about 18:12) sent it.
 
+**Deploy notes (S14).** S14 deployed `TennisDev-App` only, on 2026-12-31 from branch `spec/14-welcome-email`. Nothing
+was deployed to `TennisProd-*`. Evidence is in S14 tasks 10 to 12 in
+[`tasks.md`](../../.kiro/specs/14-welcome-email/tasks.md).
+- **Diff and deploy (task 11):** changes limited to `SubscriptionSync`'s environment and policy and the functions' code
+  (the Notifier's send interval, the sync handler, the shared matching).
+- **With courts (task 12):** `subscriptions synced` 12:33:43.448Z, `welcome queued` 12:33:43.570Z, `welcome sent`
+  12:33:45.270Z (13 slots), so about 1.8 s from save to send. The NotificationHistory record existed.
+- **Second save:** no `welcome queued` line. **No courts:** the no-courts welcome was sent (`slotCount` 0) and
+  NotificationHistory had no record for the user.
+- **Not run:** the allow-list skip (`recipient-not-allowed`, R11.6). Unit and property tests cover it.
+- **SES production access:** the S13 request described only Cognito account emails and alerts. The welcome is the same
+  kind (transactional, to a user who verified the address and saved alert preferences, from the alerts address, with
+  the change-or-pause link) and adds at most one email per sign-up, so no new request is needed. Mention it only if AWS
+  asks about the account's use or when the quota is raised.
 **CI (later):** GitHub Actions with OIDC (`aws-actions/configure-aws-credentials`, `role-to-assume`). Use no stored
 keys, and a trust policy limited to this repo and branch. Pull requests run tests, `synth --strict` and `diff`. A push
 to `main` runs the deploy.

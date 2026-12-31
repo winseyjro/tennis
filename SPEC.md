@@ -77,6 +77,8 @@ Build a serverless notification system that:
 - From address must be SES-verified
 - Account emails (sign-up, email-change and password-reset codes) come from `no-reply@mail.courtping.net` (S13)
 - Alert emails are capped at 20 per user in any 24 hours (S13)
+- A user's first save with alerts on sends one welcome email (S14), with the courts free now at their times, or saying
+  that none are free and they'll be emailed when one opens. Later saves, pauses and resumes send none
 
 ### FR4: Infrastructure
 - Single AWS account deployment

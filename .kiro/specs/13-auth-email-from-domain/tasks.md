@@ -408,7 +408,8 @@ Conventions:
   - Sign up on `https://dev.courtping.net` with `winseyjro@googlemail.com` (a new account, or delete and recreate the
     test account), then forgot-password. Paste the From line, subject and `Authentication-Results` header of each
     email (R10.4)
-  - Wait for, or trigger by changing preferences, an alert to the verified address; paste its From line and footer
+  - Wait for an alert to the verified address (a slot must open inside the user's saved times; saving preferences
+    sends no alert, only S14's one-off welcome email on a first save); paste its From line and footer
     (R10.5). If the send is refused with `AccessDeniedException` naming `ses:FromAddress`, remove the display name
     (design D19), redeploy `TennisDev-App` and record it
   - Guard: create a second dev user with `admin-create-user` (`email_verified=true`, an address of your choice not on
