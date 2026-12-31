@@ -729,7 +729,7 @@ Conventions:
         with the old "Tennis Court Notifier" sign-off. The pre-S13 Notifier sent it, before task 9's App deploy
         (about 18:12).
 
-- [-] 15. Update docs and close out
+- [x] 15. Update docs and close out
   - INFRASTRUCTURE.md §6.2, §6.4, §6.5, §6.8, §7 and §11 as R12.1 lists, including the revised £5 flag from design
     "Cost" and the measured evidence from tasks 10, 11 and 14
   - DATA_MODEL.md: the Notifier as an AP-11 reader, and when it writes `failed` items (R12.2)

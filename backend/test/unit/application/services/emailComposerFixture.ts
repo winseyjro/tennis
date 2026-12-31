@@ -17,7 +17,12 @@ import { SlotId } from "../../../../src/domain/slots/SlotId";
 export type FixtureEmail = ReturnType<EmailComposer["compose"]>;
 
 function court(id: string, displayName: string): Court {
-  return { id: CourtId.of(id), displayName, venue: { system: "better", venueSlug: "test-venue", activitySlug: id } };
+  return {
+    id: CourtId.of(id),
+    displayName,
+    venue: { system: "better", venueSlug: "test-venue", activitySlug: id },
+    daysAhead: 6,
+  };
 }
 
 function slot(courtId: string, date: string, startTime: string, costPence: number, spaces: number): CourtSlot {

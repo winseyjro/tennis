@@ -5,7 +5,8 @@ import {
   bookingUrlTemplate,
   parsePence,
 } from "../../../../../src/adapters/booking-providers/better/BetterProvider";
-import type { BetterVenue } from "../../../../../src/domain/courts/Court";
+import type { BetterVenue, Court } from "../../../../../src/domain/courts/Court";
+import { CourtId } from "../../../../../src/domain/courts/CourtId";
 import { ValidationError } from "../../../../../src/domain/shared/errors";
 import { LondonDate } from "../../../../../src/domain/shared/LondonDate";
 import type { CourtSlot } from "../../../../../src/domain/slots/CourtSlot";
@@ -214,6 +215,31 @@ describe("R5.4 / R5.5 / R5.6 BetterProvider errors", () => {
     const { provider } = providerServing({ status: 502, text: "" });
 
     await expect(provider.fetchAvailability(HIGHBURY, RECORDED_DATE)).rejects.toThrow(BetterApiError);
+  });
+});
+
+// S12 widens Court.venue to a union, so a wiring mistake could hand Better a ClubSpark court; it fails loudly instead.
+describe("S12 BetterProvider rejects a court that isn't on Better", () => {
+  const CLUBSPARK_COURT: Court = {
+    id: CourtId.of("brockwell-park-tennis"),
+    displayName: "Brockwell Park Tennis",
+    venue: {
+      system: "clubspark",
+      venueIdentifier: "brockwellpark",
+      advancedBookingDays: 7,
+      releaseMinute: 1200,
+      bookingPageUrl:
+        "https://www.lta.org.uk/play/book-a-tennis-court/courts/brockwell-park_03a2d315-2b9a-411d-8891-1bfde4cb4cf3/",
+    },
+    daysAhead: 7,
+  };
+
+  it("throws ValidationError naming the court, without calling Better", async () => {
+    const { provider, fake } = providerServing({ json: loadBetterFixture("times-highbury-tennis-2026-11-12") });
+
+    await expect(provider.fetchAvailability(CLUBSPARK_COURT, RECORDED_DATE)).rejects.toThrow(ValidationError);
+    await expect(provider.fetchAvailability(CLUBSPARK_COURT, RECORDED_DATE)).rejects.toThrow("brockwell-park-tennis");
+    expect(fake.requests).toHaveLength(0);
   });
 });
 

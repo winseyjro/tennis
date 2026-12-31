@@ -5,7 +5,7 @@ import type { ReactElement } from "react";
 export const SUPPORT_ADDRESS: string = "help@courtping.net";
 
 export const INDEPENDENCE_LINE: string =
-  "CourtPing is independent and isn't affiliated with Better, GLL or Islington Council.";
+  "CourtPing is independent and isn't affiliated with Better, GLL, ClubSpark, the LTA or any council.";
 
 export function PublicFooter(): ReactElement {
   return (

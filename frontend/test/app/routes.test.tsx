@@ -22,7 +22,7 @@ import { expectNoAxeViolations } from "../support/expectNoAxeViolations";
 import { restoreViewport, setViewportWidth, stubViewport } from "../support/viewport";
 const EMAIL: string = "player@example.com";
 /** The Landing_Page's promise (R20.1), which its <h1> carries. */
-const LANDING_PROMISE: RegExp = /Get an email the moment an Islington court opens up/i;
+const LANDING_PROMISE: RegExp = /Get an email the moment a London court opens up/i;
 /** Who opens the app: a Visitor, a Signed_In_User with saved preferences, or one with none yet (first run). */
 type Session = "visitor" | "saved" | "firstRun";
 const R13_1_PATHS: readonly string[] = [

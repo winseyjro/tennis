@@ -1,6 +1,7 @@
 import { FullBatchFailureError } from "@aws-lambda-powertools/batch";
 import type { Context, SQSBatchResponse, SQSEvent, SQSRecord, SQSRecordAttributes } from "aws-lambda";
 import { BookingProviderRegistry } from "../../../../src/adapters/booking-providers/BookingProviderRegistry";
+import { ClubSparkApiError } from "../../../../src/adapters/booking-providers/clubspark/ClubSparkApiClient";
 import {
   CheckCourtAvailability,
   type CheckCourtAvailabilityResult,
@@ -10,6 +11,7 @@ import { CourtCatalogue } from "../../../../src/domain/courts/CourtCatalogue";
 import { CourtId } from "../../../../src/domain/courts/CourtId";
 import { COURTS } from "../../../../src/domain/courts/courts";
 import { createWorkerHandler } from "../../../../src/entrypoints/engine/createWorkerHandler";
+import { logger } from "../../../../src/entrypoints/shared/observability";
 import { FakeBookingProvider } from "../../../fakes/FakeBookingProvider";
 import { FixedClock } from "../../../fakes/FixedClock";
 import { InMemorySlotRepository } from "../../../fakes/InMemorySlotRepository";
@@ -158,7 +160,8 @@ describe("R8.1 createWorkerHandler runs a check for the court in each message", 
     const handler: WorkerHandler = createWorkerHandler({
       checkCourt: new CheckCourtAvailability(
         new CourtCatalogue(COURTS),
-        new BookingProviderRegistry({ better: provider }),
+        // S12: the Record needs a provider per booking system; this case checks only a Better court.
+        new BookingProviderRegistry({ better: provider, clubspark: new FakeBookingProvider() }),
         repository,
         new FixedClock(new Date("2026-12-27T10:00:00.000Z")),
       ),
@@ -484,6 +487,59 @@ describe("S05 R7.3, R7.4 createWorkerHandler logs the failed dates of a CourtChe
     expect(lines).toHaveLength(1);
     expect(loggedError(lines[0])).toStrictEqual({ name: "Error", message: "DynamoDB throttled" });
     expect(lines[0]?.attributes).not.toHaveProperty("failedDates");
+  });
+});
+
+// The dev deploy's 403 line showed only the status, nested in the CourtCheckError. Powertools serialises a nested
+// Error with its own enumerable properties, so ClubSparkApiError's Cloudflare details reach the log too. The line is
+// serialised here with the production logger's own replacer, as Powertools does when it prints (investigation I4
+// follow-up, 2026-12-30).
+describe("S12 R6.4 the `court check failed` line keeps ClubSparkApiError's Cloudflare details", () => {
+  it("serialises status, cfMitigated, cfRay, contentType and bodyStart inside error.failedDates", async () => {
+    const clubSparkError: ClubSparkApiError = new ClubSparkApiError(
+      "ClubSpark sessions for brockwellpark from 2026-12-27 to 2027-01-03: HTTP 403 (cf-mitigated: challenge)",
+      "brockwellpark",
+      "2026-12-27",
+      "2027-01-03",
+      {
+        status: 403,
+        cfMitigated: "challenge",
+        cfRay: "a724b22069bc3840-LHR",
+        contentType: "text/html; charset=UTF-8",
+        bodyStart: "<!DOCTYPE html><html><head><title>Just a moment...</title>",
+      },
+    );
+    const failure: CourtCheckError = new CourtCheckError(
+      "brockwell-park-tennis",
+      WEEK,
+      [{ date: "2026-12-27", error: clubSparkError }],
+      { slotsFetched: 0, slotsWritten: 0, slotsClosed: 0 },
+    );
+    const recorder: RecordingLogSink = new RecordingLogSink();
+    const handler: WorkerHandler = createWorkerHandler({
+      checkCourt: new FakeCheckCourt().failFor("brockwell-park-tennis", failure),
+      clock: FRESH_CLOCK,
+      logger: recorder,
+    });
+
+    // A batch whose only record fails is a full failure, as in production (R12.4).
+    await expect(
+      handler(sqsEvent(sqsRecord("m-cs", '{"courtId":"brockwell-park-tennis"}')), lambdaContext("TennisDev-App-Worker")),
+    ).rejects.toThrow(FullBatchFailureError);
+
+    const [line] = recorder.withMessage("court check failed");
+    // Bracket access reads the protected replacer Powertools prints with, without a subclass of the Logger.
+    const printed = JSON.parse(JSON.stringify(line?.attributes, logger["getJsonReplacer"]())) as {
+      error: { failedDates: { date: string; error: Record<string, unknown> }[] };
+    };
+    expect(printed.error.failedDates[0]?.error).toMatchObject({
+      name: "ClubSparkApiError",
+      status: 403,
+      cfMitigated: "challenge",
+      cfRay: "a724b22069bc3840-LHR",
+      contentType: "text/html; charset=UTF-8",
+      bodyStart: "<!DOCTYPE html><html><head><title>Just a moment...</title>",
+    });
   });
 });
 

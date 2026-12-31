@@ -28,7 +28,9 @@ The repository is being rebuilt to a new design, one Kiro spec at a time
   and its DLQ, worker, stream handler). Since S04 `TennisDev-Stateful` also holds the UserPreferences,
   CourtSubscription and NotificationHistory tables, which no Lambda used until S07. Since S05 the engine polls three
   Better courts at Islington Tennis Centre: `highbury-tennis`, `tennis-court-outdoor` and `tufnell-park-tennis`
-  (`backend/src/domain/courts/courts.ts`). The `Every15Minutes` schedule runs every 15 minutes from 07:00 to 21:45 and
+  (`backend/src/domain/courts/courts.ts`). Since S12 it also polls five ClubSpark courts in London:
+  `brockwell-park-tennis`, `clapham-common-tennis`, `finsbury-park-tennis`, `victoria-park-tennis` and
+  `wimbledon-park-tennis` (S12 D10). The `Every15Minutes` schedule runs every 15 minutes from 07:00 to 21:45 and
   from 23:00 to 23:45, and the `ReleaseWindow` schedule at 22:00, 22:05, 22:15, 22:30 and 22:45 (London time). Each
   run makes 21 Better requests (3 courts × 7 dates). Since S07 `TennisDev-Stateful` also holds a Cognito user pool
   with self sign-up, and `TennisDev-App` an HTTP API where a signed-in user reads and saves their preferences and
@@ -416,7 +418,7 @@ expired or foreign token with 401 before any Lambda runs, and the handlers answe
 | `GET /me/preferences` | Reads your saved preferences, paused ones included | 200 with the preferences; 404 if you have never saved any |
 | `PUT /me/preferences` | Replaces your preferences with the body's `courts`, `dayTimeWindows` and `active`. The email and name come from the token, not the body | 200 with the saved preferences; 400 with a `details` list if the body is invalid; 403 if the email isn't verified |
 | `GET /me/notifications[?cursor=…]` | Lists the emails sent to you, newest first, 20 a page. For the next page, pass the previous page's `nextCursor` as `cursor` | 200 with `items` and `nextCursor` (null on the last page); 400 if the cursor isn't one this API gave you |
-| `GET /courts` (S10) | Lists the courts you can pick, with each court's `id`, `name` and `bookingUrlTemplate`, and the `limits` (`maxCourts` 10, `maxSubscriptionRows` 50). The SPA reads these instead of copying them | 200 with `courts` and `limits`, `cache-control: private, max-age=3600` |
+| `GET /courts` (S10) | Lists the courts you can pick, with each court's `id`, `name`, `providerName` and `bookingUrlTemplate`, and the `limits` (`maxCourts` 10, `maxSubscriptionRows` 50). The SPA reads these instead of copying them | 200 with `courts` and `limits`, `cache-control: private, max-age=3600` |
 
 In a PUT body, `courts` holds up to 10 IDs from `backend/src/domain/courts/courts.ts`. Each window has a `day` from 0
 (Sunday) to 6 (Saturday) and covers slots starting from `hourStart` up to, but not including, `hourEnd`. Each court

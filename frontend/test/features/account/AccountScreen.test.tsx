@@ -30,7 +30,7 @@ const TOKEN_EMAIL: string = "token-holder@example.com";
 /** The email the Fake_Api's preferences carry (the fixture's), which the screen must not show instead. */
 const API_EMAIL: string = PREFERENCES_RESPONSE.email;
 const SUPPORT_ADDRESS: string = "help@courtping.net";
-const LANDING_PROMISE: string = "Get an email the moment an Islington court opens up";
+const LANDING_PROMISE: string = "Get an email the moment a London court opens up";
 
 const CURRENT_PASSWORD: string = "Old-Password-1";
 /** Meets every PASSWORD_RULES rule. */

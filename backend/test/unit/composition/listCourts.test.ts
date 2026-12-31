@@ -1,4 +1,4 @@
-import { bookingUrlTemplate } from "../../../src/adapters/booking-providers/better/BetterProvider";
+import { bookingUrlTemplate } from "../../../src/adapters/booking-providers/bookingUrlTemplate";
 import { type CourtList, ListCourts } from "../../../src/application/use-cases/ListCourts";
 import type { SavePreferences } from "../../../src/application/use-cases/SavePreferences";
 import { buildListCourts } from "../../../src/composition/listCourts";
@@ -45,19 +45,20 @@ describe("S10 R2.2 buildListCourts", () => {
     expect(listPolicy.maxSubscriptionRows).toBe(savePolicy.maxSubscriptionRows);
   });
 
-  it("passes Better's bookingUrlTemplate for the handler to build each court's template", () => {
+  // S12 R17.1: the template is chosen by booking system, so ClubSpark courts get their LTA Play page.
+  it("passes the per-system bookingUrlTemplate for the handler to build each court's template", () => {
     expect(buildListCourts().bookingUrlTemplate).toBe(bookingUrlTemplate);
   });
 });
 
 describe("S10 R2.8 the list-courts wiring reaches no DynamoDB, SQS or SES", () => {
-  it("imports no AWS SDK package, no shared SDK clients and no adapter except the Better provider", () => {
+  it("imports no AWS SDK package, no shared SDK clients and no adapter except the booking template builder", () => {
     const forbidden: string[] = moduleImports(BUILDER, readSrc(BUILDER))
       .filter(
         (i: ModuleImport) =>
           i.target.startsWith("@aws-sdk/") ||
           i.target === "composition/clients" ||
-          (i.target.startsWith("adapters/") && i.target !== "adapters/booking-providers/better/BetterProvider"),
+          (i.target.startsWith("adapters/") && i.target !== "adapters/booking-providers/bookingUrlTemplate"),
       )
       .map((i: ModuleImport) => `${BUILDER}:${i.line} → ${i.target}`);
 

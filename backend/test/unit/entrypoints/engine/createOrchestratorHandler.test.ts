@@ -30,6 +30,18 @@ class FakeQueueCourtChecks implements Pick<QueueCourtChecks, "execute"> {
 // an ISO 8601 UTC timestamp. Scheduler invokes with this custom input, not an EventBridge event envelope.
 const SCHEDULE_EVENT: unknown = loadEventFixture("schedule");
 const SCHEDULED_TIME: string = "2026-12-27T10:00:00Z";
+/** The catalogue's three court IDs in COURTS order: the three Better courts (the ClubSpark ones are withheld). */
+const COURT_IDS: readonly string[] = [
+  "highbury-tennis",
+  "tennis-court-outdoor",
+  "tufnell-park-tennis",
+  // The five ClubSpark courts are withheld from COURTS (Cloudflare challenges AWS IPs).
+  // "brockwell-park-tennis",
+  // "clapham-common-tennis",
+  // "finsbury-park-tennis",
+  // "victoria-park-tennis",
+  // "wimbledon-park-tennis",
+];
 
 function queuedIds(queue: RecordingCourtCheckQueue): string[] {
   return queue.calls.flat().map((id: CourtId) => id.value);
@@ -42,7 +54,7 @@ describe("R2.3 createOrchestratorHandler queues the catalogue and logs the run",
 
   // The real use case on the catalogue, with a recording queue, so the result is the catalogue size (R2.1). S05
   // renames this case and its expectations for the third court (S05 R1.5, R2.1; R13.9 allows it).
-  it("queues each catalogue court once and returns { courtsQueued: 3 } for the schedule fixture", async () => {
+  it("queues each of the three catalogue courts once and returns { courtsQueued: 3 } for the schedule fixture", async () => {
     const queue: RecordingCourtCheckQueue = new RecordingCourtCheckQueue();
     const logger: RecordingLogSink = new RecordingLogSink();
     const handler: OrchestratorHandler = createOrchestratorHandler({
@@ -53,7 +65,7 @@ describe("R2.3 createOrchestratorHandler queues the catalogue and logs the run",
     const result: OrchestratorResult = await handler(SCHEDULE_EVENT, lambdaContext());
 
     expect(result).toStrictEqual({ courtsQueued: 3 });
-    expect(queuedIds(queue)).toEqual(["highbury-tennis", "tennis-court-outdoor", "tufnell-park-tennis"]);
+    expect(queuedIds(queue)).toEqual(COURT_IDS);
   });
 
   it("logs `court checks queued` once at info level with scheduledTime and courtsQueued", async () => {

@@ -1,0 +1,405 @@
+{
+  "TimeZone": "Europe/London",
+  "EarliestStartTime": 420,
+  "LatestEndTime": 1260,
+  "MinimumInterval": 60,
+  "HideResourceProperties": false,
+  "ResourceGroups": [
+    {
+      "ID": "03a2d315-2b9a-411d-8891-1bfde4cb4cf3",
+      "Name": "default",
+      "SortOrder": 0,
+      "HideResourceProperties": false
+    }
+  ],
+  "Resources": [
+    {
+      "ID": "04b5140e-93d8-4aa4-a8a7-86d5c34258ca",
+      "ResourceGroupID": "03a2d315-2b9a-411d-8891-1bfde4cb4cf3",
+      "Name": "Court 1",
+      "Number": 0,
+      "Location": 0,
+      "Lighting": 0,
+      "Surface": 6,
+      "Size": 0,
+      "Category": 1,
+      "Days": [
+        {
+          "Date": "2026-12-30T00:00:00",
+          "Sessions": [
+            {
+              "ID": "fa5f2e8a-76fe-4c00-b7f1-87fff88b8189",
+              "Category": 0,
+              "SubCategory": 0,
+              "Name": "2nd Nov - 14 Feb 4pm close",
+              "StartTime": 420,
+              "EndTime": 960,
+              "Interval": 60,
+              "IsCompletedEarly": false,
+              "MaxSinglesSlots": 0,
+              "MaxDoublesSlots": 0,
+              "Capacity": 1,
+              "Recurrence": false,
+              "Cost": 8.0,
+              "CostFrom": 8.0,
+              "CourtCost": 8.0,
+              "LightingCost": 0.0,
+              "MemberPrice": 0.0,
+              "GuestPrice": 0.0
+            },
+            {
+              "ID": "00000000-0000-0000-0000-000000000000",
+              "Category": 8000,
+              "SubCategory": 0,
+              "Name": "Closed",
+              "Colour": "#d1d1d1",
+              "StartTime": 960,
+              "EndTime": 1260,
+              "Interval": 300,
+              "IsCompletedEarly": false,
+              "MaxSinglesSlots": 0,
+              "MaxDoublesSlots": 0,
+              "Capacity": 0,
+              "Recurrence": false,
+              "CostFrom": 0.0,
+              "CourtCost": 0.0,
+              "LightingCost": 0.0,
+              "MemberPrice": 0.0,
+              "GuestPrice": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ID": "de5db328-f146-4891-9229-02a8cc74f655",
+      "ResourceGroupID": "03a2d315-2b9a-411d-8891-1bfde4cb4cf3",
+      "Name": "Court 2",
+      "Number": 1,
+      "Location": 0,
+      "Lighting": 0,
+      "Surface": 6,
+      "Size": 0,
+      "Category": 1,
+      "Days": [
+        {
+          "Date": "2026-12-30T00:00:00",
+          "Sessions": [
+            {
+              "ID": "fa5f2e8a-76fe-4c00-b7f1-87fff88b8189",
+              "Category": 0,
+              "SubCategory": 0,
+              "Name": "2nd Nov - 14 Feb 4pm close",
+              "StartTime": 420,
+              "EndTime": 960,
+              "Interval": 60,
+              "IsCompletedEarly": false,
+              "MaxSinglesSlots": 0,
+              "MaxDoublesSlots": 0,
+              "Capacity": 1,
+              "Recurrence": false,
+              "Cost": 8.0,
+              "CostFrom": 8.0,
+              "CourtCost": 8.0,
+              "LightingCost": 0.0,
+              "MemberPrice": 0.0,
+              "GuestPrice": 0.0
+            },
+            {
+              "ID": "00000000-0000-0000-0000-000000000000",
+              "Category": 8000,
+              "SubCategory": 0,
+              "Name": "Closed",
+              "Colour": "#d1d1d1",
+              "StartTime": 960,
+              "EndTime": 1260,
+              "Interval": 300,
+              "IsCompletedEarly": false,
+              "MaxSinglesSlots": 0,
+              "MaxDoublesSlots": 0,
+              "Capacity": 0,
+              "Recurrence": false,
+              "CostFrom": 0.0,
+              "CourtCost": 0.0,
+              "LightingCost": 0.0,
+              "MemberPrice": 0.0,
+              "GuestPrice": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ID": "30678b07-8d9b-4253-9ed2-a67b7e9b2194",
+      "ResourceGroupID": "03a2d315-2b9a-411d-8891-1bfde4cb4cf3",
+      "Name": "Court 3",
+      "Number": 2,
+      "Location": 0,
+      "Lighting": 0,
+      "Surface": 6,
+      "Size": 0,
+      "Category": 1,
+      "Days": [
+        {
+          "Date": "2026-12-30T00:00:00",
+          "Sessions": [
+            {
+              "ID": "fa5f2e8a-76fe-4c00-b7f1-87fff88b8189",
+              "Category": 0,
+              "SubCategory": 0,
+              "Name": "2nd Nov - 14 Feb 4pm close",
+              "StartTime": 420,
+              "EndTime": 600,
+              "Interval": 60,
+              "IsCompletedEarly": false,
+              "MaxSinglesSlots": 0,
+              "MaxDoublesSlots": 0,
+              "Capacity": 1,
+              "Recurrence": false,
+              "Cost": 8.0,
+              "CostFrom": 8.0,
+              "CourtCost": 8.0,
+              "LightingCost": 0.0,
+              "MemberPrice": 0.0,
+              "GuestPrice": 0.0
+            },
+            {
+              "ID": "31c9c1b4-2afa-440e-8f15-119765d7e40b",
+              "Category": 1000,
+              "SubCategory": 0,
+              "Name": "Booking",
+              "Colour": "#fcfabd",
+              "StartTime": 600,
+              "EndTime": 720,
+              "Interval": 120,
+              "IsCompletedEarly": false,
+              "MaxSinglesSlots": 0,
+              "MaxDoublesSlots": 0,
+              "Capacity": 0,
+              "Recurrence": false,
+              "CostFrom": 0.0,
+              "CourtCost": 16.0,
+              "LightingCost": 0.0,
+              "MemberPrice": 0.0,
+              "GuestPrice": 0.0
+            },
+            {
+              "ID": "fa5f2e8a-76fe-4c00-b7f1-87fff88b8189",
+              "Category": 0,
+              "SubCategory": 0,
+              "Name": "2nd Nov - 14 Feb 4pm close",
+              "StartTime": 720,
+              "EndTime": 960,
+              "Interval": 60,
+              "IsCompletedEarly": false,
+              "MaxSinglesSlots": 0,
+              "MaxDoublesSlots": 0,
+              "Capacity": 1,
+              "Recurrence": false,
+              "Cost": 8.0,
+              "CostFrom": 8.0,
+              "CourtCost": 8.0,
+              "LightingCost": 0.0,
+              "MemberPrice": 0.0,
+              "GuestPrice": 0.0
+            },
+            {
+              "ID": "00000000-0000-0000-0000-000000000000",
+              "Category": 8000,
+              "SubCategory": 0,
+              "Name": "Closed",
+              "Colour": "#d1d1d1",
+              "StartTime": 960,
+              "EndTime": 1260,
+              "Interval": 300,
+              "IsCompletedEarly": false,
+              "MaxSinglesSlots": 0,
+              "MaxDoublesSlots": 0,
+              "Capacity": 0,
+              "Recurrence": false,
+              "CostFrom": 0.0,
+              "CourtCost": 0.0,
+              "LightingCost": 0.0,
+              "MemberPrice": 0.0,
+              "GuestPrice": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ID": "dbd31c8c-fdea-40b1-9013-b0d72442fced",
+      "ResourceGroupID": "03a2d315-2b9a-411d-8891-1bfde4cb4cf3",
+      "Name": "Court 4",
+      "Number": 3,
+      "Location": 0,
+      "Lighting": 0,
+      "Surface": 6,
+      "Size": 0,
+      "Category": 1,
+      "Days": [
+        {
+          "Date": "2026-12-30T00:00:00",
+          "Sessions": [
+            {
+              "ID": "fa5f2e8a-76fe-4c00-b7f1-87fff88b8189",
+              "Category": 0,
+              "SubCategory": 0,
+              "Name": "2nd Nov - 14 Feb 4pm close",
+              "StartTime": 420,
+              "EndTime": 960,
+              "Interval": 60,
+              "IsCompletedEarly": false,
+              "MaxSinglesSlots": 0,
+              "MaxDoublesSlots": 0,
+              "Capacity": 1,
+              "Recurrence": false,
+              "Cost": 8.0,
+              "CostFrom": 8.0,
+              "CourtCost": 8.0,
+              "LightingCost": 0.0,
+              "MemberPrice": 0.0,
+              "GuestPrice": 0.0
+            },
+            {
+              "ID": "00000000-0000-0000-0000-000000000000",
+              "Category": 8000,
+              "SubCategory": 0,
+              "Name": "Closed",
+              "Colour": "#d1d1d1",
+              "StartTime": 960,
+              "EndTime": 1260,
+              "Interval": 300,
+              "IsCompletedEarly": false,
+              "MaxSinglesSlots": 0,
+              "MaxDoublesSlots": 0,
+              "Capacity": 0,
+              "Recurrence": false,
+              "CostFrom": 0.0,
+              "CourtCost": 0.0,
+              "LightingCost": 0.0,
+              "MemberPrice": 0.0,
+              "GuestPrice": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ID": "75c7a6d6-77f2-498e-80a9-aa942863f8b2",
+      "ResourceGroupID": "03a2d315-2b9a-411d-8891-1bfde4cb4cf3",
+      "Name": "Court 5",
+      "Number": 4,
+      "Location": 0,
+      "Lighting": 0,
+      "Surface": 6,
+      "Size": 0,
+      "Category": 1,
+      "Days": [
+        {
+          "Date": "2026-12-30T00:00:00",
+          "Sessions": [
+            {
+              "ID": "fa5f2e8a-76fe-4c00-b7f1-87fff88b8189",
+              "Category": 0,
+              "SubCategory": 0,
+              "Name": "2nd Nov - 14 Feb 4pm close",
+              "StartTime": 420,
+              "EndTime": 960,
+              "Interval": 60,
+              "IsCompletedEarly": false,
+              "MaxSinglesSlots": 0,
+              "MaxDoublesSlots": 0,
+              "Capacity": 1,
+              "Recurrence": false,
+              "Cost": 8.0,
+              "CostFrom": 8.0,
+              "CourtCost": 8.0,
+              "LightingCost": 0.0,
+              "MemberPrice": 0.0,
+              "GuestPrice": 0.0
+            },
+            {
+              "ID": "00000000-0000-0000-0000-000000000000",
+              "Category": 8000,
+              "SubCategory": 0,
+              "Name": "Closed",
+              "Colour": "#d1d1d1",
+              "StartTime": 960,
+              "EndTime": 1260,
+              "Interval": 300,
+              "IsCompletedEarly": false,
+              "MaxSinglesSlots": 0,
+              "MaxDoublesSlots": 0,
+              "Capacity": 0,
+              "Recurrence": false,
+              "CostFrom": 0.0,
+              "CourtCost": 0.0,
+              "LightingCost": 0.0,
+              "MemberPrice": 0.0,
+              "GuestPrice": 0.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ID": "04bc2381-76ef-4d60-8af5-7067b4d46d44",
+      "ResourceGroupID": "03a2d315-2b9a-411d-8891-1bfde4cb4cf3",
+      "Name": "Court 6",
+      "Number": 5,
+      "Location": 0,
+      "Lighting": 0,
+      "Surface": 6,
+      "Size": 0,
+      "Category": 1,
+      "Days": [
+        {
+          "Date": "2026-12-30T00:00:00",
+          "Sessions": [
+            {
+              "ID": "fa5f2e8a-76fe-4c00-b7f1-87fff88b8189",
+              "Category": 0,
+              "SubCategory": 0,
+              "Name": "2nd Nov - 14 Feb 4pm close",
+              "StartTime": 420,
+              "EndTime": 960,
+              "Interval": 60,
+              "IsCompletedEarly": false,
+              "MaxSinglesSlots": 0,
+              "MaxDoublesSlots": 0,
+              "Capacity": 1,
+              "Recurrence": false,
+              "Cost": 8.0,
+              "CostFrom": 8.0,
+              "CourtCost": 8.0,
+              "LightingCost": 0.0,
+              "MemberPrice": 0.0,
+              "GuestPrice": 0.0
+            },
+            {
+              "ID": "00000000-0000-0000-0000-000000000000",
+              "Category": 8000,
+              "SubCategory": 0,
+              "Name": "Closed",
+              "Colour": "#d1d1d1",
+              "StartTime": 960,
+              "EndTime": 1260,
+              "Interval": 300,
+              "IsCompletedEarly": false,
+              "MaxSinglesSlots": 0,
+              "MaxDoublesSlots": 0,
+              "Capacity": 0,
+              "Recurrence": false,
+              "CostFrom": 0.0,
+              "CourtCost": 0.0,
+              "LightingCost": 0.0,
+              "MemberPrice": 0.0,
+              "GuestPrice": 0.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

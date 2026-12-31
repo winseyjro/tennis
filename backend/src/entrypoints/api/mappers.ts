@@ -12,7 +12,7 @@ import type {
 import type { z } from "zod";
 import type { Page } from "../../application/ports/Page";
 import type { CourtList } from "../../application/use-cases/ListCourts";
-import type { Court } from "../../domain/courts/Court";
+import type { BookingSystem, Court } from "../../domain/courts/Court";
 import type { CourtId } from "../../domain/courts/CourtId";
 import type { Notification } from "../../domain/notifications/Notification";
 import type { DayTimeWindow } from "../../domain/preferences/DayTimeWindow";
@@ -21,6 +21,9 @@ import type { SlotId } from "../../domain/slots/SlotId";
 import type { CallerIdentity } from "../shared/auth";
 /** What an issue with an empty path names: the request body as a whole, e.g. a JSON array instead of an object. */
 const ROOT_PATH: string = "body";
+
+/** The booking system's name in the SPA's link label (S12 D14). The Record type makes a new system name itself. */
+const PROVIDER_NAMES: Readonly<Record<BookingSystem, string>> = { better: "Better", clubspark: "ClubSpark" };
 /**
  * The input for `Preferences.create`: identity from the token, choices from the body (R5.5). The body schema is
  * strict, so it can't carry an email or name; taking them from the identity is what makes the claims authoritative.
@@ -74,7 +77,7 @@ export function toNotificationsResponse(page: Page<Notification>): Notifications
 }
 /**
  * The GET /courts body (S10 R2.2): one view per court in catalogue order, and the caps a save is checked against.
- * The template function is passed in because entrypoints may not import the Better adapter that builds it.
+ * The template function is passed in because entrypoints may not import the adapter that builds it.
  */
 export function toCourtsResponse(
   list: CourtList,
@@ -85,6 +88,7 @@ export function toCourtsResponse(
       (court: Court): CourtView => ({
         id: court.id.value,
         name: court.displayName,
+        providerName: PROVIDER_NAMES[court.venue.system],
         bookingUrlTemplate: bookingUrlTemplate(court.venue),
       }),
     ),

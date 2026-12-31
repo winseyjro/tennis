@@ -24,7 +24,12 @@ import type { FixtureRun } from "./printFixtureEmail";
 type ComposedEmail = ReturnType<EmailComposer["compose"]>;
 
 function court(id: string, displayName: string): Court {
-  return { id: CourtId.of(id), displayName, venue: { system: "better", venueSlug: "test-venue", activitySlug: id } };
+  return {
+    id: CourtId.of(id),
+    displayName,
+    venue: { system: "better", venueSlug: "test-venue", activitySlug: id },
+    daysAhead: 6,
+  };
 }
 
 // Display names that appear nowhere else in an email (not in URLs, not in each other), so a header can be found by

@@ -50,8 +50,14 @@ const SECTION_HEADING = "text-lg font-semibold text-ink";
 
 /** What a shared link opens: the landing page on the Prod_Origin, whose Open Graph tags make the preview (D40). */
 const SHARE_URL = "https://courtping.net/";
-/** The only booking site a link may lead to (R18.4); a template that resolves anywhere else gets no link. */
-const BETTER_BOOKINGS = "https://bookings.better.org.uk/";
+/**
+ * The only booking pages a link may lead to (R18.4): Better's, and since S12 the LTA Play court pages ClubSpark
+ * venues book through (S12 D13). A template that resolves anywhere else gets no link.
+ */
+const BOOKING_SITES: readonly string[] = [
+  "https://bookings.better.org.uk/",
+  "https://www.lta.org.uk/play/book-a-tennis-court/courts/",
+];
 /** S07's NOTIFICATIONS_PAGE_SIZE: a first page this long may have more recent alerts behind it (RI2). */
 const PAGE_SIZE = 20;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -92,7 +98,8 @@ function recentCount(items: readonly NotificationView[], now: Date): string {
 function bookingUrl(court: CourtView | undefined, date: string): string | null {
   if (court === undefined) return null;
   const url: string = court.bookingUrlTemplate.replaceAll("{date}", date);
-  return url.startsWith(BETTER_BOOKINGS) ? url : null;
+  // replaceAll leaves a template without {date} as it is, as ClubSpark's are (S12 design Q8).
+  return BOOKING_SITES.some((site: string) => url.startsWith(site)) ? url : null;
 }
 
 function saveFailureMessage(error: unknown, active: boolean): string {
@@ -416,7 +423,7 @@ function SlotRow({
           rel="noopener noreferrer"
           className={buttonClasses("secondary", "text-sm")}
         >
-          Book on Better
+          Book on {court?.providerName}
           <span className="sr-only">
             {" "}
             for {slot.startTime} on {date} at {name} (opens in a new tab)
@@ -436,7 +443,7 @@ function Share(): ReactElement {
   async function share(): Promise<void> {
     if (canShare) {
       try {
-        await navigator.share({ title: "CourtPing", text: "Islington tennis court alerts", url: SHARE_URL });
+        await navigator.share({ title: "CourtPing", text: "London tennis court alerts", url: SHARE_URL });
       } catch {
         // Closing the share sheet rejects too; either way there is nothing to tell the user.
       }

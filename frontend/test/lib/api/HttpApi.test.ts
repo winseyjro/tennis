@@ -153,7 +153,10 @@ describe("R11.3 2xx bodies are schema-checked", () => {
       name: "courts with an http booking template",
       reply: {
         status: 200,
-        json: { ...COURTS_RESPONSE, courts: [{ id: "x", name: "X", bookingUrlTemplate: "http://example.com/{date}" }] },
+        json: {
+          ...COURTS_RESPONSE,
+          courts: [{ id: "x", name: "X", providerName: "X", bookingUrlTemplate: "http://example.com/{date}" }],
+        },
       },
       call: 0,
     },
