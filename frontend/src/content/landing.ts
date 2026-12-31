@@ -61,7 +61,6 @@ export interface LandingContent {
 }
 
 const CHECKED: string = "2026-12-29";
-const CLUBSPARK_CHECKED: string = "2026-12-30";
 
 const COURTS: readonly LandingCourt[] = [
   {
@@ -85,93 +84,55 @@ const COURTS: readonly LandingCourt[] = [
     source: "https://www.better.org.uk/leisure-centre/london/islington/islington-parks/3041-islington-parks",
     checked: CHECKED,
   },
-  // S12: the user gave these five areas on 2026-12-30; nobody has checked them against the live pages yet. Each
-  // source is the court's LTA Play page from the catalogue, which is where to check them.
-  {
-    id: "brockwell-park-tennis",
-    name: "Brockwell Park Tennis",
-    area: "Herne Hill",
-    source: "https://www.lta.org.uk/play/book-a-tennis-court/courts/brockwell-park_03a2d315-2b9a-411d-8891-1bfde4cb4cf3/",
-    checked: CLUBSPARK_CHECKED,
-  },
-  {
-    id: "clapham-common-tennis",
-    name: "Clapham Common Tennis",
-    area: "Clapham",
-    source: "https://www.lta.org.uk/play/book-a-tennis-court/courts/clapham-common_2fb20762-62d1-4fc7-961c-f4404d4d1ae8/",
-    checked: CLUBSPARK_CHECKED,
-  },
-  {
-    id: "finsbury-park-tennis",
-    name: "Finsbury Park Tennis",
-    area: "Finsbury Park",
-    source: "https://www.lta.org.uk/play/book-a-tennis-court/courts/finsbury-park_422ffc17-2283-483d-8ec3-65f7fda31a05/",
-    checked: CLUBSPARK_CHECKED,
-  },
-  {
-    id: "victoria-park-tennis",
-    name: "Victoria Park Tennis",
-    area: "Hackney",
-    source:
-      "https://www.lta.org.uk/play/book-a-tennis-court/courts/victoria-park-tennis-courts_ad10232d-557e-49d8-a9fe-33cfa275be15/",
-    checked: CLUBSPARK_CHECKED,
-  },
-  {
-    id: "wimbledon-park-tennis",
-    name: "Wimbledon Park Tennis",
-    area: "Wimbledon",
-    source: "https://www.lta.org.uk/play/book-a-tennis-court/courts/wimbledon-park_b1a2dc34-d3b5-4b01-930e-bbd9c40b2464/",
-    checked: CLUBSPARK_CHECKED,
-  },
+  // The five ClubSpark courts are withheld; see the "Withheld" note in backend/src/domain/courts/courts.ts.
 ];
 
 export const LANDING: LandingContent = {
   title: "CourtPing · London tennis court alerts",
   description:
-    "Free email alerts when a tennis court opens up at Better and ClubSpark courts across London. Pick your times; we watch the bookings.",
+    "Free email alerts when a tennis court opens up across London. Pick your times; we watch the bookings.",
   promise: "Get an email the moment a London court opens up",
-  lede: "Pick your courts and times. CourtPing watches the Better and ClubSpark bookings and emails you when a court comes free.",
+  lede: "Pick your courts and times. CourtPing watches the bookings and emails you when a court comes free.",
   steps: [
     { title: "Pick your courts", text: "Choose any of the London courts we watch." },
     { title: "Pick your times", text: "Say which days and hours suit you, such as weekday evenings." },
     {
       title: "Book from the email",
-      text: "When a court opens up at one of your times, we email you a link to book it on Better or ClubSpark.",
+      text: "When a court opens up at one of your times, we email you a link to book it.",
     },
   ],
-  courtsIntro: "CourtPing watches these courts, booked through Better or ClubSpark.",
+  courtsIntro: "CourtPing watches these courts.",
   courts: COURTS,
   sampleAlert: {
     subject: "2 tennis courts available",
     intro: "We found 2 slots that match your alerts:",
     courtName: (COURTS[1] as LandingCourt).name,
     slots: [{ when: "Sat 4 Jul, 19:00" }, { when: "Sat 4 Jul, 20:00" }],
-    bookLabel: "Book on Better",
+    bookLabel: "Book now",
   },
   faq: [
     {
       question: "Is it free?",
-      answer: "Yes. CourtPing costs nothing to use. You pay only for a court you book, on Better or ClubSpark.",
+      answer: "Yes. CourtPing costs nothing to use. You pay only for a court you book.",
       source: ".kiro/specs/10-frontend-app/requirements.md#requirement-20-landing-page-and-link-previews",
       checked: CHECKED,
     },
     {
       question: "Does it book for me?",
-      answer: "No. The email links to the court on Better or ClubSpark, and you book it there yourself.",
+      answer: "No. The email links to the court's booking page, and you book it there yourself.",
       source: "SPEC.md#non-goals-out-of-scope",
       checked: CHECKED,
     },
     {
-      question: "Is it run by Better or ClubSpark?",
-      answer:
-        "No. CourtPing is independent and isn't affiliated with Better, GLL, ClubSpark, the LTA or any council. Courts are still booked on Better or ClubSpark.",
-      source: ".kiro/specs/10-frontend-app/requirements.md#requirement-20-landing-page-and-link-previews",
-      checked: CHECKED,
+      question: "I can't see my court?",
+      answer: "More courts are coming soon. Register your interest by emailing help@courtping.net.",
+      source: ".kiro/specs/15-buy-me-a-coffee/requirements.md#requirement-7-public-copy-names-no-provider",
+      checked: "2026-12-31",
     },
     {
       question: "When do new slots appear?",
       answer:
-        "Better releases the next day's slots at 10pm, and courts also come free when someone cancels. CourtPing checks every 15 minutes from 7am to midnight, and more often just after 10pm.",
+        "Courts often release the next day's slots at 10pm, and they also come free when someone cancels. CourtPing checks every 15 minutes from 7am to midnight, and more often just after 10pm.",
       source: "infrastructure/lib/constructs/NotificationEngine.ts",
       checked: CHECKED,
     },

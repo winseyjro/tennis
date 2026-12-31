@@ -4,9 +4,10 @@
 
 S15 (`15-buy-me-a-coffee`) adds a "Buy me a coffee" link to `https://buymeacoffee.com/courtping` in Home's share
 card and in the public footer. It is a plain link that opens in a new tab; no Buy Me a Coffee script, widget or image
-is loaded.
+is loaded. It also updates the public copy so it no longer names Better or ClubSpark (Requirement 7), and drops the five
+unsupported ClubSpark courts from the Landing_Page's list (Requirement 8).
 
-The scope comes from [design.md](./design.md) (draft 2, gate 1 answered on 2026-12-30). Requirement 1 depends on the
+The scope comes from [design.md](./design.md) (draft 3). Requirement 1 depends on the
 open Q6 and is dropped if you choose Home only. Criterion IDs are written `R<n>.<m>`. S15 touches no access pattern.
 
 ## Glossary
@@ -25,6 +26,9 @@ open Q6 and is dropped if you choose Home only. Criterion IDs are written `R<n>.
   one Coffee_Link.
 - **Public_Footer**: `PublicFooter`, the `<footer>` (contentinfo landmark) of every page under `PublicLayout`.
 - **Public_Page**: `/`, `/sign-in`, `/sign-up`, `/confirm`, `/forgot-password`, `/reset-password` and Not Found.
+- **Provider_Name**: any of `Better`, `ClubSpark` or `GLL`, in any letter case.
+- **Public_Copy**: the text of `LANDING` in `frontend/src/content/landing.ts` and `INDEPENDENCE_LINE` in
+  `PublicFooter.tsx`, as shown on the Public_Pages and in the prerendered `dist/index.html`.
 - **Verify_Command**: `npm run verify`.
 
 ## Requirements
@@ -38,7 +42,8 @@ support it.
 
 1. THE Public_Footer SHALL show the Coffee_Line on every Public_Page.
 2. THE Coffee_Line SHALL come after the support address paragraph in the Public_Footer.
-3. THE Public_Footer SHALL keep its independence line and support address paragraph word for word.
+3. THE Public_Footer SHALL keep its support address paragraph word for word, and its independence line SHALL read as
+   Requirement 7.2 says.
 4. THE prerendered `dist/index.html` SHALL hold the Coffee_Link inside its `<footer>`, so it shows before the JS loads.
 
 ### Requirement 2: The link in Home's share card
@@ -75,6 +80,43 @@ the share button, so I can support CourtPing in the same place I'd tell a friend
 5. THE Repository SHALL have no change under `backend/`, `infrastructure/`, `packages/` or `legacy/`.
 6. Nothing SHALL be deployed to `TennisProd-*` or `TennisNotifierStack`.
 
+### Requirement 7: Public copy names no provider
+
+**User Story:** As the owner, I want the public pages to name no booking provider, so the copy stays true as CourtPing
+adds courts on other sites.
+
+#### Acceptance Criteria
+
+1. THE Public_Copy SHALL contain no Provider_Name, apart from each court's `source` URL, which is provenance and not
+   shown.
+2. THE Public_Footer's independence line SHALL read `CourtPing is independent and isn't affiliated with the LTA or any
+   council.`
+3. THE Landing_Page's FAQ SHALL hold four items in this order: "Is it free?", "Does it book for me?", "I can't see my
+   court?", "When do new slots appear?".
+4. THE FAQ item "I can't see my court?" SHALL answer `More courts are coming soon. Register your interest by emailing help@courtping.net.`, replacing "Is it run by Better or
+   ClubSpark?".
+5. EVERY FAQ item, including the new one, SHALL keep a `source` that exists in the repository and a `checked` date that
+   is a real date no later than today (S10 R20.6).
+6. THE `<title>`, meta description and prerendered `dist/index.html` SHALL contain no Provider_Name in their visible
+   text.
+7. THE signed-in screens and the emails SHALL be unchanged.
+8. THE exact new text SHALL be as design.md "Scope" lists it.
+
+### Requirement 8: The Landing_Page lists only courts CourtPing watches
+
+**User Story:** As a visitor, I want the page I sign up from to list only courts I can get alerts for, so I don't
+sign up expecting a court that isn't covered.
+
+#### Acceptance Criteria
+
+1. THE Landing_Page's "Courts we watch" section SHALL list exactly the courts in the backend catalogue
+   (`backend/src/domain/courts/courts.ts`), by ID and display name, in catalogue order.
+2. THE Landing_Page SHALL NOT name Brockwell Park, Clapham Common, Finsbury Park, Victoria Park or Wimbledon Park
+   Tennis.
+3. THE Landing_Page's drift test SHALL hold the list to the catalogue with no exemption list.
+4. THE court entries' `source` and `checked` rule (S10 R20.6) SHALL still hold for the remaining courts.
+5. THE backend catalogue SHALL be unchanged.
+
 ### Requirement 5: Dev deploy and evidence (gate 5)
 
 #### Acceptance Criteria
@@ -85,7 +127,8 @@ the share button, so I can support CourtPing in the same place I'd tell a friend
 3. AFTER the deploy, on the dev site signed in, the Share_Card SHALL show both rows at 375 px and at desktop width,
    and the Coffee_Link SHALL open the Coffee_URL in a new tab.
 4. AFTER the deploy, the share button SHALL still share or copy `https://courtping.net/`.
-5. AFTER the deploy, on the dev site signed out, the Coffee_Line SHALL show in the footer of `/` and `/sign-in`, and
+5. AFTER the deploy, on the dev site signed out, the Landing_Page SHALL show no Provider_Name and the new FAQ item,
+   and the Coffee_Line SHALL show in the footer of `/` and `/sign-in`, and
    its link SHALL open the Coffee_URL in a new tab.
 6. AFTER the deploy, the browser console on those pages SHALL show no CSP violation.
 
