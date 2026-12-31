@@ -15,7 +15,9 @@ import { CourtDayHour } from "../../../../src/domain/preferences/CourtDayHour";
 import { UserId } from "../../../../src/domain/shared/UserId";
 import { createSubscriptionSyncHandler } from "../../../../src/entrypoints/engine/createSubscriptionSyncHandler";
 import { type AppliedSubscription, InMemorySubscriptionRepository } from "../../../fakes/InMemorySubscriptionRepository";
+import { FixedClock } from "../../../fakes/FixedClock";
 import { type LogEntry, RecordingLogSink } from "../../../fakes/RecordingLogSink";
+import { RecordingUserNotificationQueue } from "../../../fakes/RecordingUserNotificationQueue";
 import { EXAMPLE_USER_ID } from "../../adapters/dynamodb/user-preferences/exampleItem";
 import { loadStreamEvent, loadStreamRecord, type StreamFixture } from "../../adapters/dynamodb/streams/streamFixtures";
 import { lambdaContext } from "../handlerFixtures";
@@ -46,6 +48,7 @@ const IMAGE_KEYS: readonly string[] = ((): string[] => {
 })();
 
 interface Harness {
+  readonly welcomeQueue: RecordingUserNotificationQueue;
   readonly journal: string[];
   readonly subscriptions: InMemorySubscriptionRepository;
   readonly logger: RecordingLogSink;
@@ -62,7 +65,15 @@ interface HarnessOptions {
   readonly logger?: RecordingLogSink;
   readonly decode?: Decode;
   readonly journal?: string[];
+  /** The welcome queue the handler's QueueWelcome dependency writes to (S14). */
+  readonly welcomeQueue?: RecordingUserNotificationQueue;
 }
+
+/** The instant the S14 cases run at: one minute after the insert fixture's ApproximateCreationDateTime (1798106400). */
+const FIXTURE_CREATED_SECONDS: number = 1798106400;
+const NOW: Date = new Date((FIXTURE_CREATED_SECONDS + 60) * 1000);
+/** S14 D4: a record this old or older queues nothing. */
+const FIFTEEN_MINUTES_MS: number = 900_000;
 
 // Rows are seeded through apply, then the journal and the applies record are cleared, as SyncSubscriptions.test.ts
 // does, so each case sees only the handler's own calls.
@@ -76,12 +87,41 @@ async function harness(rows: readonly SeedRows[] = [], options: HarnessOptions =
   journal.splice(0);
   subscriptions.applies.splice(0);
   const logger: RecordingLogSink = options.logger ?? new RecordingLogSink();
-  const handler: SyncHandler = createSubscriptionSyncHandler({
+  const welcomeQueue: RecordingUserNotificationQueue =
+    options.welcomeQueue ?? new RecordingUserNotificationQueue();
+  // A variable, not an object literal in the call, so the S14 dependencies type-check before the handler declares
+  // them. QueueWelcome is a one-method wrapper, so a structural stand-in over the recording queue is enough here.
+  const deps = {
     decode: options.decode ?? decodePreferencesChange,
     syncSubscriptions: new SyncSubscriptions(subscriptions),
     logger,
-  });
-  return { journal, subscriptions, logger, handler };
+    queueWelcome: { execute: (userId: UserId): Promise<void> => welcomeQueue.enqueueWelcome(userId) },
+    clock: new FixedClock(NOW),
+  };
+  const handler: SyncHandler = createSubscriptionSyncHandler(deps);
+  return { journal, subscriptions, logger, handler, welcomeQueue };
+}
+
+/** The fixture's INSERT record, `ageMs` old at NOW, or with no creation time when `ageMs` is undefined. */
+function insertRecordAged(ageMs: number | undefined): DynamoDBRecord {
+  const record: DynamoDBRecord = loadStreamRecord("preferences-insert");
+  const stream: StreamRecord = record.dynamodb ?? {};
+  if (ageMs === undefined) delete stream.ApproximateCreationDateTime;
+  else stream.ApproximateCreationDateTime = (NOW.getTime() - ageMs) / 1000;
+  return record;
+}
+
+/** The INSERT fixture with its NewImage paused. */
+function inactiveInsert(): DynamoDBRecord {
+  const record: DynamoDBRecord = insertRecordAged(60_000);
+  const newImage: Record<string, AttributeValue> | undefined = record.dynamodb?.NewImage;
+  if (newImage === undefined) throw new Error("preferences-insert has no NewImage");
+  newImage["active"] = { BOOL: false };
+  return record;
+}
+
+function welcomeUsers(queue: RecordingUserNotificationQueue): string[] {
+  return queue.welcomeCalls.map((userId: UserId) => userId.value);
 }
 
 function strings(keys: readonly CourtDayHour[]): string[] {
@@ -417,7 +457,8 @@ describe("R11.7, R9.4 createSubscriptionSyncHandler logs `subscriptions synced` 
     expect(lines).toHaveLength(1);
     expect(lines[0]?.level).toBe("info");
     expect(lines[0]?.attributes).toEqual({ userId: ALICE.value, eventName, ...counts });
-    expect(logger.entries).toHaveLength(1);
+    // S14 R1.1 adds a `welcome queued` line after an INSERT's sync line; this case is about the sync line alone.
+    expect(logger.entries.filter((line: LogEntry) => line.message !== "welcome queued")).toHaveLength(1);
   });
 
   it("no log line holds the images' email or name, whether a record succeeds or fails", async () => {
@@ -465,5 +506,211 @@ describe("R11 createSubscriptionSyncHandler adds the Lambda context first", () =
     expect(journal).toEqual(["addContext", `keysFor ${ALICE.value}`, `apply ${ALICE.value}`]);
     expect(logger.contexts).toHaveLength(1);
     expect(logger.contexts[0]).toBe(context);
+  });
+});
+
+describe("S14 R1.1 a fresh first save queues one welcome", () => {
+  it("an active INSERT under 15 minutes old queues once for its user and logs `welcome queued` with the userId", async () => {
+    const { welcomeQueue, logger, handler } = await harness();
+
+    const response: DynamoDBBatchResponse = await handler(
+      batchOf(insertRecordAged(60_000)),
+      lambdaContext(CONTEXT_NAME),
+    );
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(welcomeUsers(welcomeQueue)).toEqual([ALICE.value]);
+    expect(welcomeQueue.calls).toEqual([]);
+    const lines: LogEntry[] = logger.withMessage("welcome queued");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.level).toBe("info");
+    expect(lines[0]?.attributes).toEqual({ userId: ALICE.value });
+  });
+
+  it("a record one second under 15 minutes old still queues", async () => {
+    const { welcomeQueue, handler } = await harness();
+
+    await handler(batchOf(insertRecordAged(FIFTEEN_MINUTES_MS - 1000)), lambdaContext(CONTEXT_NAME));
+
+    expect(welcomeUsers(welcomeQueue)).toEqual([ALICE.value]);
+  });
+});
+
+describe("S14 R1.2 a MODIFY or a REMOVE queues nothing", () => {
+  it.each<[string, () => DynamoDBRecord]>([
+    ["MODIFY", () => loadStreamRecord("preferences-modify")],
+    ["REMOVE", () => loadStreamRecord("preferences-remove")],
+  ])("%s: no welcome and no `welcome queued` line", async (_label, record) => {
+    const { welcomeQueue, logger, handler } = await harness([{ userId: ALICE, keys: ["highbury-tennis#3#18"] }]);
+
+    const response: DynamoDBBatchResponse = await handler(batchOf(record()), lambdaContext(CONTEXT_NAME));
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(welcomeQueue.welcomeCalls).toEqual([]);
+    expect(logger.withMessage("welcome queued")).toEqual([]);
+  });
+});
+
+describe("S14 R1.3 an INSERT with alerts off queues nothing", () => {
+  it("active false: rows are synced (none added) and no welcome is queued", async () => {
+    const { welcomeQueue, logger, handler } = await harness();
+
+    const response: DynamoDBBatchResponse = await handler(batchOf(inactiveInsert()), lambdaContext(CONTEXT_NAME));
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(logger.withMessage("subscriptions synced")).toHaveLength(1);
+    expect(welcomeQueue.welcomeCalls).toEqual([]);
+    expect(logger.withMessage("welcome queued")).toEqual([]);
+  });
+});
+
+describe("S14 R1.4 a stale INSERT queues nothing", () => {
+  it.each<[string, number | undefined]>([
+    ["exactly 15 minutes old", FIFTEEN_MINUTES_MS],
+    ["15 minutes and one second old", FIFTEEN_MINUTES_MS + 1000],
+    ["a day old", 86_400_000],
+    ["without ApproximateCreationDateTime", undefined],
+  ])("an INSERT %s: synced, nothing queued", async (_label, ageMs) => {
+    const { welcomeQueue, logger, handler } = await harness();
+
+    const response: DynamoDBBatchResponse = await handler(
+      batchOf(insertRecordAged(ageMs)),
+      lambdaContext(CONTEXT_NAME),
+    );
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(logger.withMessage("subscriptions synced")).toHaveLength(1);
+    expect(welcomeQueue.welcomeCalls).toEqual([]);
+    expect(logger.withMessage("welcome queued")).toEqual([]);
+  });
+});
+
+describe("S14 R1.5 a decode or sync failure queues nothing", () => {
+  const FRESH_BOB: DynamoDBRecord = ((): DynamoDBRecord => {
+    const record: DynamoDBRecord = recordFor("preferences-insert", BOB, "600000000000000000003", "bob-event");
+    (record.dynamodb ?? {}).ApproximateCreationDateTime = (NOW.getTime() - 60_000) / 1000;
+    return record;
+  })();
+
+  it("an undecodable fresh INSERT queues nothing and is a batch item failure; the next record still queues", async () => {
+    const { welcomeQueue, handler } = await harness();
+    // A fresh INSERT whose courts can't be read, so decoding fails.
+    const broken: DynamoDBRecord = recordFor("preferences-insert", ALICE, "600000000000000000001", "alice-event");
+    (broken.dynamodb ?? {}).ApproximateCreationDateTime = (NOW.getTime() - 60_000) / 1000;
+    const newImage: Record<string, AttributeValue> | undefined = broken.dynamodb?.NewImage;
+    if (newImage === undefined) throw new Error("preferences-insert has no NewImage");
+    newImage["courts"] = { S: "not-a-list" };
+
+    const response: DynamoDBBatchResponse = await handler(batchOf(broken, FRESH_BOB), lambdaContext(CONTEXT_NAME));
+
+    expect(response).toStrictEqual({ batchItemFailures: [{ itemIdentifier: "600000000000000000001" }] });
+    expect(welcomeUsers(welcomeQueue)).toEqual([BOB.value]);
+  });
+
+  it("a sync that rejects queues nothing for that record and reports it; the next record still queues", async () => {
+    class FailingForAlice extends InMemorySubscriptionRepository {
+      override keysFor(userId: UserId): Promise<readonly CourtDayHour[]> {
+        return userId.equals(ALICE) ? Promise.reject(new Error("DynamoDB throttled")) : super.keysFor(userId);
+      }
+    }
+    const { welcomeQueue, logger, handler } = await harness([], { subscriptions: new FailingForAlice() });
+    const alice: DynamoDBRecord = recordFor("preferences-insert", ALICE, "600000000000000000001", "alice-event");
+    (alice.dynamodb ?? {}).ApproximateCreationDateTime = (NOW.getTime() - 60_000) / 1000;
+
+    const response: DynamoDBBatchResponse = await handler(batchOf(alice, FRESH_BOB), lambdaContext(CONTEXT_NAME));
+
+    expect(response).toStrictEqual({ batchItemFailures: [{ itemIdentifier: "600000000000000000001" }] });
+    expect(welcomeUsers(welcomeQueue)).toEqual([BOB.value]);
+    expect(logger.withMessage("welcome queued").map((line: LogEntry) => line.attributes["userId"])).toEqual([
+      BOB.value,
+    ]);
+  });
+});
+
+describe("S14 R1.6 an enqueue failure is logged and isn't a batch item failure", () => {
+  class RejectingWelcomeQueue extends RecordingUserNotificationQueue {
+    override enqueueWelcome(): Promise<void> {
+      const failure: Error = new Error("Rate exceeded");
+      failure.name = "ThrottlingException";
+      return Promise.reject(failure);
+    }
+  }
+
+  it("logs `welcome not queued` at warn with userId and the error's name and message, and reports no failure", async () => {
+    const { logger, subscriptions, handler } = await harness([], { welcomeQueue: new RejectingWelcomeQueue() });
+
+    const response: DynamoDBBatchResponse = await handler(
+      batchOf(insertRecordAged(60_000)),
+      lambdaContext(CONTEXT_NAME),
+    );
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(await storedKeys(subscriptions, ALICE)).toEqual([...IMAGE_KEYS]);
+    expect(logger.withMessage("subscriptions synced")).toHaveLength(1);
+    expect(logger.withMessage("welcome queued")).toEqual([]);
+    expect(logger.withMessage("subscription sync failed")).toEqual([]);
+    const lines: LogEntry[] = logger.withMessage("welcome not queued");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.level).toBe("warn");
+    expect(lines[0]?.attributes["userId"]).toBe(ALICE.value);
+    expect(loggedError(lines[0])).toStrictEqual({ name: "ThrottlingException", message: "Rate exceeded" });
+  });
+});
+
+describe("S14 R1.7 the welcome is queued after the unchanged `subscriptions synced` line", () => {
+  /** Writes each info line's message into a shared order list. */
+  class OrderedLogSink extends RecordingLogSink {
+    constructor(private readonly order: string[]) {
+      super();
+    }
+
+    override info(...args: Parameters<RecordingLogSink["info"]>): void {
+      const [input] = args;
+      this.order.push(`log ${typeof input === "string" ? input : String(input.message)}`);
+      super.info(...args);
+    }
+  }
+
+  it("orders the sync line, then the enqueue call, then `welcome queued`; the sync line keeps its attributes", async () => {
+    const order: string[] = [];
+    const logger: OrderedLogSink = new OrderedLogSink(order);
+    const welcomeQueue: RecordingUserNotificationQueue = new RecordingUserNotificationQueue({ journal: order });
+    const { handler } = await harness([], { logger, welcomeQueue });
+
+    await handler(batchOf(insertRecordAged(60_000)), lambdaContext(CONTEXT_NAME));
+
+    expect(order).toEqual([
+      "log subscriptions synced",
+      `enqueue welcome ${ALICE.value}`,
+      "log welcome queued",
+    ]);
+    expect(logger.withMessage("subscriptions synced")[0]?.attributes).toEqual({
+      userId: ALICE.value,
+      eventName: "INSERT",
+      added: 16,
+      removed: 0,
+    });
+  });
+});
+
+describe("S14 R1.8 no log line holds the email or name", () => {
+  it("the queued, not-queued and sync lines carry neither the image's email nor its name", async () => {
+    class RejectingWelcomeQueue extends RecordingUserNotificationQueue {
+      override enqueueWelcome(userId: UserId): Promise<void> {
+        return userId.equals(BOB) ? Promise.reject(new Error("Rate exceeded")) : Promise.resolve();
+      }
+    }
+    const { logger, handler } = await harness([], { welcomeQueue: new RejectingWelcomeQueue() });
+    const alice: DynamoDBRecord = insertRecordAged(60_000);
+    const bob: DynamoDBRecord = recordFor("preferences-insert", BOB, "700000000000000000002", "bob-event");
+    (bob.dynamodb ?? {}).ApproximateCreationDateTime = (NOW.getTime() - 60_000) / 1000;
+
+    await handler(batchOf(alice, bob), lambdaContext(CONTEXT_NAME));
+
+    expect(logger.withMessage("welcome queued")).toHaveLength(1);
+    expect(logger.withMessage("welcome not queued")).toHaveLength(1);
+    const text: string = logText(logger);
+    expect(text).not.toContain(IMAGE_EMAIL);
+    expect(text).not.toContain(IMAGE_NAME);
   });
 });

@@ -133,6 +133,34 @@ describe("R9.1 each email part matches its golden file byte for byte", () => {
   });
 });
 
+// S14 R6, R7 (design "Golden files"): the welcome cases.
+
+const WELCOME_CASES: readonly GoldenCase[] = [
+  {
+    name: "welcome-two-courts",
+    recipient: recipient("Alice"),
+    // Out of order on purpose, as in two-courts.
+    slots: [
+      slot("tennis-court-outdoor", "2027-01-06", "19:00", 940, 2),
+      slot("highbury-tennis", "2027-01-05", "20:00", 1100, 3),
+      slot("tennis-court-outdoor", "2027-01-05", "18:00", 1285, 1),
+    ],
+  },
+  { name: "welcome-no-courts", recipient: recipient("Alice"), slots: [] },
+  { name: "welcome-escaped-name", recipient: recipient(`<b>"Tom" & 'Jerry'</b>`), slots: [ONE_SLOT] },
+];
+
+describe("S14 R6, R7 each welcome part matches its golden file byte for byte", () => {
+  describe.each(WELCOME_CASES)("$name", (goldenCase: GoldenCase) => {
+    it.each(PARTS)("$suffix", (part: Part) => {
+      const composer: EmailComposer = new EmailComposer(CATALOGUE, "https://dev.courtping.net");
+      const email: ComposedEmail = composer.composeWelcome(goldenCase.recipient, goldenCase.slots);
+
+      expectGolden(join(GOLDEN_DIR, `${goldenCase.name}.${part.suffix}`), part.of(email), UPDATE);
+    });
+  });
+});
+
 describe("R9.2 golden files are written only with UPDATE_GOLDEN=1", () => {
   let dir: string;
 

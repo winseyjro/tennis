@@ -17,7 +17,9 @@
 > (§8), whose architecture is in [`FRONTEND.md`](./FRONTEND.md). S13 (`13-auth-email-from-domain`) gave `NotifyUser`
 > the dev recipient guard, the daily cap and the permanent-rejection outcome, gave the alert email the CourtPing
 > sender name, sign-off and alerts link (§5.1, §5.2, §6.1, §7, §8), and moved the user pool's emails onto SES, which
-> is infrastructure only.
+> is infrastructure only. S14 (`14-welcome-email`) added the `kind` field on the queue message, `enqueueWelcome`, the
+> `QueueWelcome` and `SendWelcomeEmail` use cases, `EmailComposer.composeWelcome`, the shared `wantedOpenSlots` and
+> `londonTimeOfDay`, and cut `SEND_INTERVAL_MS` to 150.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where) and
 > [`DATA_MODEL.md`](./DATA_MODEL.md) (tables and access patterns `AP-01`…`AP-13`).
@@ -316,8 +318,18 @@ How S06 wired its two use cases (builders in §6.1, handlers in §7, adapters in
   A user queued twice, for example after a stream batch is retried, is skipped in the same way.
 - **Send pacing is wiring, not use-case logic.** `NotifyUser` doesn't know about SES's rate limit. The
   `PacedEmailSender` that `buildNotifyUser` builds once per cold start starts each send at least `SEND_INTERVAL_MS`
-  (1,000 ms, exported from `composition/notifyUser.ts`) after the previous one, which keeps one container under the
-  sandbox's 1 email a second (S06 D7, §8).
+  (150 ms since S14 Q8, exported from `composition/notifyUser.ts`) after the previous one. Two containers
+  (`maxConcurrency` 2) then send at most about 13.3 a second, under the 14 a second granted with production access;
+  S06 D7 set 1,000 ms for the sandbox's 1 email a second (§8).
+- **The welcome (S14)** is a second use case, not a branch in `NotifyUser` (S14 D6). `SubscriptionSync`'s handler
+  decides whether a stream record is a fresh first save (INSERT, active, under 15 minutes old) and calls
+  `QueueWelcome`, best effort (D3), which calls `UserNotificationQueue.enqueueWelcome`. The rule lives in the handler
+  because the event name and record age are stream details the application layer doesn't see.
+  `createNotifierHandler` dispatches on the message's `kind` to `SendWelcomeEmail`, built in
+  `composition/notifyUser.ts` from the same adapters and the same paced sender as `NotifyUser`. Both use
+  `application/services/wantedOpenSlots.ts` (moved out of `NotifyUser`) for the week's wanted open slots; only the
+  welcome drops slots that have started, using `domain/shared/LondonTime.ts` (D9). `EmailComposer.composeWelcome`
+  reuses the alert's greeting, slot lines, escaping and footer.
 
 `EmailComposer` (`application/services/`) is a pure application service. `compose(recipient, slots)` turns a
 `Preferences` and its slots into an `OutgoingEmail` with subject, text and HTML, and `NotifyUser` uses it. Rendering
@@ -1257,7 +1269,7 @@ throttled send is retried inside the invocation before SQS retries the record (S
   is harmless: an opening quote just before an address, and text joined to it by a character the pattern allows,
   such as the `identity/` before the recipient in the dev `AccessDenied` message (S06 task 15.8).
 - **`PacedEmailSender`** is a decorator on any `EmailSender`. Its `Pacing` holds `minIntervalMs`, `nowMs` and
-  `sleep`; production passes `SEND_INTERVAL_MS` (1,000), `Date.now` and a `setTimeout` wait, and tests a manual clock.
+  `sleep`; production passes `SEND_INTERVAL_MS` (150), `Date.now` and a `setTimeout` wait, and tests a manual clock.
   Each send starts at least `minIntervalMs` after the previous start, waiting exactly the remainder or not at all,
   and the first send never waits. The start is recorded before the inner call, so a send that fails still counts:
   SES saw the request. `buildNotifyUser` builds one per cold start, so the spacing also holds across warm

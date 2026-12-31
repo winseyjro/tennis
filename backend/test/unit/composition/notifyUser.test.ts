@@ -7,8 +7,9 @@ import { SesEmailSender } from "../../../src/adapters/ses/SesEmailSender";
 import type { OutgoingEmail } from "../../../src/application/ports/EmailSender";
 import { EmailComposer } from "../../../src/application/services/EmailComposer";
 import { NotifyUser } from "../../../src/application/use-cases/NotifyUser";
+import { SendWelcomeEmail } from "../../../src/application/use-cases/SendWelcomeEmail";
 import { sesClient } from "../../../src/composition/clients";
-import { buildNotifyUser, SEND_INTERVAL_MS } from "../../../src/composition/notifyUser";
+import { buildNotifier, buildNotifyUser, SEND_INTERVAL_MS } from "../../../src/composition/notifyUser";
 import { CourtId } from "../../../src/domain/courts/CourtId";
 import { DayTimeWindow } from "../../../src/domain/preferences/DayTimeWindow";
 import { Preferences } from "../../../src/domain/preferences/Preferences";
@@ -126,9 +127,68 @@ describe("R13.1 buildNotifyUser", () => {
   });
 });
 
-// Q7: the SES sandbox allows 1 email a second.
-describe("R6.12 SEND_INTERVAL_MS", () => {
-  it("is 1,000", () => {
-    expect(SEND_INTERVAL_MS).toBe(1_000);
+// S14 R13: the send interval is sized for the production SES rate (14/s) shared across the Notifier's concurrent workers.
+describe("S14 R13 SEND_INTERVAL_MS", () => {
+  // Mirrors the Notifier's maxConcurrency in infrastructure/lib/constructs/NotificationEngine.ts; backend cannot import infrastructure.
+  const NOTIFIER_MAX_CONCURRENCY = 2;
+  const SES_MAX_SEND_RATE = 14;
+
+  it("S14 R13.1 is 150", () => {
+    expect(SEND_INTERVAL_MS).toBe(150);
+  });
+
+  it("S14 R13.2 keeps the worst-case combined send rate within the SES maximum", () => {
+    expect((NOTIFIER_MAX_CONCURRENCY * 1_000) / SEND_INTERVAL_MS).toBeLessThanOrEqual(SES_MAX_SEND_RATE);
+  });
+});
+
+// S14 R3.1, R8.1: the Notifier's two use cases come from one build, so they share one paced sender and its spacing.
+describe("S14 R8.1 buildNotifier", () => {
+  it("builds a NotifyUser and a SendWelcomeEmail from an explicit env", () => {
+    const { notifyUser, sendWelcomeEmail } = buildNotifier(ENV);
+    expect(notifyUser).toBeInstanceOf(NotifyUser);
+    expect(sendWelcomeEmail).toBeInstanceOf(SendWelcomeEmail);
+  });
+
+  it("gives both use cases the same PacedEmailSender, so a welcome waits behind an alert's spacing", () => {
+    const { notifyUser, sendWelcomeEmail } = buildNotifier(ENV);
+    expect(notifyUser["sender"]).toBeInstanceOf(PacedEmailSender);
+    expect(sendWelcomeEmail["sender"]).toBe(notifyUser["sender"]);
+    const paced: PacedEmailSender = sendWelcomeEmail["sender"] as PacedEmailSender;
+    expect(paced["pacing"].minIntervalMs).toBe(SEND_INTERVAL_MS);
+  });
+
+  it("sends the welcome from the same address and configuration set as alerts", () => {
+    const paced: PacedEmailSender = buildNotifier(ENV).sendWelcomeEmail["sender"] as PacedEmailSender;
+    expect((paced["inner"] as SesEmailSender)["config"]).toStrictEqual({
+      senderAddress: ENV.SENDER_ADDRESS,
+      senderName: "CourtPing",
+      configurationSetName: ENV.SES_CONFIGURATION_SET,
+    });
+  });
+
+  it.each([
+    ["preferences", DynamoPreferencesRepository, ENV.USER_PREFERENCES_TABLE],
+    ["slots", DynamoSlotRepository, ENV.COURT_AVAILABILITY_TABLE],
+    ["notifications", DynamoNotificationRepository, ENV.NOTIFICATION_HISTORY_TABLE],
+  ] as const)("passes the welcome use case the %s repository on its own table", (field, type, tableName: string) => {
+    const repository: unknown = buildNotifier(ENV).sendWelcomeEmail[field];
+    expect(repository).toBeInstanceOf(type);
+    expect((repository as { table: { tableName: string } }).table.tableName).toBe(tableName);
+  });
+
+  it("passes the welcome use case the EmailComposer, systemClock and the same limits", () => {
+    const allowed: ReadonlySet<string> = new Set(["alex@example.com"]);
+    const { notifyUser, sendWelcomeEmail } = buildNotifier({ ...ENV, ALLOWED_RECIPIENTS: allowed });
+    expect(sendWelcomeEmail["composer"]).toBeInstanceOf(EmailComposer);
+    expect(sendWelcomeEmail["clock"]).toBe(systemClock);
+    expect(sendWelcomeEmail["limits"]).toStrictEqual({ allowedRecipients: allowed });
+    expect(sendWelcomeEmail["limits"]).toStrictEqual(notifyUser["limits"]);
+  });
+
+  it.each(NAMES)("throws a ValidationError naming %s when built from an environment without it", (name: string) => {
+    expect(process.env[name]).toBeUndefined();
+    expect(() => buildNotifier()).toThrow(ValidationError);
+    expect(() => buildNotifier()).toThrow(new RegExp(name));
   });
 });

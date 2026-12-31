@@ -1,0 +1,9 @@
+Hi Alice,
+
+Welcome to CourtPing. Your alerts are on.
+
+None of your courts are free at your times right now. We'll email you as soon as one opens up.
+
+Change or pause these alerts: https://dev.courtping.net/alerts
+
+The CourtPing team

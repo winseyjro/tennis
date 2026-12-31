@@ -102,7 +102,7 @@ const EVERY_VARIABLE: NodeJS.ProcessEnv = {
 describe.each<[string, string, string, string]>([
   ["R14.1", "PreferencesApiEnv", "USER_PREFERENCES_TABLE", PREFERENCES_TABLE],
   ["R14.1", "NotificationsApiEnv", "NOTIFICATION_HISTORY_TABLE", NOTIFICATIONS_TABLE],
-  ["R12.1", "SubscriptionSyncEnv", "COURT_SUBSCRIPTION_TABLE", SUBSCRIPTION_TABLE],
+  // SubscriptionSyncEnv also needs the queue URL since S14 R9.3, so it has its own block below.
 ])("S07 %s %s", (_requirement: string, schemaName: string, variable: string, value: string) => {
   /** EVERY_VARIABLE with the schema's own variable replaced, or removed when `own` is undefined. */
   function everyVariableWith(own: string | undefined): NodeJS.ProcessEnv {
@@ -311,4 +311,45 @@ describe("S13 R7.1 NotifierEnv SITE_URL", () => {
       for (const other of Object.values(S06_EVERY_VARIABLE)) expect(message).not.toContain(other);
     },
   );
+});
+
+// S14 R9.3: SubscriptionSync is a producer on the user-notification queue, so a function without its URL fails at
+// cold start naming the variable. Both of its variables are checked here, as the S07 block above did for the table.
+describe("S14 R9.3 SubscriptionSyncEnv", () => {
+  const OWN: Readonly<Record<string, string>> = {
+    COURT_SUBSCRIPTION_TABLE: SUBSCRIPTION_TABLE,
+    USER_NOTIFICATION_QUEUE_URL,
+  };
+  const EVERYTHING: NodeJS.ProcessEnv = { ...S06_EVERY_VARIABLE };
+
+  it("returns only COURT_SUBSCRIPTION_TABLE and USER_NOTIFICATION_QUEUE_URL, ignoring other variables", () => {
+    expect(loadEnv(s07Schema("SubscriptionSyncEnv"), EVERYTHING)).toEqual(OWN);
+  });
+
+  it.each<[string, string | undefined]>([
+    ["missing", undefined],
+    ["empty", ""],
+  ])("throws a ValidationError naming USER_NOTIFICATION_QUEUE_URL, and no value, when it is %s", (_case, value) => {
+    const env: NodeJS.ProcessEnv = { ...EVERYTHING };
+    if (value === undefined) delete env["USER_NOTIFICATION_QUEUE_URL"];
+    else env["USER_NOTIFICATION_QUEUE_URL"] = value;
+
+    const error: unknown = thrownBy(() => loadEnv(s07Schema("SubscriptionSyncEnv"), env));
+
+    expect(error).toBeInstanceOf(ValidationError);
+    const message: string = (error as ValidationError).message;
+    expect(message).toContain("USER_NOTIFICATION_QUEUE_URL");
+    expect(message).not.toContain("COURT_SUBSCRIPTION_TABLE");
+    for (const other of Object.values(env)) if (other !== undefined && other !== "") expect(message).not.toContain(other);
+  });
+
+  it("still throws naming COURT_SUBSCRIPTION_TABLE when only the table is missing", () => {
+    const env: NodeJS.ProcessEnv = { ...EVERYTHING };
+    delete env["COURT_SUBSCRIPTION_TABLE"];
+
+    const error: unknown = thrownBy(() => loadEnv(s07Schema("SubscriptionSyncEnv"), env));
+
+    expect(error).toBeInstanceOf(ValidationError);
+    expect((error as ValidationError).message).toContain("COURT_SUBSCRIPTION_TABLE");
+  });
 });

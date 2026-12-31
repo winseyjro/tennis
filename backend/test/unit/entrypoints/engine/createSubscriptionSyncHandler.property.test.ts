@@ -19,8 +19,10 @@ import { SyncSubscriptions } from "../../../../src/application/use-cases/SyncSub
 import { CourtDayHour } from "../../../../src/domain/preferences/CourtDayHour";
 import { UserId } from "../../../../src/domain/shared/UserId";
 import { createSubscriptionSyncHandler } from "../../../../src/entrypoints/engine/createSubscriptionSyncHandler";
+import { FixedClock } from "../../../fakes/FixedClock";
 import { InMemorySubscriptionRepository } from "../../../fakes/InMemorySubscriptionRepository";
 import { type LogEntry, RecordingLogSink } from "../../../fakes/RecordingLogSink";
+import { RecordingUserNotificationQueue } from "../../../fakes/RecordingUserNotificationQueue";
 import { loadStreamRecord, toImage } from "../../adapters/dynamodb/streams/streamFixtures";
 import { uuidArb } from "../../domain/arbitraries";
 import {
@@ -372,6 +374,8 @@ describe("R11.1, R11.2, R11.3, R11.6, R11.8, R9.4 Property 8: after a batch, eac
           decode: decodePreferencesChange,
           syncSubscriptions: new SyncSubscriptions(repository),
           logger,
+          queueWelcome: { execute: (): Promise<void> => Promise.resolve() },
+          clock: new FixedClock(WELCOME_NOW),
         });
         const event: DynamoDBStreamEvent = {
           Records: c.records.map((plan: RecordPlan, index: number) => streamRecordFor(c, plan, index)),
@@ -464,6 +468,8 @@ describe("R11.4, R11.9 Property 9: processing a batch again changes nothing", ()
           decode: decodePreferencesChange,
           syncSubscriptions: new SyncSubscriptions(repository),
           logger: new RecordingLogSink(),
+          queueWelcome: { execute: (): Promise<void> => Promise.resolve() },
+          clock: new FixedClock(WELCOME_NOW),
         });
         const event: DynamoDBStreamEvent = {
           Records: c.records.map((plan: RecordPlan, index: number) => streamRecordFor(c, plan, index)),
@@ -496,5 +502,139 @@ describe("R11.4, R11.9 Property 9: processing a batch again changes nothing", ()
     );
     expect(repeatedUsers).toBeGreaterThan(0);
     expect(reapplyingReruns).toBeGreaterThan(0);
+  });
+});
+
+// S14 Property 1. The handler's other dependencies are the real decoder and SyncSubscriptions, as above.
+/** The clock's instant, whole seconds, so record ages in whole seconds are exact. */
+const WELCOME_NOW: Date = new Date(1_798_200_000_000);
+/** S14 D4's limit, written out again here so the oracle doesn't import the handler's constant. */
+const FIFTEEN_MINUTES_MS: number = 15 * 60 * 1000;
+
+type WelcomeEvent = "INSERT" | "MODIFY" | "REMOVE";
+
+interface WelcomePlan {
+  readonly event: WelcomeEvent;
+  readonly active: boolean;
+  /** How old the record is at WELCOME_NOW in ms, or undefined for a record with no ApproximateCreationDateTime. */
+  readonly ageMs: number | undefined;
+  /** Whether the record's sync is made to fail (its keysFor rejects). */
+  readonly syncFails: boolean;
+}
+
+// Ages around the limit come up often; a plain integer range covers the rest.
+const ageArb: fc.Arbitrary<number | undefined> = fc.oneof(
+  { arbitrary: fc.constantFrom<number | undefined>(0, 899_000, 900_000, 901_000, 86_400_000, undefined), weight: 3 },
+  { arbitrary: fc.integer({ min: 0, max: 2_000 }).map((seconds: number): number => seconds * 1000), weight: 2 },
+);
+
+const welcomePlanArb: fc.Arbitrary<WelcomePlan> = fc.record({
+  event: fc.constantFrom<WelcomeEvent>("INSERT", "MODIFY", "REMOVE"),
+  active: fc.boolean(),
+  ageMs: ageArb,
+  syncFails: fc.oneof({ arbitrary: fc.constant(false), weight: 3 }, { arbitrary: fc.constant(true), weight: 1 }),
+});
+
+/** Rejects keysFor for the listed users, so their sync fails. */
+class FailingSyncFor extends InMemorySubscriptionRepository {
+  constructor(private readonly failing: ReadonlySet<string>) {
+    super();
+  }
+
+  override keysFor(userId: UserId): Promise<readonly CourtDayHour[]> {
+    return this.failing.has(userId.value) ? Promise.reject(new Error("DynamoDB throttled")) : super.keysFor(userId);
+  }
+}
+
+/** The fixture of the plan's event, for `user`, with the plan's active flag, age and sequence number. */
+function welcomeRecordFor(plan: WelcomePlan, user: string, index: number): DynamoDBRecord {
+  const template: DynamoDBRecord =
+    plan.event === "INSERT" ? INSERT_TEMPLATE : plan.event === "MODIFY" ? MODIFY_TEMPLATE : REMOVE_TEMPLATE;
+  const userKey: AttributeValue = { S: user };
+  const dynamodb: StreamRecord = { ...template.dynamodb, Keys: { userId: userKey }, SequenceNumber: sequenceNumber(index) };
+  const withUser = (image: Record<string, AttributeValue> | undefined): Record<string, AttributeValue> | undefined =>
+    image === undefined ? undefined : { ...image, userId: userKey, active: { BOOL: plan.active } };
+  const newImage: Record<string, AttributeValue> | undefined = withUser(template.dynamodb?.NewImage);
+  const oldImage: Record<string, AttributeValue> | undefined = withUser(template.dynamodb?.OldImage);
+  if (newImage !== undefined) dynamodb.NewImage = newImage;
+  if (oldImage !== undefined) dynamodb.OldImage = oldImage;
+  if (plan.ageMs === undefined) delete dynamodb.ApproximateCreationDateTime;
+  else dynamodb.ApproximateCreationDateTime = (WELCOME_NOW.getTime() - plan.ageMs) / 1000;
+  return { ...template, eventID: `event-${index}`, dynamodb };
+}
+
+// Feature: 14-welcome-email, Property 1: Only a fresh first save with alerts on queues a welcome
+// **Validates: Requirements 1.1, 1.2, 1.3, 1.4, 1.5**
+describe("S14 R1.1-R1.5 Property 1: only a fresh first save with alerts on queues a welcome", () => {
+  it("queues exactly for the records that are INSERT, active, synced and under 15 minutes old, in stream order", async () => {
+    // Both outcomes must come up often, or the property says less than it seems.
+    let queuedRecords: number = 0;
+    let skippedRecords: number = 0;
+    await fc.assert(
+      fc.asyncProperty(
+        fc.uniqueArray(uuidArb, { minLength: 1, maxLength: 5 }).chain((users: string[]) =>
+          fc
+            .tuple(...users.map(() => welcomePlanArb))
+            .map((plans: WelcomePlan[]): { users: string[]; plans: WelcomePlan[] } => ({ users, plans })),
+        ),
+        async ({ users, plans }: { users: string[]; plans: WelcomePlan[] }) => {
+          const failing: Set<string> = new Set<string>();
+          const expectedQueued: string[] = [];
+          const failedSequences: string[] = [];
+          plans.forEach((plan: WelcomePlan, index: number) => {
+            const user: string = users[index] ?? "";
+            if (plan.syncFails) {
+              failing.add(user);
+              failedSequences.push(sequenceNumber(index));
+              return;
+            }
+            // Plain comparisons, not the handler's helper: INSERT, active, a creation time, and under the limit.
+            if (
+              plan.event === "INSERT" &&
+              plan.active &&
+              plan.ageMs !== undefined &&
+              plan.ageMs < FIFTEEN_MINUTES_MS
+            ) {
+              expectedQueued.push(user);
+            }
+          });
+          const queue: RecordingUserNotificationQueue = new RecordingUserNotificationQueue();
+          const logger: RecordingLogSink = new RecordingLogSink();
+          // A variable, so the S14 dependencies type-check before the handler declares them.
+          const deps = {
+            decode: decodePreferencesChange,
+            syncSubscriptions: new SyncSubscriptions(new FailingSyncFor(failing)),
+            logger,
+            queueWelcome: { execute: (userId: UserId): Promise<void> => queue.enqueueWelcome(userId) },
+            clock: new FixedClock(WELCOME_NOW),
+          };
+          const handler: SyncHandler = createSubscriptionSyncHandler(deps);
+          const event: DynamoDBStreamEvent = {
+            Records: plans.map((plan: WelcomePlan, index: number) => welcomeRecordFor(plan, users[index] ?? "", index)),
+          };
+
+          const run: Promise<DynamoDBBatchResponse> = handler(event, lambdaContext(CONTEXT_NAME));
+          if (failedSequences.length === plans.length) {
+            // Powertools throws instead of returning batchItemFailures when every record fails.
+            await expect(run).rejects.toBeInstanceOf(FullBatchFailureError);
+          } else {
+            await expect(run).resolves.toStrictEqual({
+              batchItemFailures: failedSequences.map((itemIdentifier: string) => ({ itemIdentifier })),
+            });
+          }
+
+          expect(queue.welcomeCalls.map((userId: UserId) => userId.value)).toEqual(expectedQueued);
+          expect(logger.withMessage("welcome queued").map((line: LogEntry) => line.attributes["userId"])).toEqual(
+            expectedQueued,
+          );
+          expect(queue.calls).toEqual([]);
+          queuedRecords += expectedQueued.length;
+          skippedRecords += plans.length - expectedQueued.length;
+        },
+      ),
+      { numRuns: RUNS },
+    );
+    expect(queuedRecords).toBeGreaterThan(0);
+    expect(skippedRecords).toBeGreaterThan(0);
   });
 });

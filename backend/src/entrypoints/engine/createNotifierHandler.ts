@@ -1,8 +1,9 @@
 import { BatchProcessor, EventType, processPartialResponse } from "@aws-lambda-powertools/batch";
 import type { Context, SQSBatchResponse, SQSEvent, SQSRecord } from "aws-lambda";
 import type { z } from "zod";
-import { UserNotificationMessage } from "../../application/ports/UserNotificationQueue";
+import { type NotificationKind, UserNotificationMessage } from "../../application/ports/UserNotificationQueue";
 import type { NotifyUser, NotifyUserResult } from "../../application/use-cases/NotifyUser";
+import type { SendWelcomeEmail, SendWelcomeResult } from "../../application/use-cases/SendWelcomeEmail";
 import { ValidationError } from "../../domain/shared/errors";
 import { UserId } from "../../domain/shared/UserId";
 import type { LogSink } from "../shared/observability";
@@ -10,6 +11,8 @@ import type { LogSink } from "../shared/observability";
 export interface NotifierHandlerDeps {
   /** Structural, so the factory needs no composition or adapter import (S06 R13.1). */
   readonly notifyUser: Pick<NotifyUser, "execute">;
+  /** The first-save welcome (S14), structural for the same reason. */
+  readonly sendWelcomeEmail: Pick<SendWelcomeEmail, "execute">;
   readonly logger: LogSink;
 }
 
@@ -26,9 +29,14 @@ export function createNotifierHandler(deps: NotifierHandlerDeps): NotifierHandle
   const handleRecord = async (record: SQSRecord): Promise<void> => {
     let userId: UserId | undefined;
     try {
-      userId = parseBody(record.body);
-      const result: NotifyUserResult = await deps.notifyUser.execute(userId);
-      logResult(deps.logger, result);
+      const message: ParsedBody = parseBody(record.body);
+      userId = message.userId;
+      // S14 D5: a message with no kind is a slot-opened alert, so bodies already in the queue keep their meaning.
+      if (message.kind === "welcome") {
+        logWelcomeResult(deps.logger, await deps.sendWelcomeEmail.execute(userId));
+      } else {
+        logResult(deps.logger, await deps.notifyUser.execute(userId));
+      }
     } catch (error: unknown) {
       // Logged here, before Powertools takes the error, because Powertools reports the record by message ID only.
       deps.logger.error("notification failed", {
@@ -49,6 +57,22 @@ export function createNotifierHandler(deps: NotifierHandlerDeps): NotifierHandle
   };
 }
 
+function logWelcomeResult(logger: LogSink, result: SendWelcomeResult): void {
+  if (result.outcome === "skipped") {
+    logger.info("welcome skipped", { userId: result.userId, reason: result.reason });
+    return;
+  }
+  if (result.outcome === "failed") {
+    // warn and a successful record, as for alerts: a retry can't change the provider's answer (S13 D12).
+    logger.warn("welcome rejected", { userId: result.userId, slotCount: result.slotCount, error: result.error });
+    return;
+  }
+  logger.info("welcome sent", { userId: result.userId, slotCount: result.slotCount, sesMessageId: result.messageId });
+  // A welcome with no slots records nothing by design (S14 D8), so only a welcome with slots can be unrecorded.
+  if (result.slotCount > 0 && !result.recorded) {
+    logger.warn("notification not recorded", { userId: result.userId, sesMessageId: result.messageId });
+  }
+}
 function logResult(logger: LogSink, result: NotifyUserResult): void {
   if (result.outcome === "skipped") {
     logger.info("notification skipped", {
@@ -83,11 +107,15 @@ function logResult(logger: LogSink, result: NotifyUserResult): void {
   }
 }
 
+interface ParsedBody {
+  readonly userId: UserId;
+  readonly kind: NotificationKind | undefined;
+}
 /**
- * The user ID in a user-notification message body. Every way the body can be wrong becomes a ValidationError that
+ * The user ID and kind in a user-notification message body. Every way the body can be wrong becomes a ValidationError that
  * names the problem but never quotes the body, which the error line would otherwise carry into the logs.
  */
-function parseBody(body: string): UserId {
+function parseBody(body: string): ParsedBody {
   let json: unknown;
   try {
     json = JSON.parse(body);
@@ -103,7 +131,7 @@ function parseBody(body: string): UserId {
     throw new ValidationError(`Invalid user-notification message: ${details.join("; ")}`, details);
   }
   // UserId.of throws ValidationError for anything but a lowercase UUID.
-  return UserId.of(result.data.userId);
+  return { userId: UserId.of(result.data.userId), kind: result.data.kind };
 }
 
 // A plain { name, message }: the Logger copies every own property of an Error, which could carry a ValidationError's

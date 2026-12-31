@@ -275,6 +275,11 @@ export class NotificationEngine extends Construct {
     // SendMessageBatch is authorised by sqs:SendMessage, and the URL comes from env (as the orchestrator's grant).
     userNotificationQueue.grant(streamHandler.fn, "sqs:SendMessage");
 
+    // S14 D2: SubscriptionSync also enqueues the welcome email on a user's first subscription. It is wired here
+    // because the queue is created after SubscriptionSync; addEnvironment and grant keep every existing ID in place.
+    subscriptionSync.fn.addEnvironment("USER_NOTIFICATION_QUEUE_URL", userNotificationQueue.queueUrl);
+    userNotificationQueue.grant(subscriptionSync.fn, "sqs:SendMessage");
+
     // --- Notifier (S06 D24, D25): UserNotificationQueue → Notifier → SES, AP-05 to AP-08.
     const notifier = new TennisFunction(this, "Notifier", {
       entry: entry("engine/notifier"),
@@ -301,8 +306,10 @@ export class NotificationEngine extends Construct {
       new SqsEventSource(userNotificationQueue, {
         batchSize: 10,
         reportBatchItemFailures: true,
-        // Pacing holds only within one container, so two can send at the same moment; SES then throttles one and the
-        // SDK retry or SQS redelivery absorbs it (S06 Q7). No batching window: it would only add latency (S06 D24).
+        // Pacing holds only within one container, so the cap on containers bounds the total send rate: 2 containers at
+        // one send per SEND_INTERVAL_MS (150 ms) is about 13.3 a second, under the production quota of 14 (S14 Q8), so
+        // no throttle is expected. Raising this means working out SEND_INTERVAL_MS again. No batching window: it would
+        // only add latency (S06 D24).
         maxConcurrency: 2,
       }),
     );

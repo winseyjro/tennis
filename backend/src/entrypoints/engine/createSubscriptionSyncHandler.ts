@@ -1,5 +1,7 @@
 import { BatchProcessor, EventType, processPartialResponse } from "@aws-lambda-powertools/batch";
 import type { Context, DynamoDBBatchResponse, DynamoDBRecord, DynamoDBStreamEvent } from "aws-lambda";
+import type { Clock } from "../../application/ports/Clock";
+import type { QueueWelcome } from "../../application/use-cases/QueueWelcome";
 import type { SyncSubscriptions, SyncSubscriptionsResult } from "../../application/use-cases/SyncSubscriptions";
 import type { Preferences } from "../../domain/preferences/Preferences";
 import type { UserId } from "../../domain/shared/UserId";
@@ -16,7 +18,29 @@ export interface SubscriptionSyncDeps {
   /** Structural, so the factory needs no adapter import (R14.2); decodePreferencesChange fits it. */
   readonly decode: (record: DynamoDBRecord) => DecodedPreferencesChange;
   readonly syncSubscriptions: Pick<SyncSubscriptions, "execute">;
+  /** S14: queues the welcome email for a fresh first save. */
+  readonly queueWelcome: Pick<QueueWelcome, "execute">;
+  /** S14: the age of a stream record is measured against this clock. */
+  readonly clock: Clock;
   readonly logger: LogSink;
+}
+
+/**
+ * S14 D4: a record this old or older queues no welcome. The sync mapping starts at TRIM_HORIZON with a 24-hour
+ * maxRecordAge, so a recreated mapping or a backed-up shard would otherwise welcome saves made hours ago. 15 minutes
+ * is one polling cycle.
+ */
+export const WELCOME_MAX_RECORD_AGE_MS: number = 15 * 60 * 1000;
+
+/**
+ * S14 D1, D4: a first save is the INSERT record (every later save is a MODIFY), and the welcome is only for a user
+ * with alerts on. A record without ApproximateCreationDateTime has no known age, so it isn't fresh.
+ */
+function isFreshFirstSave(record: DynamoDBRecord, change: DecodedPreferencesChange, now: Date): boolean {
+  if (record.eventName !== "INSERT" || change.current?.active !== true) return false;
+  const createdSeconds: number | undefined = record.dynamodb?.ApproximateCreationDateTime;
+  if (createdSeconds === undefined) return false;
+  return now.getTime() - createdSeconds * 1000 < WELCOME_MAX_RECORD_AGE_MS;
 }
 
 export type SubscriptionSyncHandler = (event: DynamoDBStreamEvent, context: Context) => Promise<DynamoDBBatchResponse>;
@@ -28,6 +52,15 @@ export type SubscriptionSyncHandler = (event: DynamoDBStreamEvent, context: Cont
  * run (R11.6).
  */
 export function createSubscriptionSyncHandler(deps: SubscriptionSyncDeps): SubscriptionSyncHandler {
+  const queueWelcome = async (userId: UserId): Promise<void> => {
+    try {
+      await deps.queueWelcome.execute(userId);
+      deps.logger.info("welcome queued", { userId: userId.value });
+    } catch (error: unknown) {
+      deps.logger.warn("welcome not queued", { userId: userId.value, error: describeError(error) });
+    }
+  };
+
   const handleRecord = async (record: DynamoDBRecord): Promise<void> => {
     try {
       const change: DecodedPreferencesChange = deps.decode(record);
@@ -39,6 +72,12 @@ export function createSubscriptionSyncHandler(deps: SubscriptionSyncDeps): Subsc
         added: result.added,
         removed: result.removed,
       });
+      if (isFreshFirstSave(record, change, deps.clock.now())) {
+        // Best effort (D3): the rows are synced, and failing the record would retry an idempotent sync and then
+        // send it to SyncFailures, all for one optional email. Only records under 15 minutes old get here (D4).
+        // Logged apart from the try below so a failed enqueue isn't reported as "subscription sync failed".
+        await queueWelcome(change.userId);
+      }
     } catch (error: unknown) {
       // Logged here because Powertools reports the record by sequence number only; this line says why it failed.
       // A plain { name, message } keeps the stack out and the shape independent of how Powertools serialises Errors.

@@ -2,7 +2,8 @@ import { FullBatchFailureError } from "@aws-lambda-powertools/batch";
 import type { SQSBatchResponse, SQSEvent, SQSRecord } from "aws-lambda";
 import { type OutgoingEmail, PermanentEmailRejection } from "../../../../src/application/ports/EmailSender";
 import { EmailComposer } from "../../../../src/application/services/EmailComposer";
-import { NotifyUser } from "../../../../src/application/use-cases/NotifyUser";
+import { NotifyUser, type NotifyUserResult } from "../../../../src/application/use-cases/NotifyUser";
+import type { SendWelcomeResult, WelcomeSkipReason } from "../../../../src/application/use-cases/SendWelcomeEmail";
 import { CourtCatalogue } from "../../../../src/domain/courts/CourtCatalogue";
 import { CourtId } from "../../../../src/domain/courts/CourtId";
 import { COURTS } from "../../../../src/domain/courts/courts";
@@ -21,6 +22,11 @@ import { type LogEntry, RecordingLogSink } from "../../../fakes/RecordingLogSink
 import { RecordingEmailSender } from "../../../fakes/RecordingEmailSender";
 import { buildSlot, slotId } from "../../domain/slots/buildSlot";
 import { lambdaContext, loadEventFixture } from "../handlerFixtures";
+import type { SendWelcomeEmail } from "../../../../src/application/use-cases/SendWelcomeEmail";
+// Not used by the S06 cases, which send no welcome message (S14 D5).
+const NO_WELCOME: Pick<SendWelcomeEmail, "execute"> = {
+  execute: () => Promise.reject(new Error("unexpected welcome message")),
+};
 
 // The user-notification message as SQS delivers it to the notifier's event source, sent by the stream handler.
 const FIXTURE: SQSEvent = loadEventFixture("sqs-user-notification") as SQSEvent;
@@ -104,7 +110,7 @@ function harness(options: HarnessOptions = {}): Harness {
     new FixedClock(NOW),
     { allowedRecipients: null },
   );
-  return { journal, notifications, sender, logger, handler: createNotifierHandler({ notifyUser, logger }) };
+  return { journal, notifications, sender, logger, handler: createNotifierHandler({ notifyUser, sendWelcomeEmail: NO_WELCOME, logger }) };
 }
 
 /** A record like the fixture's, with its own message ID and body, so a batch can mix messages. */
@@ -421,5 +427,237 @@ describe("R7.1 two messages for one user in one batch send one email", () => {
       reason: "already-notified",
       slotCount: 1,
     });
+  });
+});
+
+// S14 R3: a `kind: "welcome"` body runs the welcome use case, any other body runs NotifyUser. Both are stand-ins that
+// answer with a chosen result, so each log line can be checked on its own; their calls show which one ran.
+type WelcomeResult = SendWelcomeResult;
+type AlertResult = NotifyUserResult;
+
+class StubWelcome {
+  readonly calls: string[] = [];
+  constructor(private readonly outcome: WelcomeResult | Error) {}
+  execute(userId: UserId): Promise<WelcomeResult> {
+    this.calls.push(userId.value);
+    return this.outcome instanceof Error ? Promise.reject(this.outcome) : Promise.resolve(this.outcome);
+  }
+}
+
+class StubAlert {
+  readonly calls: string[] = [];
+  execute(userId: UserId): Promise<AlertResult> {
+    this.calls.push(userId.value);
+    return Promise.resolve({ userId: userId.value, outcome: "skipped", reason: "no-matching-slots", slotCount: 0 });
+  }
+}
+
+interface S14Harness {
+  readonly welcome: StubWelcome;
+  readonly alert: StubAlert;
+  readonly logger: RecordingLogSink;
+  readonly handler: NotifierHandler;
+}
+
+function s14Harness(outcome: WelcomeResult | Error): S14Harness {
+  const welcome: StubWelcome = new StubWelcome(outcome);
+  const alert: StubAlert = new StubAlert();
+  const logger: RecordingLogSink = new RecordingLogSink();
+  return {
+    welcome,
+    alert,
+    logger,
+    handler: createNotifierHandler({ notifyUser: alert, sendWelcomeEmail: welcome, logger }),
+  };
+}
+
+function welcomeBody(userId: string): string {
+  return JSON.stringify({ userId, kind: "welcome" });
+}
+
+describe("S14 R3.1 a welcome body runs the welcome use case for its user", () => {
+  it("calls sendWelcomeEmail with the user, and not NotifyUser", async () => {
+    const h: S14Harness = s14Harness({ userId: ALEX, outcome: "skipped", reason: "already-emailed" });
+
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("w-1", welcomeBody(ALEX))),
+      lambdaContext(CONTEXT_NAME),
+    );
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(h.welcome.calls).toEqual([ALEX]);
+    expect(h.alert.calls).toEqual([]);
+  });
+});
+
+describe("S14 R3.2 a body with no kind runs NotifyUser, as before", () => {
+  it("calls NotifyUser with the user, and not the welcome use case", async () => {
+    const h: S14Harness = s14Harness({ userId: ALEX, outcome: "skipped", reason: "already-emailed" });
+
+    await h.handler(sqsEvent(sqsRecord("a-1", bodyFor(ALEX))), lambdaContext(CONTEXT_NAME));
+
+    expect(h.alert.calls).toEqual([ALEX]);
+    expect(h.welcome.calls).toEqual([]);
+  });
+
+  it("sends each record of a mixed batch to its own use case, in order", async () => {
+    const h: S14Harness = s14Harness({ userId: ALEX, outcome: "skipped", reason: "already-emailed" });
+
+    await h.handler(
+      sqsEvent(sqsRecord("w-1", welcomeBody(ALEX)), sqsRecord("a-1", bodyFor(SAM))),
+      lambdaContext(CONTEXT_NAME),
+    );
+
+    expect(h.welcome.calls).toEqual([ALEX]);
+    expect(h.alert.calls).toEqual([SAM]);
+  });
+});
+
+describe("S14 R3.3 a bad body, including a bad kind, fails its record without quoting the body", () => {
+  it.each([
+    ["has an unknown kind", `{"userId":"${ALEX}","kind":"other"}`],
+    ["has a null kind", `{"userId":"${ALEX}","kind":null}`],
+    ["is not JSON", `welcome ${ALEX}`],
+  ])("a body that %s", async (_label: string, body: string) => {
+    const h: S14Harness = s14Harness({ userId: ALEX, outcome: "skipped", reason: "already-emailed" });
+
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("bad", body), sqsRecord("good", welcomeBody(SAM))),
+      lambdaContext(CONTEXT_NAME),
+    );
+
+    expect(failedIds(response)).toEqual(["bad"]);
+    expect(h.welcome.calls).toEqual([SAM]);
+    expect(h.alert.calls).toEqual([]);
+    const line: LogEntry = onlyLine(h.logger, "notification failed");
+    expect(line.attributes["error"]).toStrictEqual({ name: "ValidationError", message: expect.any(String) });
+    expect((line.attributes["error"] as { message: string }).message).not.toContain(body);
+  });
+});
+
+describe("S14 R3.4 a sent welcome logs `welcome sent`", () => {
+  it("logs info with userId, slotCount and sesMessageId, and nothing else when it was recorded", async () => {
+    const h: S14Harness = s14Harness({ userId: ALEX, outcome: "sent", slotCount: 2, messageId: "msg-7", recorded: true });
+
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("w-1", welcomeBody(ALEX))),
+      lambdaContext(CONTEXT_NAME),
+    );
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(messages(h.logger)).toEqual(["welcome sent"]);
+    const line: LogEntry = onlyLine(h.logger, "welcome sent");
+    expect(line.level).toBe("info");
+    expect(line.attributes).toStrictEqual({ userId: ALEX, slotCount: 2, sesMessageId: "msg-7" });
+  });
+
+  it("also logs warn `notification not recorded` when slotCount is above 0 and recorded is false", async () => {
+    const h: S14Harness = s14Harness({ userId: ALEX, outcome: "sent", slotCount: 2, messageId: "msg-7", recorded: false });
+
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("w-1", welcomeBody(ALEX))),
+      lambdaContext(CONTEXT_NAME),
+    );
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(messages(h.logger)).toEqual(["welcome sent", "notification not recorded"]);
+    const line: LogEntry = onlyLine(h.logger, "notification not recorded");
+    expect(line.level).toBe("warn");
+    expect(line.attributes).toEqual(expect.objectContaining({ userId: ALEX }));
+  });
+
+  it("logs no `notification not recorded` for a welcome with no slots, which records nothing by design", async () => {
+    const h: S14Harness = s14Harness({ userId: ALEX, outcome: "sent", slotCount: 0, messageId: "msg-7", recorded: false });
+
+    await h.handler(sqsEvent(sqsRecord("w-1", welcomeBody(ALEX))), lambdaContext(CONTEXT_NAME));
+
+    expect(messages(h.logger)).toEqual(["welcome sent"]);
+    expect(onlyLine(h.logger, "welcome sent").attributes).toStrictEqual({ userId: ALEX, slotCount: 0, sesMessageId: "msg-7" });
+  });
+});
+
+describe("S14 R3.5 a skipped welcome logs `welcome skipped`", () => {
+  it.each(["no-preferences", "inactive", "recipient-not-allowed", "already-emailed"] as const)(
+    "%s: info with userId and reason, and no batch item failure",
+    async (reason: WelcomeSkipReason) => {
+      const h: S14Harness = s14Harness({ userId: ALEX, outcome: "skipped", reason });
+
+      const response: SQSBatchResponse = await h.handler(
+        sqsEvent(sqsRecord("w-1", welcomeBody(ALEX))),
+        lambdaContext(CONTEXT_NAME),
+      );
+
+      expect(response).toStrictEqual({ batchItemFailures: [] });
+      expect(messages(h.logger)).toEqual(["welcome skipped"]);
+      const line: LogEntry = onlyLine(h.logger, "welcome skipped");
+      expect(line.level).toBe("info");
+      expect(line.attributes).toStrictEqual({ userId: ALEX, reason });
+    },
+  );
+});
+
+describe("S14 R3.6 a rejected welcome logs `welcome rejected` and the record succeeds", () => {
+  const REJECTION_ERROR: string = "MessageRejected: Email address is not verified.";
+  const REJECTION: WelcomeResult = {
+    userId: ALEX,
+    outcome: "failed",
+    reason: "rejected",
+    slotCount: 1,
+    error: REJECTION_ERROR,
+    recorded: true,
+  };
+
+  it("logs warn with userId, slotCount and error, and reports no batch item failure", async () => {
+    const h: S14Harness = s14Harness(REJECTION);
+
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("w-1", welcomeBody(ALEX)), sqsRecord("w-2", welcomeBody(ALEX))),
+      lambdaContext(CONTEXT_NAME),
+    );
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    const lines: LogEntry[] = h.logger.withMessage("welcome rejected");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]?.level).toBe("warn");
+    expect(lines[0]?.attributes).toStrictEqual({ userId: ALEX, slotCount: 1, error: REJECTION_ERROR });
+  });
+
+  it("a batch whose only record is rejected succeeds instead of throwing FullBatchFailureError", async () => {
+    const h: S14Harness = s14Harness(REJECTION);
+
+    await expect(
+      h.handler(sqsEvent(sqsRecord("w-1", welcomeBody(ALEX))), lambdaContext(CONTEXT_NAME)),
+    ).resolves.toStrictEqual({ batchItemFailures: [] });
+  });
+});
+
+describe("S14 R3.7 a welcome that throws logs `notification failed` and fails its record", () => {
+  it("reports only that record, with messageId, userId and a plain { name, message }", async () => {
+    const thrown: Error = Object.assign(new Error("ses is down"), { name: "EmailSendError", recipient: EMAILS[ALEX] });
+    const h: S14Harness = s14Harness(thrown);
+
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("w-1", welcomeBody(ALEX)), sqsRecord("a-1", bodyFor(SAM))),
+      lambdaContext(CONTEXT_NAME),
+    );
+
+    expect(failedIds(response)).toEqual(["w-1"]);
+    expect(h.alert.calls).toEqual([SAM]);
+    const line: LogEntry = onlyLine(h.logger, "notification failed");
+    expect(line.level).toBe("error");
+    expect(line.attributes).toStrictEqual({
+      messageId: "w-1",
+      userId: ALEX,
+      error: { name: "EmailSendError", message: "ses is down" },
+    });
+    expect(JSON.stringify(h.logger.entries)).not.toContain(EMAILS[ALEX]);
+  });
+
+  it("a batch whose only record throws rejects with FullBatchFailureError", async () => {
+    const h: S14Harness = s14Harness(new Error("ses is down"));
+
+    await expect(
+      h.handler(sqsEvent(sqsRecord("w-1", welcomeBody(ALEX))), lambdaContext(CONTEXT_NAME)),
+    ).rejects.toThrow(FullBatchFailureError);
   });
 });

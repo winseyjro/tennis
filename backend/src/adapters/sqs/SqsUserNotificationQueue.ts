@@ -5,7 +5,11 @@ import {
   type SendMessageBatchRequestEntry,
   type SQSClient,
 } from "@aws-sdk/client-sqs";
-import { UserNotificationMessage, type UserNotificationQueue } from "../../application/ports/UserNotificationQueue";
+import {
+  UserNotificationMessage,
+  type NotificationKind,
+  type UserNotificationQueue,
+} from "../../application/ports/UserNotificationQueue";
 import type { UserId } from "../../domain/shared/UserId";
 
 /** SQS accepts at most 10 entries in one SendMessageBatch request. */
@@ -58,12 +62,21 @@ export class SqsUserNotificationQueue implements UserNotificationQueue {
     if (failures.length > 0) throw new UserNotificationQueueError(failures);
   }
 
-  private async sendBatch(batch: readonly UserId[]): Promise<FailedUserNotification[]> {
+  /**
+   * Sends one Welcome_Message (S14 D5) as a one-entry SendMessageBatch, so a rejected entry goes through the same
+   * failure handling as `enqueue` and the grant stays `sqs:SendMessage`.
+   */
+  async enqueueWelcome(userId: UserId): Promise<void> {
+    const failures: FailedUserNotification[] = await this.sendBatch([userId], "welcome");
+    if (failures.length > 0) throw new UserNotificationQueueError(failures);
+  }
+
+  private async sendBatch(batch: readonly UserId[], kind?: NotificationKind): Promise<FailedUserNotification[]> {
     // Entry IDs only need to be distinct within one request and match [A-Za-z0-9_-]{1,80}; the position in the
     // batch is both, and maps a failed entry straight back to its user.
     const entries: SendMessageBatchRequestEntry[] = batch.map((userId, index) => ({
       Id: String(index),
-      MessageBody: encode(userId),
+      MessageBody: encode(userId, kind),
     }));
     const response: SendMessageBatchCommandOutput = await this.client.send(new SendMessageBatchCommand({ QueueUrl: this.queueUrl, Entries: entries }));
     // SQS may omit `Failed` when every entry was accepted.
@@ -72,8 +85,9 @@ export class SqsUserNotificationQueue implements UserNotificationQueue {
 }
 
 /** The body is built through the shared schema, so the producer can't send a body the notifier would reject (R5.1). */
-function encode(userId: UserId): string {
-  return JSON.stringify(UserNotificationMessage.parse({ userId: userId.value }));
+function encode(userId: UserId, kind?: NotificationKind): string {
+  // `kind` is left out entirely for alerts, so their bodies stay `{"userId":"…"}`.
+  return JSON.stringify(UserNotificationMessage.parse(kind === undefined ? { userId: userId.value } : { userId: userId.value, kind }));
 }
 
 function toFailure(failed: BatchResultErrorEntry, batch: readonly UserId[]): FailedUserNotification {

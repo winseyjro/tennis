@@ -515,7 +515,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "cc403339f2ae8955a776d76d9ac37569951753f6f144a76023e4658fd171bbb9.zip",
+          "S3Key": "395707ad17acb4623ba8bfcd871e318d4a06526880bbbd0fd0abff5ba396352d.zip",
         },
         "Environment": {
           "Variables": {
@@ -744,7 +744,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "4468d5fce5fb71603c4943770d9167cd42fa4a331d3c582d22383945afa84e97.zip",
+          "S3Key": "38537a6274af8ab1736968cd86a315b5f845c5e578990eda493fede319a08a77.zip",
         },
         "Environment": {
           "Variables": {
@@ -1070,7 +1070,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "eb66711b83a27340c7b3b8740131ce3015082003bb9a4b27152ad760a6678c94.zip",
+          "S3Key": "2aace37d96e321cfbb7390a5875e8704a4a2ed099cda4ec52e7ececfdb1fc4e8.zip",
         },
         "Environment": {
           "Variables": {
@@ -1279,7 +1279,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "9b4a5ac89dae47dfcd94ecc895a8e3392195aa908f991e34ee92e4e710d5859f.zip",
+          "S3Key": "2729adcaa39077ebe9a2a9a1c0b6ca35f6cfc438cb522b24eb25a913ca812f26.zip",
         },
         "Environment": {
           "Variables": {
@@ -1292,6 +1292,9 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
             },
             "NODE_OPTIONS": "--enable-source-maps",
             "POWERTOOLS_SERVICE_NAME": "SubscriptionSync",
+            "USER_NOTIFICATION_QUEUE_URL": {
+              "Ref": "NotificationEngineUserNotificationQueueDD86FFBD",
+            },
           },
         },
         "Handler": "index.handler",
@@ -1453,6 +1456,16 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
                   "Region": "eu-west-2",
                   "StackName": "TennisDev-Stateful",
                 },
+              },
+            },
+            {
+              "Action": "sqs:SendMessage",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineUserNotificationQueueDD86FFBD",
+                  "Arn",
+                ],
               },
             },
           ],
@@ -1622,7 +1635,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "0fc46477aaadbd2c143f6e960497a54918aebb95817bcb04cf7ee1c5c4aceeb0.zip",
+          "S3Key": "958b134649d95240c29be400cc5505dff2d84a9d21ce5791f9c33fc72df8cab2.zip",
         },
         "Environment": {
           "Variables": {
@@ -2087,7 +2100,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "1096fb30c83e211c36c936a840f486d42a97968fc828fcccc1e709e3383bdccb.zip",
+          "S3Key": "2581f34cce9f93da8a078b8669cd35d22196f5aaebbf9e5f8176d9023e2858e3.zip",
         },
         "Environment": {
           "Variables": {
@@ -2317,7 +2330,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "0f14396fce0f643ff5724ffc78f11c90ded80486fc67e4e4a8c78caa24298142.zip",
+          "S3Key": "a66d736a7de1973e2c47a8a674cbc6ae8093af8467be8c292aefb5ac4e21825f.zip",
         },
         "Environment": {
           "Variables": {
@@ -2510,7 +2523,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "741658acbc6fb2874bc02ca2a0c348df8f3ca0236ee07997063ad04c0aeaf75d.zip",
+          "S3Key": "cf6bcbbe2c79aaa7a65b860c5134a403e01d7179a864e32e0f910042fd77851f.zip",
         },
         "Environment": {
           "Variables": {
@@ -4257,7 +4270,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "cc403339f2ae8955a776d76d9ac37569951753f6f144a76023e4658fd171bbb9.zip",
+          "S3Key": "395707ad17acb4623ba8bfcd871e318d4a06526880bbbd0fd0abff5ba396352d.zip",
         },
         "Environment": {
           "Variables": {
@@ -4485,7 +4498,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "4468d5fce5fb71603c4943770d9167cd42fa4a331d3c582d22383945afa84e97.zip",
+          "S3Key": "38537a6274af8ab1736968cd86a315b5f845c5e578990eda493fede319a08a77.zip",
         },
         "Environment": {
           "Variables": {
@@ -4811,7 +4824,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "eb66711b83a27340c7b3b8740131ce3015082003bb9a4b27152ad760a6678c94.zip",
+          "S3Key": "2aace37d96e321cfbb7390a5875e8704a4a2ed099cda4ec52e7ececfdb1fc4e8.zip",
         },
         "Environment": {
           "Variables": {
@@ -5020,7 +5033,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "9b4a5ac89dae47dfcd94ecc895a8e3392195aa908f991e34ee92e4e710d5859f.zip",
+          "S3Key": "2729adcaa39077ebe9a2a9a1c0b6ca35f6cfc438cb522b24eb25a913ca812f26.zip",
         },
         "Environment": {
           "Variables": {
@@ -5033,6 +5046,9 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
             },
             "NODE_OPTIONS": "--enable-source-maps",
             "POWERTOOLS_SERVICE_NAME": "SubscriptionSync",
+            "USER_NOTIFICATION_QUEUE_URL": {
+              "Ref": "NotificationEngineUserNotificationQueueDD86FFBD",
+            },
           },
         },
         "Handler": "index.handler",
@@ -5194,6 +5210,16 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
                   "Region": "eu-west-2",
                   "StackName": "TennisProd-Stateful",
                 },
+              },
+            },
+            {
+              "Action": "sqs:SendMessage",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "NotificationEngineUserNotificationQueueDD86FFBD",
+                  "Arn",
+                ],
               },
             },
           ],
@@ -5363,7 +5389,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "0fc46477aaadbd2c143f6e960497a54918aebb95817bcb04cf7ee1c5c4aceeb0.zip",
+          "S3Key": "958b134649d95240c29be400cc5505dff2d84a9d21ce5791f9c33fc72df8cab2.zip",
         },
         "Environment": {
           "Variables": {
@@ -5827,7 +5853,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "1096fb30c83e211c36c936a840f486d42a97968fc828fcccc1e709e3383bdccb.zip",
+          "S3Key": "2581f34cce9f93da8a078b8669cd35d22196f5aaebbf9e5f8176d9023e2858e3.zip",
         },
         "Environment": {
           "Variables": {
@@ -6057,7 +6083,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "0f14396fce0f643ff5724ffc78f11c90ded80486fc67e4e4a8c78caa24298142.zip",
+          "S3Key": "a66d736a7de1973e2c47a8a674cbc6ae8093af8467be8c292aefb5ac4e21825f.zip",
         },
         "Environment": {
           "Variables": {
@@ -6250,7 +6276,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-711801599713-eu-west-2",
-          "S3Key": "741658acbc6fb2874bc02ca2a0c348df8f3ca0236ee07997063ad04c0aeaf75d.zip",
+          "S3Key": "cf6bcbbe2c79aaa7a65b860c5134a403e01d7179a864e32e0f910042fd77851f.zip",
         },
         "Environment": {
           "Variables": {

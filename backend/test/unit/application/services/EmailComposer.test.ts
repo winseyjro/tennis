@@ -671,3 +671,219 @@ describe("R21.7 compose gives the same email whatever the process time zone and 
     expect(text).toContain("£0.00");
   });
 });
+
+// S14 R6 and R7 (design "Email text"): the welcome email.
+
+function composeWelcome(
+  slots: readonly CourtSlot[],
+  to: Preferences = recipient("Alex"),
+  siteUrl: string = SITE_URL,
+  catalogue: CourtCatalogue = CATALOGUE,
+): ComposedEmail {
+  return new EmailComposer(catalogue, siteUrl).composeWelcome(to, slots);
+}
+
+const WELCOME_HEADING: string = "🎾 Welcome to CourtPing";
+const WELCOME_INTRO: string = "Welcome to CourtPing. Your alerts are on.";
+const WELCOME_FROM_NOW_ON: string = "From now on, we'll email you when another court opens up at one of your times.";
+const WELCOME_NONE_FREE: string =
+  "None of your courts are free at your times right now. We'll email you as soon as one opens up.";
+const BOOK_QUICKLY: string = "Book quickly before they're gone!";
+
+/** The alert's slot list as it appears in its text part, ending with the blank line before "Book quickly". */
+function alertSlotListText(slots: readonly CourtSlot[]): string {
+  const { text } = compose(slots);
+  const start: string = "matching your preferences:\n\n";
+  return text.slice(text.indexOf(start) + start.length, text.indexOf(BOOK_QUICKLY));
+}
+
+/** The text of each <p> in an HTML part's <body>, in order, outside the slot sections and footer's tags. */
+function htmlOrderOf(html: string, needles: readonly string[]): readonly number[] {
+  return needles.map((needle: string) => html.search(escapedOnce(needle)));
+}
+
+describe("S14 R6.1 the welcome subject counts the Welcome_Slots", () => {
+  it("uses the singular for one slot", () => {
+    const email: ComposedEmail = composeWelcome([slot(HIGHBURY.id.value, "2026-12-27", "10:00")]);
+
+    expect(email.subject).toBe("🎾 Welcome to CourtPing: 1 tennis court free now");
+    expect(email.to).toBe(EMAIL);
+  });
+
+  it("uses the plural for three slots, counted across courts", () => {
+    const email: ComposedEmail = composeWelcome([
+      slot(HIGHBURY.id.value, "2026-12-27", "10:00"),
+      slot(HIGHBURY.id.value, "2026-12-27", "11:00"),
+      slot(OUTDOOR.id.value, "2026-12-28", "07:00"),
+    ]);
+
+    expect(email.subject).toBe("🎾 Welcome to CourtPing: 3 tennis courts free now");
+  });
+});
+
+describe("S14 R6.2 the welcome text body has its lines in order, with the alert's slot list", () => {
+  const ONE: readonly CourtSlot[] = [slot(HIGHBURY.id.value, "2026-12-27", "10:00")];
+  const THREE: readonly CourtSlot[] = [
+    slot(OUTDOOR.id.value, "2026-12-28", "07:00"),
+    slot(HIGHBURY.id.value, "2026-12-27", "11:00"),
+    slot(HIGHBURY.id.value, "2026-12-27", "10:00"),
+  ];
+
+  it("matches the design's text for three slots", () => {
+    const expected: string =
+      `Hi Alex,\n\n${WELCOME_INTRO}\n\n3 tennis court slots match your choices and are free now:\n\n` +
+      `${alertSlotListText(THREE)}${WELCOME_FROM_NOW_ON}\n\n${BOOK_QUICKLY}\n\n` +
+      `Change or pause these alerts: ${SITE_URL}/alerts\n\nThe CourtPing team`;
+
+    expect(composeWelcome(THREE).text).toBe(expected);
+  });
+
+  it("uses 'slot matches' and 'is' for one slot", () => {
+    const expected: string =
+      `Hi Alex,\n\n${WELCOME_INTRO}\n\n1 tennis court slot matches your choices and is free now:\n\n` +
+      `${alertSlotListText(ONE)}${WELCOME_FROM_NOW_ON}\n\n${BOOK_QUICKLY}\n\n` +
+      `Change or pause these alerts: ${SITE_URL}/alerts\n\nThe CourtPing team`;
+
+    expect(composeWelcome(ONE).text).toBe(expected);
+  });
+
+  it("greets with Hi, when there is no name", () => {
+    expect(composeWelcome(ONE, recipient(undefined)).text.startsWith(`Hi,\n\n${WELCOME_INTRO}\n\n`)).toBe(true);
+  });
+
+  it("doesn't reorder the caller's slot list", () => {
+    const slots: CourtSlot[] = [...THREE];
+
+    composeWelcome(slots);
+
+    slots.forEach((value: CourtSlot, index: number) => expect(value).toBe(THREE[index]));
+  });
+});
+
+describe("S14 R6.3 the welcome HTML body has the heading and the paragraphs in the alert's layout", () => {
+  const SLOTS: readonly CourtSlot[] = [
+    slot(HIGHBURY.id.value, "2026-12-27", "10:00"),
+    slot(OUTDOOR.id.value, "2026-12-28", "07:00"),
+  ];
+
+  it("has the welcome heading and none of the alert's", () => {
+    const { html } = composeWelcome(SLOTS);
+
+    expect(html).toContain(`<h2>${WELCOME_HEADING}</h2>`);
+    expect(html).not.toContain("Available!");
+  });
+
+  it("has the paragraphs in order, then the footer with the alerts link and sign-off", () => {
+    const { html } = composeWelcome(SLOTS);
+    const order: readonly number[] = htmlOrderOf(html, [
+      `Hi Alex,`,
+      WELCOME_INTRO,
+      "2 tennis court slots match your choices and are free now:",
+      HIGHBURY.displayName,
+      OUTDOOR.displayName,
+      WELCOME_FROM_NOW_ON,
+    ]);
+
+    expect(order.every((index: number) => index >= 0)).toBe(true);
+    expect([...order].sort((a: number, b: number) => a - b)).toEqual(order);
+    const paragraphs: string[] = footerParagraphs(html);
+    expect(paragraphs).toHaveLength(3);
+    expect(paragraphs[0]).toBe(`<strong>Book quickly before they&#39;re gone!</strong>`);
+    expect(paragraphs[1]).toMatch(new RegExp(`^<a href="${regexEscape(`${SITE_URL}/alerts`)}"[^>]*>${ALERTS_LINE_TEXT}</a>$`));
+    expect(paragraphs[2]).toBe("The CourtPing team");
+    // The 'From now on' paragraph comes after the last slot and before the footer.
+    expect(html.search(escapedOnce(WELCOME_FROM_NOW_ON))).toBeLessThan(html.indexOf('<div class="footer">'));
+    expect(html.search(escapedOnce(WELCOME_FROM_NOW_ON))).toBeGreaterThan(html.lastIndexOf('class="book-button"'));
+  });
+
+  it("uses the alert's slot markup for each slot", () => {
+    const welcome: string = composeWelcome(SLOTS).html;
+
+    expect(welcome.match(/class="slot-time"/g)).toHaveLength(2);
+    expect(welcome.match(/class="book-button"/g)).toHaveLength(2);
+    expect(welcome).toContain(STYLE_SNIPPET);
+  });
+});
+
+// A style line of the alert, to show the welcome reuses the alert's styles.
+const STYLE_SNIPPET: string = ".court-name { font-size: 18px; font-weight: bold; color: #2c5282; margin-bottom: 10px; }";
+
+describe("S14 R6.4 the welcome HTML escapes the name, court names, booking URLs and the site URL", () => {
+  const NAME: string = `<script>alert("pwn")</script> & 'Bob'`;
+  const COURT: Court = court("hostile-court", `Tom & Jerry's <b>Court</b> "A"`);
+  const URL: string = `https://bookings.example/book?a=1&b="><img src=x onerror='alert(1)'>&c=<x-evil>`;
+  const SITE: string = `https://site.example/o'neil&co?x="1"<b>`;
+
+  function hostile(): ComposedEmail {
+    return composeWelcome(
+      [slot(COURT.id.value, "2026-12-27", "10:00", { bookingUrl: URL })],
+      recipient(NAME),
+      SITE,
+      new CourtCatalogue([HIGHBURY, COURT]),
+    );
+  }
+
+  it("escapes each value exactly once", () => {
+    const { html } = hostile();
+
+    expect(html).toMatch(new RegExp(`Hi ${escapedOnce(NAME).source},`, "i"));
+    expect(html).toMatch(escapedOnce(COURT.displayName));
+    expect(html).toMatch(escapedOnce(URL));
+    expect(html).toMatch(escapedOnce(`${SITE}/alerts`));
+    for (const raw of [NAME, COURT.displayName, URL, SITE]) expect(html).not.toContain(raw);
+    expect(html).not.toMatch(/<script|<img|<x-evil|<b>/i);
+  });
+
+  it("leaves the values raw in the text part and out of the subject", () => {
+    const { text, subject } = hostile();
+
+    expect(text).toContain(`Hi ${NAME},`);
+    expect(text).toContain(COURT.displayName);
+    expect(text).toContain(URL);
+    expect(text).toContain(`${ALERTS_LINE_TEXT}: ${SITE}/alerts`);
+    expect(subject).toBe("🎾 Welcome to CourtPing: 1 tennis court free now");
+  });
+});
+
+describe("S14 R7.1 the no-courts welcome subject", () => {
+  it("is the heading alone", () => {
+    const email: ComposedEmail = composeWelcome([], recipient("Alex", "sam.lee+tennis@example.org"));
+
+    expect(email.subject).toBe(WELCOME_HEADING);
+    expect(email.to).toBe("sam.lee+tennis@example.org");
+  });
+});
+
+describe("S14 R7.2 the no-courts welcome text body", () => {
+  it("has the greeting, intro, none-free line, alerts line and sign-off, in order", () => {
+    const expected: string =
+      `Hi Alex,\n\n${WELCOME_INTRO}\n\n${WELCOME_NONE_FREE}\n\n` +
+      `Change or pause these alerts: ${SITE_URL}/alerts\n\nThe CourtPing team`;
+
+    expect(composeWelcome([]).text).toBe(expected);
+  });
+
+  it("greets with Hi, when there is no name", () => {
+    expect(composeWelcome([], recipient(undefined)).text.startsWith(`Hi,\n\n${WELCOME_INTRO}\n\n`)).toBe(true);
+  });
+});
+
+describe("S14 R7.3 the no-courts welcome HTML body", () => {
+  it("has the heading and paragraphs in order, with no slot list or Book quickly line", () => {
+    const { html, text } = composeWelcome([]);
+    const order: readonly number[] = htmlOrderOf(html, ["Hi Alex,", WELCOME_INTRO, WELCOME_NONE_FREE]);
+
+    expect(html).toContain(`<h2>${WELCOME_HEADING}</h2>`);
+    expect(order.every((index: number) => index >= 0)).toBe(true);
+    expect([...order].sort((a: number, b: number) => a - b)).toEqual(order);
+    for (const part of [html, text]) {
+      expect(part).not.toContain("Book quickly");
+      expect(part).not.toContain("From now on");
+    }
+    expect(html).not.toMatch(/class="(?:slot|slot-time|court-section|book-button)"/);
+    const paragraphs: string[] = footerParagraphs(html);
+    expect(paragraphs).toHaveLength(2);
+    expect(paragraphs[0]).toMatch(new RegExp(`^<a href="${regexEscape(`${SITE_URL}/alerts`)}"[^>]*>${ALERTS_LINE_TEXT}</a>$`));
+    expect(paragraphs[1]).toBe("The CourtPing team");
+  });
+});

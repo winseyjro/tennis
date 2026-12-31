@@ -6,9 +6,11 @@ export interface RecordingUserNotificationQueueOptions {
   readonly journal?: string[];
 }
 
-/** A UserNotificationQueue that records the user IDs of every enqueue call and accepts them all. */
+/** A UserNotificationQueue that records the user IDs of every enqueue call (and welcome calls separately) and accepts them all. */
 export class RecordingUserNotificationQueue implements UserNotificationQueue {
   readonly calls: (readonly UserId[])[] = [];
+  /** The user of every enqueueWelcome call, kept apart from `calls` so alert assertions don't see welcomes. */
+  readonly welcomeCalls: UserId[] = [];
   private readonly journal: string[];
 
   constructor(options: RecordingUserNotificationQueueOptions = {}) {
@@ -20,6 +22,12 @@ export class RecordingUserNotificationQueue implements UserNotificationQueue {
     this.journal.push(["enqueue users", ...userIds.map((userId: UserId) => userId.value)].join(" "));
     // A copy, so a caller that reuses its array can't change what was recorded.
     this.calls.push([...userIds]);
+    return Promise.resolve();
+  }
+
+  enqueueWelcome(userId: UserId): Promise<void> {
+    this.journal.push(`enqueue welcome ${userId.value}`);
+    this.welcomeCalls.push(userId);
     return Promise.resolve();
   }
 }

@@ -542,8 +542,11 @@ The notification path in dev:
    user (`notification skipped`) if they have no preferences, are paused, aren't on dev's allow-list
    (`recipient-not-allowed`), have no matching slot, their last email listed exactly the same slots
    (`already-notified`), or they already had 20 emails in the last 24 hours (`daily-cap`). Otherwise it sends one
-   email through SES (each notifier instance starts its sends at least a second apart) and records it in
+   email through SES (each notifier instance starts its sends at least 150 ms apart) and records it in
    NotificationHistory (`user notified` with the `sesMessageId`).
+   A user's first save also queues one welcome email (S14): `subscription-sync` queues it, and the notifier sends it
+   with the courts free now at the user's times, or says none are free. It is skipped if the user has been emailed
+   before (`already-emailed`).
 4. If SES refuses the email for good (`MessageRejected`), the notifier records a `failed` item, logs
    `notification rejected` and doesn't retry. Any other failure is received again after 180 s and moves to
    `UserNotificationDlq` after 5 receives (`notification failed` each time). Bounces and complaints go to the ops
@@ -815,7 +818,7 @@ domain was registered, not with S06.
 
 **£5 flag (S06): open sign-up exceeds £5.** A scripted user can subscribe to 50 court-hours and be queued on almost
 every opening. In the sandbox, sends to unverified addresses fail and are retried 5 times into the DLQ; at the
-notifier's limit (`maxConcurrency` 2, sends a second apart) that is about $45–$65 a month in DynamoDB, Lambda, X-Ray
+notifier's limit (`maxConcurrency` 2, sends a second apart in the sandbox; 150 ms apart since S14) that is about $45–$65 a month in DynamoDB, Lambda, X-Ray
 and SQS charges. After SES production access, sends succeed and the SES quota is the bound: about $150 a month
 in SES alone. Both apply only under attack or abuse. The user accepted this for S06 as is, with the budget alert
 as the backstop and two controls to add before production access: a per-user daily email cap, and recording

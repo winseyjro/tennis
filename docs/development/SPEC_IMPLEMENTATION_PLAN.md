@@ -297,7 +297,7 @@ Order the tasks test-first:
 ### S14 · `14-welcome-email`
 | | |
 |---|---|
-| Status | **Spec drafted** (2026-12-30). Gate 1 answered: a one-off welcome email on the first save, sent whether or not courts are free (Q1–Q3), no frontend change (Q5), trigger in the subscription-sync handler (Q6). Q8 (the send interval, added 2026-12-30 after SES production access) is open; R13 and task 8 use its recommended answer, 150 ms. `requirements.md` (R1–R13) and `tasks.md` (13 tasks) are written for gates 2 and 3. |
+| Status | **Done, with one known gap** (2026-12-31). `npm run verify` passes all 9 steps (typecheck, lint, layer-rules, unit 3,593 tests in 222 suites with coverage `100 \| 99.19 \| 100 \| 100`, `frontend-build` 43 tests, integration 129 tests, then infrastructure tests, synth and audit). Dev evidence recorded in `tasks.md` task 12. Q8 was answered (a), 150 ms. |
 | Order | After S13 is merged, on its own branch (design Q7, taken as the recommended option). It uses S13's dev allow-list, permanent-rejection rule, alerts link and sign-off. |
 | Implements | SPEC.md Story 1 for a new user: today a first save sends nothing, so courts already free are never emailed. |
 | Scope | After syncing a fresh (under 15 minutes) INSERT with alerts on, `SubscriptionSync` queues `{ userId, kind: "welcome" }` on `UserNotificationQueue`, best effort. The Notifier runs a new `SendWelcomeEmail` use case: AP-05, the dev allow-list, skip if the user has any notification (AP-07), then the matching slots free now (AP-06) minus those already started. The welcome lists them, or says none are free. A welcome with courts is recorded (AP-08); one without isn't. With Q8 (a), the Notifier's `SEND_INTERVAL_MS` drops from the sandbox's 1,000 ms to 150 ms (2 containers × about 6.7 a second, under the 14 a second quota), amending S06 R6.12. |
@@ -305,7 +305,10 @@ Order the tasks test-first:
 | Key criteria | See `requirements.md` R1–R13. |
 | Verification | Backend unit, property and integration tests, construct tests. Dev evidence: a first-save welcome with courts (and the save-to-inbox time), a second save queuing nothing, the no-courts welcome, a non-allow-listed dev user skipped. |
 | Deploy | Dev (gate 5): `TennisDev-App`. |
-
+| Scope changes | Recorded at close-out (decision IDs from `.kiro/specs/14-welcome-email/design.md`):<br/>• **Q8 (a) built:** `SEND_INTERVAL_MS` 150, amending S06 R6.12 (note added there). A unit test guards `maxConcurrency` 2 × 1,000 / 150 ≤ 14.<br/>• **Welcome with no courts isn't recorded** (D8, D11), so a rare second no-courts welcome is accepted.<br/>• **Dev allow-list case (R11.6) was NOT run in dev.** No `welcome skipped` / `recipient-not-allowed` line exists in the logs. You accepted the unit and property tests as enough for close-out. The same applies to S13's guard, which also wasn't run in dev.<br/>• **S13 `tasks.md` task 10** no longer says an alert can be triggered by changing preferences (R12.5). |
+| Measured | Save to send about **1.8 s** in dev: `subscriptions synced` 2026-12-31 12:33:43.448Z, `welcome queued` 12:33:43.570Z, `welcome sent` 12:33:45.270Z (13 slots). The inbox arrival time was checked by you in your inbox and not recorded, so the save-to-inbox figure is this save-to-send time plus SES delivery. A second save queued no welcome, and the no-courts welcome was sent with no History record. |
+| SES production access | S13's request described only Cognito account emails and alerts. The welcome is the same kind of email (transactional, to a user who verified the address and saved alert preferences, from the alerts address, with the change-or-pause link) and adds at most one email per sign-up, inside the stated volume. Assessment: no new request is needed; mention it only if AWS asks about the account's use or when the quota is raised. Your call if you want to tell AWS anyway. |
+| Review | `spec-reviewer` wasn't available in this environment, so it wasn't run. |
 ### S15 · `15-buy-me-a-coffee`
 
 | | |

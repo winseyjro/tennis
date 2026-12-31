@@ -141,6 +141,62 @@ describe("R5.1 each entry's body is exactly one User_Notification_Message", () =
   });
 });
 
+describe("S14 R2.3 enqueue sends the same bodies and batches as before S14", () => {
+  it.each([
+    [1, [1]],
+    [11, [10, 1]],
+  ])("sends %i users as batches of %j with bodies {\"userId\":\"<id>\"} and no kind", async (count, sizes) => {
+    const { client, batches } = recordingSqs();
+    const ids: UserId[] = userIds(count);
+
+    await new SqsUserNotificationQueue(client, QUEUE_URL).enqueue(ids);
+
+    expect(batches.map((batch) => batch.Entries?.length)).toEqual(sizes);
+    expect(allEntries(batches).map((entry) => entry.MessageBody)).toEqual(
+      ids.map((id) => `{"userId":"${id.value}"}`),
+    );
+  });
+});
+
+describe("S14 R2.4 enqueueWelcome sends one request with one Welcome_Message entry", () => {
+  it("sends one SendMessageBatch to the queue URL with one entry whose body is the Welcome_Message", async () => {
+    const { client, batches, commands } = recordingSqs();
+    const [id] = userIds(1);
+
+    await new SqsUserNotificationQueue(client, QUEUE_URL).enqueueWelcome(id as UserId);
+
+    expect(commands).toEqual(["SendMessageBatchCommand"]);
+    expect(batches).toHaveLength(1);
+    expect(batches[0]?.QueueUrl).toBe(QUEUE_URL);
+    expect(batches[0]?.Entries).toHaveLength(1);
+    expect(batches[0]?.Entries?.[0]?.MessageBody).toBe(`{"userId":"${(id as UserId).value}","kind":"welcome"}`);
+    // The body is one the notifier's schema reads.
+    expect(UserNotificationMessage.parse(JSON.parse(batches[0]?.Entries?.[0]?.MessageBody ?? ""))).toEqual({
+      userId: (id as UserId).value,
+      kind: "welcome",
+    });
+  });
+});
+
+describe("S14 R2.5 enqueueWelcome throws UserNotificationQueueError when SQS fails the entry", () => {
+  it("names the user, code and message", async () => {
+    const [id] = userIds(1);
+    const userId: string = (id as UserId).value;
+    const { client } = recordingSqs([failUsers([userId], "InternalError", "We encountered an internal error")]);
+
+    const error: unknown = await new SqsUserNotificationQueue(client, QUEUE_URL).enqueueWelcome(id as UserId).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+
+    expect(error).toBeInstanceOf(UserNotificationQueueError);
+    expect((error as UserNotificationQueueError).failures).toEqual([
+      { userId, code: "InternalError", message: "We encountered an internal error" },
+    ]);
+    expect((error as Error).message).toContain(userId);
+  });
+});
+
 describe("R5.2 SqsUserNotificationQueue sends every batch, then throws UserNotificationQueueError", () => {
   it("still sends the other two batches when an entry of the first fails, then names that user, code and message", async () => {
     const ids: UserId[] = userIds(25);

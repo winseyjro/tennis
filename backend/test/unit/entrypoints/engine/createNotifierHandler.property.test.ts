@@ -47,6 +47,11 @@ import {
   weekdayOfIsoDate,
 } from "../../domain/preferences/arbitraries";
 import { lambdaContext, loadEventFixture } from "../handlerFixtures";
+import type { SendWelcomeEmail } from "../../../../src/application/use-cases/SendWelcomeEmail";
+// Not used by the S06 cases, which send no welcome message (S14 D5).
+const NO_WELCOME: Pick<SendWelcomeEmail, "execute"> = {
+  execute: () => Promise.reject(new Error("unexpected welcome message")),
+};
 
 const RUNS = 100;
 const CONTEXT_NAME: string = "TennisDev-App-Notifier";
@@ -529,7 +534,7 @@ function harnessFor(state: StoredState, failingSends: ReadonlySet<number> = new 
     sender,
     notifications,
     logger,
-    handler: createNotifierHandler({ notifyUser, logger }),
+    handler: createNotifierHandler({ notifyUser, sendWelcomeEmail: NO_WELCOME, logger }),
     preferences,
     seededLatest,
     slotsById: new Map(slots.map((slot: CourtSlot) => [slot.id.toString(), slot])),
