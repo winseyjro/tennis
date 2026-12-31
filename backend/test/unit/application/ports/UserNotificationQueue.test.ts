@@ -22,3 +22,29 @@ describe("R16.2 UserNotificationMessage accepts only { userId } with a non-empty
     expect(UserNotificationMessage.safeParse(body).success).toBe(false);
   });
 });
+
+describe("S14 R2.1 UserNotificationMessage accepts { userId } and { userId, kind: \"welcome\" } only", () => {
+  const USER_ID: string = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
+
+  it("accepts a Welcome_Message and returns it unchanged", () => {
+    const parsed = UserNotificationMessage.safeParse({ userId: USER_ID, kind: "welcome" });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual({ userId: USER_ID, kind: "welcome" });
+  });
+
+  it("still accepts an Alert_Message with no kind", () => {
+    const parsed = UserNotificationMessage.safeParse({ userId: USER_ID });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual({ userId: USER_ID });
+  });
+
+  it.each<[string, unknown]>([
+    ["kind \"alert\"", { userId: USER_ID, kind: "alert" }],
+    ["kind \"\"", { userId: USER_ID, kind: "" }],
+    ["a non-string kind", { userId: USER_ID, kind: 1 }],
+    ["an extra field alongside kind", { userId: USER_ID, kind: "welcome", slotIds: [] }],
+    ["an extra field with no kind", { userId: USER_ID, extra: true }],
+  ])("rejects %s", (_label: string, body: unknown) => {
+    expect(UserNotificationMessage.safeParse(body).success).toBe(false);
+  });
+});

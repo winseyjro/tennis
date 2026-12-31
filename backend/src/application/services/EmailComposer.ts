@@ -22,6 +22,14 @@ const STYLE: string = `
           .book-button { display: inline-block; margin-top: 8px; padding: 8px 16px; background-color: #48bb78; color: white !important; text-decoration: none; border-radius: 4px; font-weight: bold; }
           .footer { margin-top: 30px; padding-top: 20px; border-top: 1px solid #e2e8f0; color: #718096; }`;
 
+const BOOK_QUICKLY: string = "Book quickly before they're gone!";
+const SIGN_OFF: string = "The CourtPing team";
+const WELCOME_HEADING: string = "🎾 Welcome to CourtPing";
+const WELCOME_INTRO: string = "Welcome to CourtPing. Your alerts are on.";
+const WELCOME_FROM_NOW_ON: string = "From now on, we'll email you when another court opens up at one of your times.";
+const WELCOME_NONE_FREE: string =
+  "None of your courts are free at your times right now. We'll email you as soon as one opens up.";
+
 interface CourtGroup {
   /** The catalogue display name, or the court ID for a court the catalogue no longer has. */
   readonly label: string;
@@ -58,8 +66,61 @@ export class EmailComposer {
       to: recipient.email,
       // No user text in the subject, so a hostile name can't reach a header.
       subject: `🎾 ${count} tennis ${plural(count, "court", "courts")} available!`,
-      text: composeText(greeting, summary, groups, alertsUrl),
-      html: composeHtml(htmlGreeting, summary, count, groups, alertsUrl),
+      text: `${greeting}\n\n${summary}\n\n${slotListText(groups)}${BOOK_QUICKLY}\n\n${alertsLineText(alertsUrl)}\n\n${SIGN_OFF}`,
+      html: composeHtml({
+        heading: `🎾 ${count} Tennis ${plural(count, "Court", "Courts")} Available!`,
+        intro: `<p>${htmlGreeting}</p>\n        <p>Great news! ${summary}</p>\n`,
+        groups,
+        afterSlots: "",
+        bookQuickly: true,
+        alertsUrl,
+      }),
+    };
+  }
+
+  /**
+   * The welcome email sent after a user's first save (S14 D6, D7). With slots it lists them as the alert does; with
+   * none it says nothing is free. The greeting, grouping, slot lines, styles, escaping and footer are the alert's, so
+   * the two emails can't drift apart. The subject has no user text, as the alert's.
+   */
+  composeWelcome(recipient: Preferences, slots: readonly CourtSlot[]): OutgoingEmail {
+    const count: number = slots.length;
+    const groups: readonly CourtGroup[] = this.groupByCourt(slots);
+    const greeting: string = recipient.name === undefined ? "Hi," : `Hi ${recipient.name},`;
+    const htmlGreeting: string = recipient.name === undefined ? "Hi," : `Hi ${escapeHtml(recipient.name)},`;
+    const alertsUrl: string = `${this.siteUrl}/alerts`;
+    const head: string = `${greeting}\n\n${WELCOME_INTRO}\n\n`;
+    const htmlHead: string = `<p>${htmlGreeting}</p>\n        <p>${escapeHtml(WELCOME_INTRO)}</p>\n`;
+
+    if (count === 0) {
+      return {
+        to: recipient.email,
+        subject: WELCOME_HEADING,
+        text: `${head}${WELCOME_NONE_FREE}\n\n${alertsLineText(alertsUrl)}\n\n${SIGN_OFF}`,
+        html: composeHtml({
+          heading: WELCOME_HEADING,
+          intro: `${htmlHead}        <p>${escapeHtml(WELCOME_NONE_FREE)}</p>\n`,
+          groups,
+          afterSlots: "",
+          bookQuickly: false,
+          alertsUrl,
+        }),
+      };
+    }
+
+    const summary: string = `${count} tennis court ${plural(count, "slot matches", "slots match")} your choices and ${plural(count, "is", "are")} free now:`;
+    return {
+      to: recipient.email,
+      subject: `${WELCOME_HEADING}: ${count} tennis ${plural(count, "court", "courts")} free now`,
+      text: `${head}${summary}\n\n${slotListText(groups)}${WELCOME_FROM_NOW_ON}\n\n${BOOK_QUICKLY}\n\n${alertsLineText(alertsUrl)}\n\n${SIGN_OFF}`,
+      html: composeHtml({
+        heading: WELCOME_HEADING,
+        intro: `${htmlHead}        <p>${escapeHtml(summary)}</p>\n`,
+        groups,
+        afterSlots: `        <p>${escapeHtml(WELCOME_FROM_NOW_ON)}</p>\n`,
+        bookQuickly: true,
+        alertsUrl,
+      }),
     };
   }
 
@@ -94,8 +155,9 @@ export class EmailComposer {
   }
 }
 
-function composeText(greeting: string, summary: string, groups: readonly CourtGroup[], alertsUrl: string): string {
-  let text: string = `${greeting}\n\n${summary}\n\n`;
+/** The slot list of the text part: each court's name, then its slots, each slot followed by a blank line. */
+function slotListText(groups: readonly CourtGroup[]): string {
+  let text: string = "";
   for (const group of groups) {
     text += `${group.label}:\n`;
     for (const slot of group.slots) {
@@ -103,28 +165,35 @@ function composeText(greeting: string, summary: string, groups: readonly CourtGr
       text += `  Book: ${slot.bookingUrl}\n\n`;
     }
   }
-  return `${text}Book quickly before they're gone!\n\nChange or pause these alerts: ${alertsUrl}\n\nThe CourtPing team`;
+  return text;
 }
 
-/** Every value from outside this file goes through escapeHtml; the greeting arrives already escaped. */
-function composeHtml(
-  greeting: string,
-  summary: string,
-  count: number,
-  groups: readonly CourtGroup[],
-  alertsUrl: string,
-): string {
+function alertsLineText(alertsUrl: string): string {
+  return `Change or pause these alerts: ${alertsUrl}`;
+}
+
+interface HtmlParts {
+  readonly heading: string;
+  /** Paragraphs above the slot list, already escaped and indented. */
+  readonly intro: string;
+  readonly groups: readonly CourtGroup[];
+  /** Markup between the last slot and the footer, already escaped. */
+  readonly afterSlots: string;
+  readonly bookQuickly: boolean;
+  readonly alertsUrl: string;
+}
+
+/** Every value from outside this file goes through escapeHtml; `intro` and `afterSlots` arrive already escaped. */
+function composeHtml(parts: HtmlParts): string {
   let html: string = `<html>
       <head>
         <style>${STYLE}
         </style>
       </head>
       <body>
-        <h2>🎾 ${count} Tennis ${plural(count, "Court", "Courts")} Available!</h2>
-        <p>${greeting}</p>
-        <p>Great news! ${summary}</p>
-`;
-  for (const group of groups) {
+        <h2>${parts.heading}</h2>
+        ${parts.intro.trimStart()}`;
+  for (const group of parts.groups) {
     html += `        <div class="court-section"><div class="court-name">📍 ${escapeHtml(group.label)}</div>\n`;
     for (const slot of group.slots) {
       html += `          <div class="slot">
@@ -136,10 +205,10 @@ function composeHtml(
     }
     html += `        </div>\n`;
   }
-  return `${html}        <div class="footer">
-          <p><strong>Book quickly before they&#39;re gone!</strong></p>
-          <p><a href="${escapeHtml(alertsUrl)}">Change or pause these alerts</a></p>
-          <p>The CourtPing team</p>
+  const bookQuickly: string = parts.bookQuickly ? `          <p><strong>${escapeHtml(BOOK_QUICKLY)}</strong></p>\n` : "";
+  return `${html}${parts.afterSlots}        <div class="footer">
+${bookQuickly}          <p><a href="${escapeHtml(parts.alertsUrl)}">Change or pause these alerts</a></p>
+          <p>${SIGN_OFF}</p>
         </div>
       </body>
     </html>`;

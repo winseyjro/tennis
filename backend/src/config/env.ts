@@ -18,7 +18,11 @@ export type PreferencesApiEnv = z.infer<typeof PreferencesApiEnv>;
 export const NotificationsApiEnv = z.object({ NOTIFICATION_HISTORY_TABLE: z.string().min(1) });
 export type NotificationsApiEnv = z.infer<typeof NotificationsApiEnv>;
 
-export const SubscriptionSyncEnv = z.object({ COURT_SUBSCRIPTION_TABLE: z.string().min(1) });
+// The queue URL is for the welcome email (S14 R9.3): the function is a producer on the user-notification queue.
+export const SubscriptionSyncEnv = z.object({
+  COURT_SUBSCRIPTION_TABLE: z.string().min(1),
+  USER_NOTIFICATION_QUEUE_URL: z.string().min(1),
+});
 export type SubscriptionSyncEnv = z.infer<typeof SubscriptionSyncEnv>;
 export const StreamHandlerEnv = z.object({
   COURT_SUBSCRIPTION_TABLE: z.string().min(1),

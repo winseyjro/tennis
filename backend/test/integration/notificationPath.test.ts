@@ -24,6 +24,7 @@ import { UserNotificationMessage } from "../../src/application/ports/UserNotific
 import { EmailComposer } from "../../src/application/services/EmailComposer";
 import { FindSubscribersForOpenedSlots } from "../../src/application/use-cases/FindSubscribersForOpenedSlots";
 import { NotifyUser } from "../../src/application/use-cases/NotifyUser";
+import { SendWelcomeEmail } from "../../src/application/use-cases/SendWelcomeEmail";
 import { CourtCatalogue } from "../../src/domain/courts/CourtCatalogue";
 import { COURTS } from "../../src/domain/courts/courts";
 import type { Preferences } from "../../src/domain/preferences/Preferences";
@@ -222,7 +223,11 @@ function notify(
   const event: SQSEvent = {
     Records: messageBodies.map((body: string, index: number) => ({ ...template, messageId: `path-${index}`, body })),
   };
-  return createNotifierHandler({ notifyUser, logger })(event, lambdaContext("TennisDev-App-Notifier"));
+  // The S06 cases send no welcome message, so a welcome here is a test error (S14 D5).
+  const sendWelcomeEmail: Pick<SendWelcomeEmail, "execute"> = {
+    execute: () => Promise.reject(new Error("unexpected welcome message")),
+  };
+  return createNotifierHandler({ notifyUser, sendWelcomeEmail, logger })(event, lambdaContext("TennisDev-App-Notifier"));
 }
 
 /** Every NotificationHistory item stored for `userId`, read with a raw Query rather than the repository. */
@@ -303,6 +308,125 @@ describe("R6.7 / AP-08 the stored NotificationHistory item", () => {
 
   it("is stored for no user the batch didn't enqueue", async () => {
     expect(await historyFor(PAT)).toEqual([]);
+  });
+});
+
+// S14 R3.1, R8.1: a first save queues one welcome message, and the notifier sends it on the same repositories. These
+// users and this Saturday are outside the alert cases above (Alex and Sam want Sundays), so those cases are unchanged.
+const WREN: string = randomUUID();
+const QUINN: string = randomUUID();
+const WREN_PREFERENCES: Preferences = examplePreferences({
+  userId: WREN,
+  email: "wren@example.com",
+  name: "Wren",
+  courts: ["highbury-tennis"],
+  windows: [{ day: 6, hourStart: 10, hourEnd: 12 }],
+});
+// Wants a court and a day with no slot stored, so the welcome has no courts to list.
+const QUINN_PREFERENCES: Preferences = examplePreferences({
+  userId: QUINN,
+  email: "quinn@example.com",
+  name: "Quinn",
+  courts: ["tennis-court-outdoor"],
+  windows: [{ day: 3, hourStart: 10, hourEnd: 12 }],
+});
+// Saturday 2027-01-02 is in the notification week that starts on SENT_AT's Sunday, and in Wren's window.
+const HIGHBURY_SATURDAY: CourtSlot = buildSlot({ courtId: "highbury-tennis", date: "2027-01-02", startTime: "10:00" });
+
+/** One notifier invocation over welcome messages for `userIds`, with both use cases on the Dynamo repositories. */
+function notifyWelcome(
+  emailSender: RecordingEmailSender,
+  logger: RecordingLogSink,
+  userIds: readonly string[],
+  at: Date = SENT_AT,
+): Promise<SQSBatchResponse> {
+  const notifications: DynamoNotificationRepository = new DynamoNotificationRepository(
+    new DynamoTable(client, historyTable),
+  );
+  const clock: FixedClock = new FixedClock(at);
+  const notifyUser: NotifyUser = new NotifyUser(
+    preferencesRepository(),
+    slotRepository(),
+    notifications,
+    emailSender,
+    COMPOSER,
+    clock,
+    { allowedRecipients: null },
+  );
+  const sendWelcomeEmail: SendWelcomeEmail = new SendWelcomeEmail(
+    preferencesRepository(),
+    slotRepository(),
+    notifications,
+    emailSender,
+    COMPOSER,
+    clock,
+    { allowedRecipients: null },
+  );
+  const template: SQSRecord = (loadEventFixture("sqs-user-notification") as SQSEvent).Records[0] as SQSRecord;
+  const event: SQSEvent = {
+    Records: userIds.map((userId: string, index: number) => ({
+      ...template,
+      messageId: `welcome-${index}`,
+      body: JSON.stringify(UserNotificationMessage.parse({ userId, kind: "welcome" })),
+    })),
+  };
+  return createNotifierHandler({ notifyUser, sendWelcomeEmail, logger })(event, lambdaContext("TennisDev-App-Notifier"));
+}
+
+describe("S14 R3.1, R8.1 a first save's welcome message on DynamoDB Local", () => {
+  beforeAll(async () => {
+    await preferencesRepository().save(WREN_PREFERENCES, PREFERENCES_SAVED_AT);
+    await preferencesRepository().save(QUINN_PREFERENCES, PREFERENCES_SAVED_AT);
+    await slotRepository().save(HIGHBURY_SATURDAY, SLOTS_WRITTEN_AT);
+  });
+
+  it("with a matching open slot sends one welcome that lists it, and stores one notification", async () => {
+    const welcomeSender: RecordingEmailSender = new RecordingEmailSender();
+    const logger: RecordingLogSink = new RecordingLogSink();
+
+    expect(await notifyWelcome(welcomeSender, logger, [WREN])).toStrictEqual({ batchItemFailures: [] });
+
+    expect(welcomeSender.sent).toStrictEqual([COMPOSER.composeWelcome(WREN_PREFERENCES, [HIGHBURY_SATURDAY])]);
+    expect(logger.withMessage("welcome sent").map((entry: LogEntry) => entry.attributes)).toEqual([
+      { userId: WREN, slotCount: 1, sesMessageId: "msg-1" },
+    ]);
+    expect(await historyFor(WREN)).toStrictEqual([
+      {
+        userId: WREN,
+        sentAt: SENT_AT.toISOString(),
+        slotIds: ["highbury-tennis#2027-01-02#10:00"],
+        slotCount: 1,
+        deliveryStatus: "sent",
+        sesMessageId: "msg-1",
+        ttl: Math.floor(SENT_AT.getTime() / 1000) + TTL_SECONDS,
+      },
+    ]);
+  });
+
+  it("run again, skips as already-emailed and sends nothing more", async () => {
+    const repeatSender: RecordingEmailSender = new RecordingEmailSender();
+    const logger: RecordingLogSink = new RecordingLogSink();
+
+    expect(await notifyWelcome(repeatSender, logger, [WREN], REPEAT_AT)).toStrictEqual({ batchItemFailures: [] });
+
+    expect(repeatSender.sent).toEqual([]);
+    expect(logger.withMessage("welcome skipped").map((entry: LogEntry) => entry.attributes)).toEqual([
+      { userId: WREN, reason: "already-emailed" },
+    ]);
+    expect(await historyFor(WREN)).toHaveLength(1);
+  });
+
+  it("with no matching open slot sends the no-courts welcome and stores no notification", async () => {
+    const welcomeSender: RecordingEmailSender = new RecordingEmailSender();
+    const logger: RecordingLogSink = new RecordingLogSink();
+
+    expect(await notifyWelcome(welcomeSender, logger, [QUINN])).toStrictEqual({ batchItemFailures: [] });
+
+    expect(welcomeSender.sent).toStrictEqual([COMPOSER.composeWelcome(QUINN_PREFERENCES, [])]);
+    expect(logger.withMessage("welcome sent").map((entry: LogEntry) => entry.attributes)).toEqual([
+      { userId: QUINN, slotCount: 0, sesMessageId: "msg-1" },
+    ]);
+    expect(await historyFor(QUINN)).toEqual([]);
   });
 });
 

@@ -24,6 +24,7 @@ import { SyncSubscriptions } from "../../src/application/use-cases/SyncSubscript
 import type { CourtDayHour } from "../../src/domain/preferences/CourtDayHour";
 import type { Preferences } from "../../src/domain/preferences/Preferences";
 import { createSubscriptionSyncHandler } from "../../src/entrypoints/engine/createSubscriptionSyncHandler";
+import { FixedClock } from "../fakes/FixedClock";
 import { RecordingLogSink } from "../fakes/RecordingLogSink";
 import { toImage } from "../unit/adapters/dynamodb/streams/streamFixtures";
 import { examplePreferences } from "../unit/adapters/dynamodb/user-preferences/exampleItem";
@@ -69,6 +70,8 @@ function sync(...records: DynamoDBRecord[]): Promise<DynamoDBBatchResponse> {
       new DynamoSubscriptionRepository(new DynamoTable(client, subscriptionsTable)),
     ),
     logger: new RecordingLogSink(),
+    queueWelcome: { execute: (): Promise<void> => Promise.resolve() },
+    clock: new FixedClock(new Date()),
   });
   return handler({ Records: records }, lambdaContext("TennisDev-App-SubscriptionSync"));
 }
