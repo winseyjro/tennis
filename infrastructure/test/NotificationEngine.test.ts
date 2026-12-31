@@ -1099,12 +1099,29 @@ describe("NotificationEngine (construct in a bare stack)", () => {
     // The timeout, the env-schema match, the entry file and the Lambda trust come from the FUNCTIONS cases above.
     it("is the TennisFunction defaults plus COURT_SUBSCRIPTION_TABLE (the CourtSubscription table's name), nothing else", () => {
       const props = (build.resources[fnLogicalId(build.engine, "SubscriptionSync")] as CfnResource).Properties;
-      expect(resolveWeakRefs(props["Environment"], build.statefulOutputs)).toEqual({
-        Variables: {
-          POWERTOOLS_SERVICE_NAME: "SubscriptionSync",
-          NODE_OPTIONS: "--enable-source-maps",
-          COURT_SUBSCRIPTION_TABLE: { Ref: COURT_SUBSCRIPTION_TABLE_ID },
-        },
+      // S14 R9.1 adds USER_NOTIFICATION_QUEUE_URL; it has its own case below, so it's set aside here.
+      const variables = Object.fromEntries(
+        Object.entries(
+          (resolveWeakRefs(props["Environment"], build.statefulOutputs) as { Variables: Record<string, unknown> })
+            .Variables,
+        ).filter(([name]) => name !== "USER_NOTIFICATION_QUEUE_URL"),
+      );
+      expect(variables).toEqual({
+        POWERTOOLS_SERVICE_NAME: "SubscriptionSync",
+        NODE_OPTIONS: "--enable-source-maps",
+        COURT_SUBSCRIPTION_TABLE: { Ref: COURT_SUBSCRIPTION_TABLE_ID },
+      });
+    });
+  });
+
+  describe("S14 R9.1 SubscriptionSync's USER_NOTIFICATION_QUEUE_URL", () => {
+    it("is the UserNotificationQueue's URL", () => {
+      const props = (build.resources[fnLogicalId(build.engine, "SubscriptionSync")] as CfnResource).Properties;
+      const { Variables } = resolveWeakRefs(props["Environment"], build.statefulOutputs) as {
+        Variables: Record<string, unknown>;
+      };
+      expect(Variables["USER_NOTIFICATION_QUEUE_URL"]).toEqual({
+        Ref: queueLogicalId(build.engine, "UserNotificationQueue"),
       });
     });
   });
@@ -1203,9 +1220,12 @@ describe("NotificationEngine (construct in a bare stack)", () => {
 
     beforeAll(() => {
       const roleId = functionRoleId(build, fnLogicalId(build.engine, "SubscriptionSync"));
+      // S14 R9.2 adds one SendMessage statement on UserNotificationQueue; it has its own case below, so it's set
+      // aside here and these S07 cases keep describing the S07 grants.
+      const s14Queue = `<${queueLogicalId(build.engine, "UserNotificationQueue")}.Arn>`;
       statements = normalise(
         rolePolicyStatements(build, roleId).map((s: Statement) => ({ ...s, Resource: flattenArn(s.Resource) })),
-      );
+      ).filter((s: Statement) => JSON.stringify(s.Resource) !== JSON.stringify(s14Queue));
       // Read from the adapter that queries it (D18), so a renamed index fails here instead of at the first sync.
       indexName = exportedString(SUBSCRIPTION_KEYS_MODULE, "SUBSCRIPTIONS_BY_USER");
     });
@@ -1251,6 +1271,88 @@ describe("NotificationEngine (construct in a bare stack)", () => {
         const resources = Array.isArray(s.Resource) ? (s.Resource as unknown[]) : [s.Resource];
         if (resources.includes("*")) expect(s).toEqual(normalise([XRAY_STATEMENT])[0]);
       }
+    });
+  });
+
+  describe("S14 R9.2 SubscriptionSync may send to UserNotificationQueue", () => {
+    let statements: Statement[];
+
+    beforeAll(() => {
+      const roleId = functionRoleId(build, fnLogicalId(build.engine, "SubscriptionSync"));
+      statements = normalise(
+        rolePolicyStatements(build, roleId).map((s: Statement) => ({ ...s, Resource: flattenArn(s.Resource) })),
+      );
+    });
+
+    it("adds exactly one statement, sqs:SendMessage on the queue's ARN, to S07's five", () => {
+      const queueArn = `<${queueLogicalId(build.engine, "UserNotificationQueue")}.Arn>`;
+      const tableArn = `<${COURT_SUBSCRIPTION_TABLE_ID}.Arn>`;
+      const indexName = exportedString(SUBSCRIPTION_KEYS_MODULE, "SUBSCRIPTIONS_BY_USER");
+      expect(statements).toEqual(
+        normalise([
+          XRAY_STATEMENT,
+          { Action: "dynamodb:BatchWriteItem", Effect: "Allow", Resource: tableArn },
+          { Action: "dynamodb:Query", Effect: "Allow", Resource: `${tableArn}/index/${indexName}` },
+          {
+            Action: ["dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator", "dynamodb:ListStreams"],
+            Effect: "Allow",
+            Resource: `<${USER_PREFERENCES_TABLE_ID}.StreamArn>`,
+          },
+          {
+            Action: ["sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:SendMessage"],
+            Effect: "Allow",
+            Resource: `<${queueLogicalId(build.engine, "SyncFailures")}.Arn>`,
+          },
+          // sqs:SendMessage alone, as the StreamHandler has it; it also authorises SendMessageBatch.
+          { Action: "sqs:SendMessage", Effect: "Allow", Resource: queueArn },
+        ]),
+      );
+    });
+
+    it("still has nothing on the UserPreferences table but its stream's read actions", () => {
+      const onUserPreferences = statements.filter((s: Statement) =>
+        JSON.stringify(s.Resource).includes(USER_PREFERENCES_TABLE_ID),
+      );
+      expect(onUserPreferences.map((s: Statement) => s.Resource)).toEqual([`<${USER_PREFERENCES_TABLE_ID}.StreamArn>`]);
+    });
+  });
+
+  describe("S14 R9.4 what the welcome email leaves alone", () => {
+    it("the sync event source mapping has exactly S07's properties", () => {
+      expect(eventSourceMapping(build, "SubscriptionSync")).toEqual({
+        BatchSize: 10,
+        BisectBatchOnFunctionError: true,
+        DestinationConfig: {
+          OnFailure: { Destination: getAtt(queueLogicalId(build.engine, "SyncFailures"), "Arn") },
+        },
+        EventSourceArn: getAtt(USER_PREFERENCES_TABLE_ID, "StreamArn"),
+        FunctionName: { Ref: fnLogicalId(build.engine, "SubscriptionSync") },
+        FunctionResponseTypes: ["ReportBatchItemFailures"],
+        MaximumRecordAgeInSeconds: 86400,
+        MaximumRetryAttempts: 5,
+        ParallelizationFactor: 1,
+        StartingPosition: "TRIM_HORIZON",
+      });
+    });
+
+    it("the Notifier's environment has no queue URL and its policy has no SendMessage", () => {
+      const props = (build.resources[fnLogicalId(build.engine, "Notifier")] as CfnResource).Properties;
+      const { Variables } = resolveWeakRefs(props["Environment"], build.statefulOutputs) as {
+        Variables: Record<string, unknown>;
+      };
+      expect(Object.keys(Variables).sort()).toEqual([
+        "COURT_AVAILABILITY_TABLE",
+        "NODE_OPTIONS",
+        "NOTIFICATION_HISTORY_TABLE",
+        "POWERTOOLS_SERVICE_NAME",
+        "SENDER_ADDRESS",
+        "SES_CONFIGURATION_SET",
+        "SITE_URL",
+        "USER_PREFERENCES_TABLE",
+      ]);
+      const roleId = functionRoleId(build, fnLogicalId(build.engine, "Notifier"));
+      const actions = rolePolicyStatements(build, roleId).flatMap((s: Statement) => s.Action as string[]);
+      expect(actions).not.toContain("sqs:SendMessage");
     });
   });
 
