@@ -265,13 +265,13 @@ RootLayout                     React Aria ↔ router link-up, focus on <h1> afte
 
 | Route | File | What it does |
 |---|---|---|
-| `/` | `features/landing/LandingPage.tsx` | Hero, how it works, courts we watch, a sample alert in HTML, FAQ, footer; copy from `content/landing.ts`; no API call (R20). |
+| `/` | `features/landing/LandingPage.tsx` | Hero, how it works, courts we watch, a sample alert in HTML, FAQ, footer; copy from `content/landing.ts`; no API call (R20). Since S15 the copy names no booking provider (the affiliation FAQ item is now "I can't see my court?": "More courts are coming soon. Register your interest by emailing help@courtping.net."), "Courts we watch" lists only the courts the backend catalogue serves, and the footer adds a "Buy me a coffee" text link under the support address (shared by the auth screens and Not Found). |
 | `/sign-up` | `features/auth/SignUpScreen.tsx` | Email, password with the live rule checklist, optional first name; auto sign-in requested (R8). |
 | `/confirm` | `features/auth/ConfirmScreen.tsx` | One numeric one-time-code input, "Send a new code"; auto sign-in to `/setup`, or `/sign-in` with a notice. |
 | `/sign-in` | `features/auth/SignInScreen.tsx` | SRP sign-in, each sign-in step, and the new-password step in place (R9). |
 | `/forgot-password`, `/reset-password` | `features/auth/…` | Same message whether or not the account exists; reset ends on `/sign-in` (R10). |
 | `/setup` | `features/setup/SetupScreen.tsx` (via `app/setupRoute.tsx`) | Courts, times, review; "Turn on alerts" saves with `active` true and lands on Home (R14). |
-| `/home` | `features/home/HomeScreen.tsx` (via `app/homeRoute.tsx`) | Status card and pause switch, week heatmap, latest alert, 30-day count, share button, `?pause=1` (R17). |
+| `/home` | `features/home/HomeScreen.tsx` (via `app/homeRoute.tsx`) | Status card and pause switch, week heatmap, latest alert, 30-day count, share card (a "Share CourtPing" row and, since S15, a "Buy me a coffee" row), `?pause=1` (R17). |
 | `/alerts` | `features/alerts/AlertsScreen.tsx` | Court cards, same-times or per-day times, presets, Court_Hours meter, Save bar, discard guard (R16). |
 | `/history` | `features/history/HistoryScreen.tsx` | Notifications grouped by London day, booking links for slots still to come, bounce banner, "Load more" (R18). |
 | `/account` | `features/account/AccountScreen.tsx` | Token email, change password, sign out, sign out everywhere, the support address (R19). |
@@ -345,6 +345,8 @@ ten screens and checks 320 px and 1440 px widths. The manual VoiceOver and TalkB
   `bookingUrlTemplate` and rendered only when the result starts with `https://bookings.better.org.uk/` or, since S12,
   `https://www.lta.org.uk/play/book-a-tennis-court/courts/`, with `target="_blank"` and `rel="noopener noreferrer"`
   (R18.3, R18.4). The link reads "Book on {providerName}" (S12 D14).
+  The S15 "Buy me a coffee" links (Home's share card, the public footer) point at the fixed `https://buymeacoffee.com/courtping`
+  with `target="_blank"` and `rel="noopener noreferrer"`; no Buy Me a Coffee script, widget or image is loaded.
 - **Auth supply chain (D29).** Three checks keep sign-in code on AWS-maintained packages:
   1. `scripts/test/workspace.test.ts` (R6.2) reads `npm ls --all --omit=dev amazon-cognito-identity-js` and fails on
      any package outside `amazon-cognito-identity-js`, `@aws-crypto/*`, `@aws-sdk/*`, `aws-jwt-verify`,

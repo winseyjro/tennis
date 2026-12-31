@@ -4,8 +4,11 @@ import type { ReactElement } from "react";
 
 export const SUPPORT_ADDRESS: string = "help@courtping.net";
 
+// Its own copy, not shared with Home: features don't import each other (S15 D2). The tests pin both strings.
+const COFFEE_URL: string = "https://buymeacoffee.com/courtping";
+
 export const INDEPENDENCE_LINE: string =
-  "CourtPing is independent and isn't affiliated with Better, GLL, ClubSpark, the LTA or any council.";
+  "CourtPing is independent and isn't affiliated with the LTA or any council.";
 
 export function PublicFooter(): ReactElement {
   return (
@@ -17,6 +20,15 @@ export function PublicFooter(): ReactElement {
           {/* A plain anchor: a mailto: link is the browser's to open, not the router's. */}
           <a href={`mailto:${SUPPORT_ADDRESS}`} className="font-semibold text-grass underline">
             {SUPPORT_ADDRESS}
+          </a>
+          .
+        </p>
+        <p>
+          Like CourtPing?{" "}
+          {/* A plain anchor, as the booking links: another origin, so the router has no part in it. A new tab gets no
+              window.opener and no Referer. */}
+          <a href={COFFEE_URL} target="_blank" rel="noopener noreferrer" className="font-semibold text-grass underline">
+            Buy me a coffee<span className="sr-only"> (opens in a new tab)</span>
           </a>
           .
         </p>

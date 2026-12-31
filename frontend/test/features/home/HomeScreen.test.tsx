@@ -15,7 +15,10 @@
 //   notification it shows an empty state headed "No alerts yet".
 // - "<n> alerts in the last 30 days", or "20+ alerts in the last 30 days" (RI2), from the first page only.
 // - "Know someone who plays?" with a "Share CourtPing" button; without navigator.share the button may say
-//   "Copy link" instead (design D40).
+//   "Copy link" instead (design D40). The same card (S15) holds a Coffee_Row after that one: the text
+//   "Like CourtPing?" and one plain link named "Buy me a coffee (opens in a new tab)" to
+//   https://buymeacoffee.com/courtping (target _blank, rel "noopener noreferrer"). The card is the last section,
+//   after "Latest alert".
 // - /home?pause=1 opens an alert dialog "Pause alerts?" whose confirm button starts "Pause".
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import type { NotificationView, PreferencesBody, PreferencesResponse } from "@tennis/api-contracts";
@@ -559,6 +562,53 @@ describe("R17.8 the share button (D40)", () => {
     expect(toast.closest("[aria-live]")).toHaveAttribute("aria-live", "polite");
     await expect(navigator.clipboard.readText()).resolves.toBe(PROD_URL);
     await expectNoAxeViolations();
+  });
+});
+
+describe("S15 R2.1–R2.4, R3.1–R3.3, R3.5 the Coffee_Row in the share card", () => {
+  const COFFEE_URL: string = "https://buymeacoffee.com/courtping";
+  const COFFEE_NAME: string = "Buy me a coffee (opens in a new tab)";
+
+  /** The smallest element holding both "Like CourtPing?" and "Know someone who plays?": the Share_Card. */
+  function shareCard(): HTMLElement {
+    const know: HTMLElement = screen.getByText(textMatcher(/Know someone who plays\?/));
+    const like: HTMLElement = screen.getByText(textMatcher(/Like CourtPing\?/));
+    let card: HTMLElement | null = like;
+    while (card !== null && !card.contains(know)) card = card.parentElement;
+    expect(card).not.toBeNull();
+    return card as HTMLElement;
+  }
+
+  async function expectCoffeeRow(): Promise<void> {
+    const card: HTMLElement = shareCard();
+    const shareButton: HTMLElement = within(card).getByRole("button", { name: /^(Share CourtPing|Copy link)$/ });
+    const links: HTMLElement[] = within(card).getAllByRole("link", { name: COFFEE_NAME });
+    expect(links).toHaveLength(1);
+    const link: HTMLElement = links[0] as HTMLElement;
+    expect(link).toHaveAttribute("href", COFFEE_URL);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    // Exactly one on the page, and in the share card.
+    expect(screen.getAllByRole("link", { name: COFFEE_NAME })).toHaveLength(1);
+    // The Coffee_Row follows the Share_Row.
+    expect(shareButton.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The card follows the latest alert.
+    const latest: HTMLElement = screen.getByRole("region", { name: "Latest alert" });
+    expect(latest.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(card.contains(latest)).toBe(false);
+    await expectNoAxeViolations();
+  }
+
+  it("holds Like CourtPing? and one Coffee_Link after the share button where navigator.share exists", async () => {
+    stubShare();
+    await openHome();
+    await expectCoffeeRow();
+  });
+
+  it("holds Like CourtPing? and one Coffee_Link after the copy button where navigator.share doesn't exist", async () => {
+    expect("share" in navigator).toBe(false);
+    await openHome();
+    await expectCoffeeRow();
   });
 });
 

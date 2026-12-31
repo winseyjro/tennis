@@ -1,5 +1,5 @@
 // Home at /home (S10 R17, R18.5): whether alerts are on and for what, a one-tap pause, the week being watched, the
-// latest alert with its booking links, and a share button. The route's guard has already read the preferences, so a
+// latest alert with its booking links, and a card with a share button and a "Buy me a coffee" link (S15). The route's guard has already read the preferences, so a
 // signed-in load makes only the three reads of R12.7 (preferences, the first notifications page and the courts).
 //
 // Pausing is optimistic (R17.2): the cache takes the new `active` at once and the PUT follows with the stored choices,
@@ -50,6 +50,8 @@ const SECTION_HEADING = "text-lg font-semibold text-ink";
 
 /** What a shared link opens: the landing page on the Prod_Origin, whose Open Graph tags make the preview (D40). */
 const SHARE_URL = "https://courtping.net/";
+/** Where the "Buy me a coffee" link goes (S15). The public footer holds its own copy: features don't import each other. */
+const COFFEE_URL = "https://buymeacoffee.com/courtping";
 /**
  * The only booking pages a link may lead to (R18.4): Better's, and since S12 the LTA Play court pages ClubSpark
  * venues book through (S12 D13). A template that resolves anywhere else gets no link.
@@ -458,11 +460,27 @@ function Share(): ReactElement {
   }
 
   return (
-    <Card className="flex flex-wrap items-center justify-between gap-3">
-      <p className="font-semibold text-ink">Know someone who plays?</p>
-      <Button variant="secondary" onPress={() => void share()}>
-        {canShare ? "Share CourtPing" : "Copy link"}
-      </Button>
+    // The card's two ways to help CourtPing: tell a friend, or buy a coffee (S15 D5). One card with a row each keeps
+    // every prompt beside its own control.
+    <Card className="flex flex-col gap-3">
+      {/* No flex-wrap: on a narrow phone the button wrapped under the text. The text (min-w-0) wraps within itself
+          instead, and the wrapper keeps the button at its natural width. */}
+      <div className="flex items-center justify-between gap-3">
+        <p className="min-w-0 font-semibold text-ink">Know someone who plays?</p>
+        <div className="shrink-0 whitespace-nowrap">
+          <Button variant="secondary" onPress={() => void share()}>
+            {canShare ? "Share CourtPing" : "Copy link"}
+          </Button>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+        <p className="font-semibold text-ink">Like CourtPing?</p>
+        {/* A plain anchor, as the booking links (S15 D1): another origin, so the router has no part in it. A new tab
+            gets no window.opener and no Referer. */}
+        <a href={COFFEE_URL} target="_blank" rel="noopener noreferrer" className={buttonClasses("secondary")}>
+          Buy me a coffee<span className="sr-only"> (opens in a new tab)</span>
+        </a>
+      </div>
     </Card>
   );
 }

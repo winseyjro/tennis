@@ -313,7 +313,7 @@ Order the tasks test-first:
 
 | | |
 |---|---|
-| Status | **Spec drafted** (2026-12-30). Gate 1 answered: the link goes in Home's share card (Q1), wording `Like CourtPing? Buy me a coffee` (Q2). Q6 (also keep it in the public footer) is open; `requirements.md` (R1–R6) and `tasks.md` (8 tasks) use its recommended answer, yes. |
+| Status | **Done** (2026-12-31). Dev deployed (`TennisDev-App`) and checked. Gate 1: the link is in Home's share card (Q1), wording `Like CourtPing? Buy me a coffee` (Q2), and in the public footer (Q6 (a)). |
 | Order | Independent: its own branch from `main` (design Q5). S13 and S14 change nothing under `frontend/`. |
 | Implements | A way for users to support CourtPing: a link to `https://buymeacoffee.com/courtping`. |
 | Scope | A plain "Buy me a coffee" link, opening in a new tab with `rel="noopener noreferrer"`. On Home it's a second row in the share card, styled like the share button; in the public footer (Landing_Page, auth screens, Not Found) it's a text line under the support address. No Buy Me a Coffee script, widget or image (FRONTEND.md D16). |
@@ -321,6 +321,7 @@ Order the tasks test-first:
 | Key criteria | See `requirements.md` R1–R6. |
 | Verification | Component tests for both places, a build test on the prerendered `dist/index.html`. Dev evidence: the share card on `/home` at phone and desktop widths, the footer on `/` and `/sign-in`, each link opening in a new tab, sharing still working, no CSP violation. |
 | Deploy | Dev (gate 5): `TennisDev-App` (web content only). |
+| Scope changes | Added during the spec (design Q7, Q8):<br/>• **Public copy names no provider** (R7): Better, ClubSpark and GLL leave the Landing_Page copy and the footer's independence line; the affiliation FAQ item became "I can't see my court?" ("More courts are coming soon. Register your interest by emailing help@courtping.net.").<br/>• **Five ClubSpark courts removed from the landing list** (R8): "Courts we watch" matches the backend catalogue (three Better courts); the drift test no longer has a `withheld` list.<br/>• **Share row layout fix** on Home's card, found at dev review.<br/>• **Review:** `spec-reviewer` wasn't available in this environment, so it wasn't run. |
 
 **Region (confirmed in S01).** The old stack, `TennisNotifierStack`, is deployed in eu-west-2 (London), account
 `711801599713`, with the aws-vault profile `tennis`. Everything new goes there too, with two exceptions that AWS

@@ -126,6 +126,26 @@ describe("R30.1 index.html holds the prerendered Landing_Page", () => {
   });
 });
 
+describe("S15 R1.4 index.html's footer holds the Coffee_Link", () => {
+  it("has one anchor to the Coffee_URL, opening a new tab with noopener noreferrer, before the JS loads", () => {
+    const footer: Element | null = readDistHtml("index.html").querySelector("footer");
+    expect(footer).not.toBeNull();
+    const links: Element[] = Array.from(footer?.querySelectorAll('a[href="https://buymeacoffee.com/courtping"]') ?? []);
+    expect(links).toHaveLength(1);
+    expect(links[0]?.getAttribute("target")).toBe("_blank");
+    expect(links[0]?.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+});
+
+describe("S15 R7.6 index.html names no provider", () => {
+  it("holds no Provider_Name in its visible text", () => {
+    const page: Document = readDistHtml("index.html");
+    const copy: HTMLElement = page.body.cloneNode(true) as HTMLElement;
+    for (const hidden of Array.from(copy.querySelectorAll("script, style, template"))) hidden.remove();
+    expect(text(copy)).not.toMatch(/better|clubspark|gll/i);
+  });
+});
+
 describe("R30.1 app.html is the App_Shell", () => {
   it("has robots noindex once", () => {
     expect(metaContent(readDistHtml("app.html"), 'meta[name="robots"]')).toBe("noindex");

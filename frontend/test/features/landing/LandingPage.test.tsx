@@ -21,6 +21,7 @@
 // The section headings are fixed below. The page's sections are <section aria-labelledby> elements, so each is a
 // region named by its <h2>.
 import { act, screen, waitFor, within } from "@testing-library/react";
+import { COURTS } from "../../../../backend/src/domain/courts/courts";
 import { LANDING } from "../../../src/content/landing";
 import { FakeAuthService } from "../../fakes/FakeAuthService";
 import { expectNoAxeViolations } from "../../support/expectNoAxeViolations";
@@ -29,8 +30,15 @@ import { expectLocation, renderAuthApp, unmountAuthApp, type AuthApp } from "../
 
 const PROMISE: string = "Get an email the moment a London court opens up";
 const PRODUCT_NAME: string = "CourtPing";
-const INDEPENDENCE_LINE: string =
-  "CourtPing is independent and isn't affiliated with Better, GLL, ClubSpark, the LTA or any council.";
+const INDEPENDENCE_LINE: string = "CourtPing is independent and isn't affiliated with the LTA or any council.";
+/** S15 R8.2: the courts the backend withholds, which the page must not name. */
+const WITHHELD_COURT_NAMES: readonly string[] = [
+  "Brockwell Park",
+  "Clapham Common",
+  "Finsbury Park",
+  "Victoria Park",
+  "Wimbledon Park",
+];
 const SUPPORT_ADDRESS: string = "help@courtping.net";
 
 /** The <h2> of each R20.1 section after the hero, in order. */
@@ -45,7 +53,7 @@ const HEADINGS = {
 const FAQ_QUESTIONS: readonly string[] = [
   "Is it free?",
   "Does it book for me?",
-  "Is it run by Better or ClubSpark?",
+  "I can't see my court?",
   "When do new slots appear?",
 ];
 
@@ -290,6 +298,33 @@ describe("R20.9 independence and no Better logo", () => {
       )
       .filter((text: string) => /better|gll/i.test(text));
     expect(named).toEqual([]);
+  });
+});
+
+describe("S15 R7.1, R7.6 no provider is named", () => {
+  it("shows no Provider_Name in the page text, the footer, the title or the meta description", async () => {
+    await openLanding();
+
+    const provider: RegExp = /better|clubspark|gll/i;
+    await waitFor(() => expect(document.title).toBe(LANDING.title));
+    expect(visibleText()).not.toMatch(provider);
+    expect(screen.getByRole("contentinfo").textContent).not.toMatch(provider);
+    expect(document.title).not.toMatch(provider);
+    expect(LANDING.description).not.toMatch(provider);
+    const meta: string = document.querySelector('meta[name="description"]')?.getAttribute("content") ?? "";
+    expect(meta).not.toMatch(provider);
+  });
+});
+
+describe("S15 R8.1–R8.2 Courts we watch", () => {
+  it("lists the catalogue's courts and none of the five unsupported ClubSpark courts", async () => {
+    await openLanding();
+
+    const region: HTMLElement = section(HEADINGS.courts);
+    expect(headingsOf(region, "h3").map((heading: HTMLElement) => heading.textContent?.trim())).toEqual(
+      COURTS.map((court) => court.displayName),
+    );
+    for (const name of WITHHELD_COURT_NAMES) expect(region.textContent).not.toContain(name);
   });
 });
 
