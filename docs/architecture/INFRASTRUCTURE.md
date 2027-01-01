@@ -52,14 +52,14 @@ when the code is written.
 | Lambda | `NodejsFunction`, one shared `TennisFunction` construct: ARM64, Node.js 26, ESM + minify + source maps, AWS SDK bundled, JSON logs, explicit log group (1 month), X-Ray active |
 | DynamoDB | `TableV2`, on-demand, AWS-owned key, PITR on UserPreferences only |
 | Scheduling | **EventBridge Scheduler** (not an EventBridge Rule) in `Europe/London`, so the polling window and the 22:00 release follow British Summer Time |
-| Queues | SSE-SQS, `enforceSSL`, visibility at least 6× the function timeout, `maxReceiveCount: 5`, DLQ alarms |
-| Stream consumers | Source filter, bounded retries and record age, bisect on error, partial batch responses, SQS on-failure destination, iterator-age alarms |
+| Queues | SSE-SQS, `enforceSSL`, visibility at least 6× the function timeout, `maxReceiveCount: 5`, DLQs watched by one alarm (§6.7) |
+| Stream consumers | Source filter, bounded retries and record age, bisect on error, partial batch responses, SQS on-failure destination (watched by the §6.7 alarm) |
 | Auth | Cognito user pool on the Essentials plan (10,000 monthly active users free), email sign-in, an SPA client with no secret using SRP, token rotation and revocation, no `ALLOW_REFRESH_TOKEN_AUTH`. Dev's client also allows admin password auth, so the CLI can get a token (§6.2). |
 | API | `HttpApi` L2, Cognito user-pool authorizer tied to the SPA client, explicit `$default` stage throttled to 2 requests a second (burst 10) with JSON access logs, CORS only for the stage's listed origins (§6.3) |
 | Email | Each stage's own SES domain identity on `courtping.net` (`mail.courtping.net`, `mail.dev.courtping.net`), created with its Easy DKIM, MAIL FROM and DMARC records by the Stateful stack; one configuration set, bounce and complaint events to the ops topic, `ses:SendEmail` scoped to the identity, configuration set and sender address (§6.5). The user pool sends its codes through the same identity from `no-reply@<sesIdentity>` (S13, §6.2). The account has SES production access in eu-west-2 since 2026-12-30 (S13). |
 | Region and hosting plan | `eu-west-2` (London) for everything except the two resources AWS requires in us-east-1 for CloudFront: the site's ACM certificate and the CloudFront web ACL, both in the stage's `<prefix>-Edge` stack (S09). CloudFront on the Free flat-rate plan, subscribed by the App stack (`AWS::PricingPlanManager::Subscription`, S09). |
 | Hosting | Private S3 bucket + CloudFront with origin access control (OAC, read and list), a CloudFront Function for SPA routes and the prod `www` redirect, the managed security-headers policy plus a CSP `<meta>` tag, `config.json` written at deploy time, on `courtping.net` (prod) and `dev.courtping.net` (dev). Built in S09 (§6.6). |
-| Monitoring | 12 alarm metrics, 10 of them in the free tier, sent to one SNS email topic. The orchestrator gets a heartbeat alarm. |
+| Monitoring | One alarm over the five failure queues (5 alarm metrics, inside the 10 free), sent to one SNS email topic. Built in S08 (§6.7). |
 | Cost guardrails | AWS Budget ($6/month, three alerts; built and deployed in S13, §6.8), API stage throttling, SQS `maxConcurrency`, the notifier's per-user cap of 20 alert emails a day (S13, §6.4). No reserved concurrency. |
 | Compliance | cdk-nag `AwsSolutionsChecks`. Each suppression has a written reason. `cdk synth --strict` in CI. |
 | Testing | `aws-cdk-lib/assertions` tests per construct: IAM statements, event-source settings, logical-ID locks, plus one snapshot per stack |
@@ -177,7 +177,7 @@ checks both rules.
 
 **Stages.** Stack IDs carry a stage prefix (`TennisProd-…`), and the construct IDs inside them are the same across
 stages. The stacks are plain `Stack`s, not `cdk.Stage`s, so CLI commands name them directly. The dev stage exists
-(§14 item 4): same account and region as prod, `alarms: false` (alarms would double their cost), `retainData: false`, so
+(§14 item 4): same account and region as prod, `alarms: false` (a second alarm would double the alarm-metric count), `retainData: false`, so
 its tables use `DESTROY` and `TennisDev-Stateful` has no termination protection. `TennisAccount` uses the prod env.
 Every stack is tagged `Project=tennis-notifier`, `ManagedBy=cdk` and `Stage=prod|dev|account` through its `tags` prop
 (with `@aws-cdk/core:explicitStackTags`, `Tags.of(stack)` doesn't produce stack-level tags).
@@ -378,7 +378,7 @@ infrastructure/
 │   │   ├── SiteEdge.ts                # site certificate + CloudFront web ACL (§6.6); built in S09
 │   │   ├── WebHosting.ts              # bucket, OAC, distribution, routing function, records, deployments, Free plan (§6.6); built in S09
 │   │   ├── webContent.ts              # pure functions: routing function source, CSP, rendered HTML, robots.txt, config.json (§6.6); S09, extended in S10
-│   │   ├── Monitoring.ts              # ops topic (S06) + alarms (S08) (§6.7)
+│   │   ├── Monitoring.ts              # ops topic (S06) + the failure-queue alarm (S08) (§6.7)
 │   │   └── CostGuardrails.ts          # CfnBudget (§6.8)
 │   └── aspects/
 │       └── RequireRetention.ts        # synth fails on a log group without retention or a table without RETAIN in prod
@@ -857,8 +857,8 @@ account and `aws:SourceArn` = `arn:aws:scheduler:<region>:<account>:schedule-gro
 |---|---|---|---|---|---|
 | court-check | worker (timeout 30 s) | 180 s (6 × timeout) | 5 | 1 hour. A court check older than one cycle is stale. | 14 days |
 | user-notification | notifier (timeout 30 s) | 180 s (6 × timeout) | 5 | 4 days (default) | 14 days |
-| schedule DLQ | none (alarmed) | n/a | n/a | 14 days | n/a |
-| stream on-failure × 2 | none (alarmed) | n/a | n/a | 14 days | n/a |
+| schedule DLQ | none (in the §6.7 alarm) | n/a | n/a | 14 days | n/a |
+| stream on-failure × 2 | none (in the §6.7 alarm) | n/a | n/a | 14 days | n/a |
 
 All queues use `encryption: QueueEncryption.SQS_MANAGED` (explicit, though it's the default) and `enforceSSL: true`
 (default false). Lambda checks at creation time that the queue's visibility timeout isn't shorter than the function
@@ -874,8 +874,8 @@ the 1-hour retention and the DLQ's 14 days are unchanged.
 
 **Resolved in S05: a failing court check now reaches its DLQ (S02 design D29).** With S02's values a failed message
 became visible again after the 1,080 s (18 minute) visibility timeout, so it was received at about 0, 18, 36 and
-54 minutes, and the 1-hour retention deleted it before the 5th receive. It never moved to `CourtCheckDlq`, so alarm 3
-(§6.7) couldn't see it. S05's values fit together:
+54 minutes, and the 1-hour retention deleted it before the 5th receive. It never moved to `CourtCheckDlq`, so the
+§6.7 alarm couldn't see it. S05's values fit together:
 
 | Event | Time after send | What happens |
 |---|---|---|
@@ -891,7 +891,7 @@ deletes it); and 3,600 s retention > 5 × 180 s = 900 s. The test reads the stal
 age absorbs late receives (poller delay, the 2-worker cap). The worker skips any court-check record whose SQS
 `SentTimestamp` is more than 15 minutes old, logging `court check skipped` at warn level, because the next run has
 already queued a fresh check (SOFTWARE_ARCHITECTURE.md §7). The redrive hasn't been tested end to end in dev yet
-(§10, S05 deploy notes), and the DLQ alarm arrives in S08. Until then a court check that keeps failing shows up in
+(§10, S05 deploy notes), and the §6.7 alarm (S08) covers the failure queues in prod only. In dev, a court check that keeps failing shows up in
 the worker's `court check failed` error logs and as a message in `CourtCheckDlq`.
 
 **SQS event sources.**
@@ -920,7 +920,7 @@ two finishes. At 69 runs a day that is about 1,450 requests a day from the dev s
 next to the legacy stack's 1,450 or so, which polls the same three courts. Nothing throttles the requests towards
 Better. If Better throttles (429 or 503), those dates fail, the check finishes the other dates, the record fails, and
 each retry refetches all 7 dates. A per-court concurrency limit inside the use case is the fix if that happens (S05
-design, Risks), and S08's DLQ alarm will show it. From 27 Dec to 1 Jan Better listed no Tufnell Park sessions on any
+design, Risks), and S08's failure-queue alarm will show it. From 27 Dec to 1 Jan Better listed no Tufnell Park sessions on any
 date (S05 task 2.1), so Tufnell's 7 requests a run return empty lists for now and its recorded test fixture is still
 to be captured.
 
@@ -1412,14 +1412,16 @@ security in [FRONTEND.md §10](./FRONTEND.md#10-security).
 - **Ops topic:** one `sns.Topic` with an `EmailSubscription(config.opsEmail)` (confirm the email link once). It's left
   unencrypted, because CloudWatch alarms can't publish to a topic encrypted with the AWS-managed `aws/sns` key, and a
   customer-managed key costs about $1 a month **(verify)**.
-- Each alarm calls `addAlarmAction(new SnsAction(topic))` and `addOkAction(...)`.
+- The alarm calls `addAlarmAction(new SnsAction(topic))` and `addOkAction(...)`, and `Monitoring` adds the topic policy
+  statement CloudWatch needs to publish (below).
 
-**As built (S06): the ops topic only; the alarms are S08's.** `Monitoring` (construct ID `Monitoring` in `AppStack`)
+**As built (S06 and S08): the ops topic and one alarm.** `Monitoring` (construct ID `Monitoring` in `AppStack`)
 creates `Monitoring/OpsTopic` (`MonitoringOpsTopicA6651D61`) in both stages, because S06 needs it for SES bounce and
-complaint events (§6.5). S08 adds the alarms below to the same construct without renaming it. The topic is standard
+complaint events (§6.5). S08 added one alarm to the same construct without renaming it. The topic is standard
 (SES event destinations don't support FIFO topics), unencrypted for the reason above, with `enforceSSL: true`. Its
-policy (`MonitoringOpsTopicPolicyAC24F3E7`) holds the TLS-only deny and CDK's SES publish statement (§6.5, §7). The
-email subscription exists only when the stage's `opsEmail` is set (§2):
+policy (`MonitoringOpsTopicPolicyAC24F3E7`) holds the TLS-only deny, CDK's SES publish statement (§6.5, §7) and, in
+stages where `config.alarms` is true, one CloudWatch publish statement (below). The email subscription exists only when
+the stage's `opsEmail` is set (§2):
 
 | Stage | Subscription | State |
 |---|---|---|
@@ -1430,25 +1432,60 @@ The dev topic is `arn:aws:sns:eu-west-2:711801599713:TennisDev-App-MonitoringOps
 subscription's logical ID is built from the address, so changing dev's `opsEmail` replaces the subscription, and the
 new address has to confirm AWS's email again.
 
-| # | Alarm | Metric (CDK) | Condition | Missing data |
-|---|---|---|---|---|
-| 1 | Any Lambda error | `Function.metricAllErrors()` (one metric for every function in the region) | Sum ≥ 1 in 15 min | not breaching |
-| 2 | Any Lambda throttle | `Function.metricAllThrottles()` | Sum ≥ 1 in 5 min | not breaching |
-| 3–6 | DLQ not empty | `metricApproximateNumberOfMessagesVisible()` on court-check DLQ, user-notification DLQ, stream-handler failures, sync failures | Max ≥ 1 in 5 min | not breaching |
-| 7 | Slot stream falling behind | stream-handler `IteratorAge` | Max > 10 min for 2 × 5 min | not breaching |
-| 8 | Preferences stream falling behind | subscription-sync `IteratorAge` | Max > 30 min | not breaching |
-| 9 | **Polling stopped (heartbeat)** | orchestrator `metricInvocations()` | Sum < 1 in 30 min | **breaching** |
-| 10 | API errors | `httpApi.metricServerError()` | Sum ≥ 1 in 5 min | not breaching |
-| 11–12 | Email reputation | `AWS/SES` `Reputation.BounceRate` / `Reputation.ComplaintRate` **(verify names)** | ≥ 4% / ≥ 0.1% over 1 h | not breaching |
+**The alarm (S08): "a failure queue holds a message".** One `cloudwatch.Alarm`, construct ID `Monitoring/FailureQueueAlarm`,
+logical ID `MonitoringFailureQueueAlarm6971CFCC`, created by `Monitoring.addFailureQueueAlarm(engine.failureQueues)`
+from `AppStack`. It exists only where `config.alarms` is true (prod), so dev's template has none.
 
-- **Why DLQ alarms matter most:** with partial batch responses, a record that fails is reported back to Lambda instead
-  of raising an error. So it **doesn't count in the `Errors` metric**. The DLQ alarms are what catch those failures.
-- **Heartbeat at night:** the schedule doesn't run between 23:45 and 07:00, so the heartbeat would fire every night.
-  Options: a 9-hour period overnight, or a metric-math expression that ignores the overnight window. Pick one at build time.
-- **Bounce threshold:** SES advises keeping bounces below 2%. With tens of users, a single bounce swings the rate a lot, hence 4%.
-- **Cost:** 12 alarm metrics, against 10 free, is about $0.20 a month. Composite alarms ($0.50 each) are skipped,
-  because every alarm goes to the same inbox anyway. Dashboards are skipped too; the console's built-in views are enough.
-- **Dev stage:** alarms are off (`config.alarms`).
+| Setting | Value |
+|---|---|
+| Metric | Metric math `SUM([m1,m2,m3,m4,m5])`, period 5 minutes. Each `mN` is `AWS/SQS` `ApproximateNumberOfMessagesVisible`, statistic `Maximum`, period 300 s, on `CourtCheckDlq`, `ScheduleDlq`, `StreamHandlerFailures`, `SyncFailures`, `UserNotificationDlq` in that order |
+| Condition | `GreaterThanOrEqualToThreshold` 1, one evaluation period, one datapoint |
+| Missing data | `notBreaching`. An empty, idle queue stops reporting after about six hours, so missing data is the normal state; a queue that holds a message keeps reporting |
+| Actions | `SnsAction(opsTopic)` for alarm and OK. No insufficient-data action |
+| Description | Names the five queues and says to search the worker's log group for `court check failed` |
+| Timing | SQS publishes every minute and the alarm evaluates a 5-minute period, so a message alarms in about 6 to 7 minutes |
+
+One alarm gives one email for one cause; five alarms would email five times for a burst. The alarm stays in `ALARM` until
+the visible count drops, so purge or redrive a failure queue after reading it. An unread message stays for the queue's
+14 days and keeps the alarm on, which is the intent.
+
+**Why DLQ alarms matter most:** with partial batch responses, a record that fails is reported back to Lambda instead of
+raising an error, so it **doesn't count in the `Errors` metric**. The failure queues catch those failures, and this alarm
+watches all five.
+
+**Topic policy for CloudWatch (S08 D11, found in the dev test).** An alarm can't publish to a topic that has an explicit
+policy unless the policy allows it. `enforceSSL` and S06's SES statement give the ops topic an explicit policy, which
+replaces the default one. The dev alarm's action failed with "CloudWatch Alarms is not authorized to perform:
+SNS:Publish". `addFailureQueueAlarm` therefore calls `opsTopic.addToResourcePolicy` with one Allow: principal
+`cloudwatch.amazonaws.com`, action `sns:Publish`, resource the ops topic, conditions `ArnLike` `aws:SourceArn` = the alarm's
+ARN and `StringEquals` `aws:SourceAccount` = the stack's account. It is added only where `config.alarms` is true. The SES
+statement, TLS deny and subscription are unchanged, and the statement adds no billable resource and no cdk-nag finding.
+
+**Not built (S08 D5 to D8).** The design had 12 alarms. The other eleven were dropped for a hobby project:
+
+- **Any Lambda error, any Lambda throttle** (former alarms 1 and 2): with partial batch responses a failed record isn't a
+  Lambda error, and the failure queues catch it. A crash that never reaches a queue shows up as a missing email or in the
+  logs. Not worth two more alarms.
+- **Slot stream and preferences stream iterator age** (7 and 8): a stalled stream ends in a failure queue once its retry
+  limits are reached (S05 and S07 set `retryAttempts` and `maxRecordAge`).
+- **Polling stopped (heartbeat)** (9): it needed overnight handling (no runs 23:45 to 07:00), which is complexity for a
+  signal the owner sees by not getting alerts. Removed, not deferred.
+- **API server errors** (10): an API 5xx affects one signed-in user at a time, who sees the error.
+- **SES bounce and complaint reputation** (11 and 12): SES bounce and complaint events already email the ops topic
+  through S06's event destination, so these duplicate them.
+- **Dashboards, custom metrics and per-court metrics:** the console's built-in views are enough.
+- The separate DLQ alarms 3 to 6 are covered by the one alarm over five queues.
+
+**Known blind spot (S08 D8):** a single court that starts returning 200 with empty lists raises no alarm, because nothing
+fails. The owner notices it as missing alerts for that court.
+
+**Prod has no subscriber yet (S08 D10):** prod's `opsEmail` is `null` until S11 sets it, so the alarm exists from the next
+prod deploy but emails nobody until then.
+
+- **Cost:** $0. CloudWatch gives 10 free alarm metrics a month, and a metric math alarm is billed per metric it lists, so
+  this alarm counts 5 ([CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)). Without the free tier it would be
+  5 × $0.10 = $0.50 a month. Composite alarms ($0.50 each) and dashboards are skipped.
+- **Dev stage:** the alarm is off (`config.alarms` is false). Dev verification flips the flag by hand and reverts it (S08 task 5).
 
 ### 6.8 CostGuardrails (AccountStack)
 
@@ -1740,7 +1777,7 @@ construct path. The S02 design also expected an `AwsSolutions-IAM5[Resource::*]`
 
 The same rule applies to lint suppressions: one line, with a reason. `NotificationEngine` takes `config` as a prop
 that nothing on the S02 path reads, so `awscdk/no-unused-props` is disabled on its constructor with a comment. The
-prop stays because it is part of the construct's interface and S08 reads `config.alarms` there. S07's `UserAuth`
+prop stays because it is part of the construct's interface and S08 first planned to read `config.alarms` there (D2 put the gate in `Monitoring` instead). S07's `UserAuth`
 needed no suppression: it exposes `IUserPool` and `IUserPoolClient`, which satisfy
 `awscdk/no-construct-in-public-property-of-construct` (§6.2).
 
@@ -1766,7 +1803,7 @@ Tests live in `infrastructure/test/`, one file per construct, using `aws-cdk-lib
 | Schedules | `ScheduleExpressionTimezone: 'Europe/London'`, both expressions, `FlexibleTimeWindow.Mode: 'OFF'`, retry policy, DLQ |
 | Auth | Feature plan, MFA second factor not SMS, client has no secret, OAuth disabled, authorizer audience is the SPA client. Built in S07: `UserAuth.test.ts` (one case per fixed-at-creation setting, §6.2) and `PreferencesApi.test.ts` (issuer, audience, throttle, access-log keys, CORS, permission source ARNs). |
 | Hosting | OAC present, bucket blocks public access, policy limited to the distribution. Built in S09, in four files. `SiteEdge.test.ts` (a bare us-east-1 stack per stage config): one DNS-validated certificate for exactly the site names, `Retain` or `Delete` from `retainData`; one `CLOUDFRONT` web ACL with exactly the three managed rule groups, `Delete` in both stages; no record set or hosted zone; exactly those two resources; no cdk-nag finding; `EdgeStack`'s region, account and termination protection. `WebHosting.test.ts` (a bare eu-west-2 stack with stub Edge values): the bucket without `Custom::S3AutoDeleteObjects`, the bucket policy's exact three statements, one OAC, every distribution setting of §6.6 and the settings it must not have, the function's code equal to `routingFunctionCode`, A and AAAA records for exactly the site names and none for a mail name, both deployments and the shared `DeployLogs`, the `FreePlan` properties, exactly the 14 acknowledgements (§8). `webContent.test.ts`: the routing function runs in a `node:vm` context on example paths and hosts, the exact CSP, the S09 template (since S10 the fixture `infrastructure/test/fixtures/site/index.html`), escaping, `config.json`'s keys. `webContent.property.test.ts` (fast-check, 100 runs each): the deep-link rewrite, the `www` redirect and the rendered CSP. All logical IDs are pinned. S10 added the routing-with-manifest cases and `webContent.routing.property.test.ts` (Property 11), the entry-deployment and `robots.txt` cases in `WebHosting.test.ts` against `fixtures/site-s10/`, `robotsTxt.test.ts`, `cspStyleHashes.test.ts` (§6.6), and `app.test.ts` cases that the App stack deploys `frontend/dist` with both HTML files rendered. |
-| Alarms | Count and names when `alarms: true`; none in dev |
+| Alarms | One alarm, its expression, five queues, threshold, missing data, actions and the CloudWatch topic policy statement when `alarms: true`; none in dev (S08) |
 | Budget | Built in S13: `CostGuardrails.test.ts` asserts every property of the one `AWS::Budgets::Budget` (§6.8), and `app.test.ts` checks that `TennisAccount` holds only that resource under its locked logical ID and that `bin/app.ts` passes `BUDGET_ALERT_EMAIL` |
 | cdk-nag | The test synthesises with the checks and expects no errors |
 | Bundles | `bundles.test.ts` (S02) builds every function with local esbuild, imports each `index.mjs` in a child Node process with dummy env values and no network access, and checks it exports a `handler`. It also invokes the stream-handler bundle with a stream fixture. This is what would catch a bundle that needs the `createRequire` banner (§12 item 2). S07 added the four new bundles and two invokes that need no network: get-preferences with a claim-less event (401), and subscription-sync with one undecodable record (`FullBatchFailureError`, §6.4). S06 added the notifier bundle, invoked with a `{}` body (`notification failed`, `FullBatchFailureError`), and replaced the stream-handler invoke with two: a record that opens nothing (no failure, no line) and an INSERT that stops at credential resolution (`subscribers lookup failed`, `FullBatchFailureError`). |
@@ -2338,7 +2375,7 @@ prices weren't checked separately.
 | CloudFront + WAF | $0 | Free flat-rate plan, no overage charges (§6.6), subscribed by the App stack (S09). A web ACL without an active plan costs about $8 a month per stage (below). |
 | ACM | $0 | Public certificates are free (S09) |
 | S3 | ~$0 | A few MB of SPA assets. Invalidations: two paths per deploy, inside the plan (and the first 1,000 paths a month are free). |
-| CloudWatch | ~$0.20 | 12 alarm metrics (10 free). Logs within 5 GB. X-Ray within 100,000 traces. |
+| CloudWatch | ~$0 | One alarm counting 5 alarm metrics (10 free). Logs within 5 GB. X-Ray within 100,000 traces. |
 | Budgets | $0 | One budget, no actions (S13, §6.8) |
 | **Total** | **≈ $1.50 a month** | Up to about $2.75 at the top of every range, under the $6 (about £5) budget. Since S06 the hosted zone is a running cost, not a deferred one. S09's hosting adds about $0 while each stage's Free plan is `ACTIVE`. Measured in December 2026: about $0.75 of running cost month to date (Route 53 $0.50, DynamoDB $0.13, S3 $0.10, SES $0.01; S13 task 11). |
 

@@ -307,5 +307,5 @@ Note: DynamoDB table has `RETAIN` policy — manually delete it via Console if n
 - [ ] Self-service registration form (simple HTML form → Lambda → DynamoDB)
 - [ ] Unsubscribe link in emails
 - [ ] State diffing (DynamoDB) — only notify when a slot is *newly* available vs last check
-- [ ] CloudWatch alarm on Lambda errors
+- [ ] CloudWatch alarm on Lambda errors (not built: S08 built one alarm over the five failure queues instead)
 - [ ] Support other venues / court types

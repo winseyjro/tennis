@@ -130,7 +130,7 @@ tennis_app/
 │       │   ├── UserAuth.ts            # Cognito user pool and SPA client (StatefulStack)
 │       │   ├── SendingDomain.ts       # SES domain identity with DKIM, MAIL FROM and DMARC records in Route 53 (StatefulStack)
 │       │   ├── PreferencesApi.ts      # HTTP API, JWT authorizer, the three API functions (AppStack)
-│       │   ├── Monitoring.ts          # ops topic and its email subscription (AppStack)
+│       │   ├── Monitoring.ts          # ops topic, its email subscription and the failure-queue alarm (AppStack)
 │       │   ├── EmailSending.ts        # SES configuration set, bounces and complaints to the ops topic, the send grant (AppStack)
 │       │   ├── NotificationEngine.ts  # schedule, orchestrator, queues, worker, stream handler, subscription sync,
 │       │   │                          #   user-notification queue, notifier (AppStack)
@@ -809,7 +809,7 @@ users. It breaks the £5 budget under abuse, though: sign-up is open, so anyone 
 the stage throttle (2 requests a second, burst 10) costs about $21 a month in API and X-Ray charges. A script that
 alternates its saves between two preference sets also makes the sync rewrite up to about 100 subscription rows a save
 (`MAX_SUBSCRIPTION_ROWS` caps a body at 50), bounded only by the PUT throttle. The user accepted this risk for now,
-with the budget alert (planned for S08, built in S13) as the backstop.
+with the budget alert (built in S13) as the backstop.
 
 S06's notification path adds about $0.10–$0.75 a month at 10 dev users. SES costs $0.10 per 1,000 emails (about
 900 a month; until S13's production access the sandbox capped dev at 200 a day). The notifier's event source mapping long-polls

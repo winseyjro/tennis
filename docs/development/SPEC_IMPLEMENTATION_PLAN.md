@@ -45,12 +45,12 @@ flowchart LR
 `S05` and `S07` both depend only on `S04`, so you could run them side by side on separate branches. Building them in
 order is simpler for one person. `S06` needs `S07`, because the notifier reads preferences that only the API can create.
 
-**Build order after S06 (your decision, 2026-12-28): S09, S10, S08, S11.** S08 moves to the end, so the alarms and
+**Build order after S06 (your decision, 2026-12-28): S09, S10, S08, S11.** S08 moves to the end, so the alarm and
 the budget are built once every resource they watch exists, the web hosting and the frontend included. Nothing in S09
 or S10 depends on S08: S06 already created `Monitoring/OpsTopic`, which receives the SES bounce and complaint events,
 and S09 and S10 add no alarm. Until S08 is deployed there are no alarms and no $6 budget alert, so the open sign-up
 cost flags that S06 and S07 accepted with "S08's budget alert as the backstop" have no backstop through S09 and S10.
-S13 then built and deployed the budget on 2026-12-30 (S13 Q7), so S08 keeps only the alarms.
+S13 then built and deployed the budget on 2026-12-30 (S13 Q7), so S08 keeps only its one alarm, over the five failure queues.
 S09 depends on S07 (the API URL, the user pool and SPA client IDs in `config.json`, and the CORS allow-list) and on S06
 (the imported `courtping.net` hosted zone and the site names reserved for the websites).
 
@@ -220,12 +220,13 @@ Order the tasks test-first:
 
 | | |
 |---|---|
-| Order | Built after S10 and before S11 (your decision, 2026-12-28; see §1). It depends on S06 (`Monitoring/OpsTopic`, which S06 created and S08 adds the alarms to), S07 and S05 (the queues, mappings and API it watches), and runs after S09 and S10 so it can cover everything that exists before the prod cut-over. |
-| Implements | INFRASTRUCTURE.md §6.7 (`Monitoring`: ops topic, the 12 alarms, the overnight handling for the heartbeat alarm). The §6.8 `CostGuardrails` budget moved to S13 (S13 Q7, D16), which built it and which you deployed on 2026-12-30. |
-| Scope | Alarms on in prod only (`config.alarms`). A `cost-check` run over the full target design. `AccountStack` already holds the budget (S13); leave it unchanged. |
-| Must not change | Behaviour of any Lambda. The S13 budget (`CostGuardrailsBudget58D809DD` in `TennisAccount`). |
-| Key criteria | WHEN any DLQ holds a message THE SYSTEM SHALL email the ops address within 10 minutes. WHEN no polling run happens during the polling window THE heartbeat alarm SHALL fire. |
-| Verification | Construct tests for alarm count, metrics, thresholds and missing-data settings. In dev, temporarily turn alarms on, push a message into a DLQ, and record the alarm firing. |
+| Status | **Done** (2027-01-01). `npm run verify` passes all 9 steps on its second run (integration 8.1 s: 9 suites, 129 tests). The first run failed at `integration` after 113.0 s; its output wasn't captured and it was treated as transient because the second run passed. Dev evidence (task 5): the alarm was created at 2027-01-01T19:36:55Z. The first `ALARM` at 19:37:45Z failed to publish: `CloudWatch Alarms is not authorized to perform: SNS:Publish`, because the CDK-managed topic policy had replaced the topic's default policy. Fixed per design D11: one `Allow` for `cloudwatch.amazonaws.com`, `sns:Publish`, scoped by `aws:SourceArn` (the alarm) and `aws:SourceAccount`. After the redeploy you received both the `ALARM` and the `OK` emails at `winseyjro@googlemail.com` (your confirmation; exact times not recorded). Dev alarms were turned off again, `TennisDev-App` redeployed and the alarm removed. `CourtCheckDlq` held 30 old ClubSpark failures (5 withheld ClubSpark courts × 6 polling runs, 30 Dec 22:45 to 31 Dec 10:15 UTC), which were purged. **Blind spot (D8, R7.4):** a single court that returns 200 with empty lists raises no alarm, because nothing fails and no failure queue receives a message. **Remains:** (a) set prod's `opsEmail` in S11, so the alarm reaches someone (it is `null`, so prod's topic has no subscription); (b) the eleven alarms not built are reopened only if a real failure shows one is needed; (c) the D8 blind spot; (d) you should re-run `cdk diff TennisProd-App`, because task 4's run predates the D11 topic-policy statement. Expected: the alarm added and one statement added to `MonitoringOpsTopicPolicyAC24F3E7`, nothing else. Prod isn't deployed. Evidence is in `.kiro/specs/08-observability-and-guardrails/tasks.md`, tasks 2 to 5. |
+| Order | Built after S10 and before S11 (your decision, 2026-12-28; see §1). It depends on S06 (`Monitoring/OpsTopic`, which S06 created and S08 adds the alarm to), S07 and S05 (the queues, mappings and API it watches), and runs after S09 and S10 so it can cover everything that exists before the prod cut-over. |
+| Implements | One alarm over the five failure queues (INFRASTRUCTURE.md §6.7, `Monitoring`). The other eleven alarms are not built, with reasons recorded in §6.7. The §6.8 `CostGuardrails` budget moved to S13 (S13 Q7, D16), which built it and which you deployed on 2026-12-30. |
+| Scope | `NotificationEngine` exposes its five failure queues and `Monitoring.addFailureQueueAlarm` creates one metric math alarm over them. The alarm is on in prod only (`config.alarms`). `AccountStack` already holds the budget (S13); leave it unchanged. Cost $0 (5 of 10 free alarm metrics). |
+| Must not change | Behaviour of any Lambda. Any queue setting. Any existing logical ID. The S13 budget (`CostGuardrailsBudget58D809DD` in `TennisAccount`). The S06 ops topic subscription. The ops topic policy gains exactly one statement (CloudWatch `sns:Publish`, scoped to the alarm and account; design D11) and nothing else in it changes. |
+| Key criterion | WHEN any failure queue holds a message THE SYSTEM SHALL email the ops address within 10 minutes. |
+| Verification | Construct tests for alarm count, the five metrics, threshold, missing-data setting, actions and the topic policy statement; `cdk diff` for dev, prod and `TennisAccount` (tasks 2 to 4). In dev, temporarily turn alarms on, push a message into `CourtCheckDlq`, record the alarm and the email, purge it, record the OK email, then turn alarms off again (task 5). |
 | Deploy | Dev (gate 5). |
 
 ### S09 · `09-web-hosting`

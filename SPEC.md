@@ -178,7 +178,7 @@ Phase 1 keeps it simple — notify every time matching slots exist. If spam beco
 - State diffing (only notify on newly available slots)
 - Web UI for self-service user registration
 - Unsubscribe link in emails
-- CloudWatch alarm on Lambda errors
+- CloudWatch alarm on Lambda errors (not built: S08 built one alarm over the five failure queues instead, which catches failed records that are not Lambda errors)
 - Support for other Better.org.uk venues
 
 ### Phase 3: Advanced (optional)
