@@ -7,7 +7,7 @@
 // from 1024 px the editor sits left, at most 560 px wide, beside a sticky summary of the week, the meter and Save.
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { CourtsResponse, PreferencesBody, PreferencesResponse } from "@tennis/api-contracts";
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { useBlocker, type BlockerFunction } from "react-router";
 import type { Api } from "../../lib/api/Api";
 import { useApi } from "../../lib/api/ApiContext";
@@ -19,7 +19,7 @@ import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { Skeleton } from "../../ui/Skeleton";
 import { useToast } from "../../ui/Toast";
 import { CourtHoursMeter } from "./components/CourtHoursMeter";
-import { CourtPicker } from "./components/CourtPicker";
+import { CourtFinder } from "./components/CourtFinder";
 import { CourtsUnavailable } from "./components/CourtsUnavailable";
 import { TimePresets } from "./components/TimePresets";
 import { TimesEditor } from "./components/TimesEditor";
@@ -93,6 +93,8 @@ function AlertsEditor({ stored }: { readonly stored: PreferencesResponse }): Rea
   const [saved, setSaved] = useState<PreferencesResponse>(stored);
   const [state, setState] = useState<EditorState>(() => fromResponse(stored));
 
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
   const savedBody: PreferencesBody = useMemo(() => toBody(fromResponse(saved)), [saved]);
   const body: PreferencesBody = toBody(state);
   const unsaved: boolean = !sameChoices(body, savedBody);
@@ -136,20 +138,30 @@ function AlertsEditor({ stored }: { readonly stored: PreferencesResponse }): Rea
     return () => window.removeEventListener("beforeunload", warn);
   }, [unsaved]);
 
+  // The Discard button disappears once the state matches what's saved, so focus moves to the heading first.
+  function discard(): void {
+    setState(fromResponse(saved));
+    save.reset();
+    headingRef.current?.focus();
+  }
+
   const canSave: boolean = unsaved && problems !== null && problems.length === 0;
   const rejected: ApiError | null = rejection(save.error);
 
   return (
     <div className="flex flex-col gap-6 lg:grid lg:grid-cols-[minmax(0,35rem)_minmax(0,1fr)] lg:items-start lg:gap-x-8">
       <div className="flex flex-col gap-8">
-        <h1 className={HEADING}>Alerts</h1>
+        <h1 ref={headingRef} tabIndex={-1} className={HEADING}>
+          Alerts
+        </h1>
         <div className="flex flex-col gap-3">
           {catalogue !== undefined ? (
-            <CourtPicker
+            <CourtFinder
               courts={catalogue.courts}
               value={state.courts}
               onChange={(next: ReadonlySet<string>) => setState(setCourts(state, next))}
               problems={problems ?? []}
+              maxCourts={catalogue.limits.maxCourts}
             />
           ) : courts.isError && !courts.isFetching ? (
             <CourtsUnavailable onRetry={() => void courts.refetch()} />
@@ -165,7 +177,7 @@ function AlertsEditor({ stored }: { readonly stored: PreferencesResponse }): Rea
 
       {/* On phones and tablets the summary's parts join the page column (display: contents), so the Save_Bar can
           stick to the bottom of the whole page; from 1024 px they form the sticky summary. */}
-      <div className="max-lg:contents lg:sticky lg:top-6 lg:flex lg:flex-col lg:gap-6 lg:rounded-card lg:border lg:border-line lg:bg-surface lg:p-4">
+      <div className="max-lg:contents lg:sticky lg:top-[calc(4.5rem+env(safe-area-inset-top,0px))] lg:flex lg:flex-col lg:gap-6 lg:rounded-card lg:border lg:border-line lg:bg-surface lg:p-4">
         <div className="hidden lg:block">
           <WeekPreview state={state} />
         </div>
@@ -190,7 +202,16 @@ function AlertsEditor({ stored }: { readonly stored: PreferencesResponse }): Rea
             </Alert>
           )}
           <div className="flex items-center justify-between gap-3">
-            <p className="text-sm text-ink-muted">{saveStatus(unsaved, problems)}</p>
+            <div className="flex flex-col items-start gap-1">
+              {statusText(unsaved, problems) !== "" && (
+                <p className="text-sm text-ink-muted">{statusText(unsaved, problems)}</p>
+              )}
+              {unsaved && (
+                <Button variant="secondary" onPress={discard}>
+                  Discard changes
+                </Button>
+              )}
+            </div>
             <Button isDisabled={!canSave} isPending={save.isPending} onPress={() => submit(body)}>
               Save changes
             </Button>
@@ -213,8 +234,8 @@ function AlertsEditor({ stored }: { readonly stored: PreferencesResponse }): Rea
   );
 }
 
-function saveStatus(unsaved: boolean, problems: readonly Problem[] | null): string {
+function statusText(unsaved: boolean, problems: readonly Problem[] | null): string {
   if (!unsaved) return "No unsaved changes";
   if (problems !== null && problems.length > 0) return "Fix your choices to save";
-  return "Unsaved changes";
+  return "";
 }

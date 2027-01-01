@@ -10,6 +10,11 @@ export const CourtView = z
     // The booking page; replace any {date} with YYYY-MM-DD. ClubSpark's LTA Play page takes no date, so {date} is
     // optional (S12 R17.2, design Q8 option 1).
     bookingUrlTemplate: z.string().max(512).startsWith("https://"),
+    // For the court finder's distance search and list (S17 D7). The app copies no court data.
+    lat: z.number(),
+    lng: z.number(),
+    area: z.string().min(1).max(50),
+    courtCount: z.number().int().min(0).max(100),
   })
   .strict();
 export type CourtView = z.infer<typeof CourtView>;

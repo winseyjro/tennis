@@ -352,6 +352,10 @@ const VALID_COURT = {
   name: "Highbury Fields Tennis",
   providerName: "Better",
   bookingUrlTemplate: VALID_TEMPLATE,
+  lat: 51.5512,
+  lng: -0.099,
+  area: "Islington",
+  courtCount: 11,
 };
 // A ClubSpark venue's LTA Play page, which takes no date (S12 R17.1, R17.2, design Q8 option 1).
 const CLUBSPARK_COURT = {
@@ -360,6 +364,10 @@ const CLUBSPARK_COURT = {
   providerName: "ClubSpark",
   bookingUrlTemplate:
     "https://www.lta.org.uk/play/book-a-tennis-court/courts/brockwell-park_03a2d315-2b9a-411d-8891-1bfde4cb4cf3/",
+  lat: 51.45094,
+  lng: -0.10859,
+  area: "Lambeth",
+  courtCount: 6,
 };
 const VALID_LIMITS = { maxCourts: 10, maxSubscriptionRows: 50 };
 const VALID_COURTS = {
@@ -371,6 +379,10 @@ const VALID_COURTS = {
       providerName: "Better",
       bookingUrlTemplate:
         "https://bookings.better.org.uk/location/islington-tennis-centre/tufnell-park-tennis/{date}/by-time",
+      lat: 51.55849,
+      lng: -0.13291,
+      area: "Islington",
+      courtCount: 2,
     },
     CLUBSPARK_COURT,
   ],
@@ -526,6 +538,89 @@ describe("R10.6 the package depends on zod only and uses no Node.js API", () => 
       }
     }
     expect(violations).toEqual([]);
+  });
+});
+
+// S17 D7: the court finder sorts by distance, so each court carries its position, area and court count.
+const FINDER_COURT = VALID_COURT;
+// A court as GET /courts returned it before S17, without the four fields.
+const COURT_WITHOUT_FINDER_FIELDS = { ...VALID_COURT } as Partial<typeof VALID_COURT>;
+for (const key of ["lat", "lng", "area", "courtCount"] as const) delete COURT_WITHOUT_FINDER_FIELDS[key];
+
+describe("S17 R2.2 CourtView location, area and courtCount", () => {
+  const court = (key: string, value: unknown): unknown => withKey(FINDER_COURT, key, value);
+  const row = (label: string, value: unknown, accepted: boolean): CourtsRow => ({
+    label: `${label} is ${accepted ? "accepted" : "rejected"}`,
+    schema: "CourtView",
+    value,
+    accepted,
+  });
+
+  it("accepts a court with the four fields and keeps it unchanged", () => {
+    expect(courtsSchema("CourtView").safeParse(FINDER_COURT)).toEqual({ success: true, data: FINDER_COURT });
+  });
+
+  it.each<CourtsRow>([
+    row("a missing lat", court("lat", undefined), false),
+    row("a missing lng", court("lng", undefined), false),
+    row("a missing area", court("area", undefined), false),
+    row("a missing courtCount", court("courtCount", undefined), false),
+    row("a court without any of the four", COURT_WITHOUT_FINDER_FIELDS, false),
+    row("a string lat", court("lat", "51.5"), false),
+    row("a string lng", court("lng", "-0.1"), false),
+    row("a negative lng", court("lng", -0.12249), true),
+    row("an empty area", court("area", ""), false),
+    row("a 1-character area", court("area", chars(1)), true),
+    row("a 50-character area", court("area", chars(50)), true),
+    row("a 51-character area", court("area", chars(51)), false),
+    row("a numeric area", court("area", 1), false),
+    row("a courtCount of 0", court("courtCount", 0), true),
+    row("a courtCount of 100", court("courtCount", 100), true),
+    row("a courtCount of 101", court("courtCount", 101), false),
+    row("a courtCount of -1", court("courtCount", -1), false),
+    row("a fractional courtCount", court("courtCount", 2.5), false),
+    row("a string courtCount", court("courtCount", "2"), false),
+    row("an extra key", { ...FINDER_COURT, extra: 1 }, false),
+  ])("$label", ({ schema, value, accepted }) => {
+    expect(courtsSchema(schema).safeParse(value).success).toBe(accepted);
+  });
+});
+
+describe("S17 R2.3 CourtsResponse caps and limits", () => {
+  const withCourts = (count: number): unknown => ({
+    courts: times(count, FINDER_COURT),
+    limits: VALID_LIMITS,
+  });
+
+  it("accepts a response of 10 finder courts with the limits 10 and 50, unchanged", () => {
+    const value = withCourts(10);
+    expect(courtsSchema("CourtsResponse").safeParse(value)).toEqual({ success: true, data: value });
+  });
+
+  it.each([
+    { label: "no courts is rejected", count: 0, accepted: false },
+    { label: "1 court is accepted", count: 1, accepted: true },
+    { label: "50 courts is accepted", count: 50, accepted: true },
+    { label: "51 courts is rejected", count: 51, accepted: false },
+  ])("$label", ({ count, accepted }) => {
+    expect(courtsSchema("CourtsResponse").safeParse(withCourts(count)).success).toBe(accepted);
+  });
+
+  it("rejects a response whose court lacks the four fields", () => {
+    expect(courtsSchema("CourtsResponse").safeParse({ ...VALID_COURTS, courts: [COURT_WITHOUT_FINDER_FIELDS] }).success).toBe(false);
+  });
+
+  it("keeps the limits at maxCourts 10 and maxSubscriptionRows 50 in the response a client reads", () => {
+    const parsed = courtsSchema("CourtsResponse").safeParse(withCourts(10)) as {
+      success: boolean;
+      data: { limits: unknown };
+    };
+    expect(parsed.data.limits).toEqual({ maxCourts: 10, maxSubscriptionRows: 50 });
+  });
+
+  it("still caps PreferencesBody.courts at 50", () => {
+    expect(PreferencesBody.safeParse({ ...VALID_BODY, courts: times(50, "highbury-tennis") }).success).toBe(true);
+    expect(PreferencesBody.safeParse({ ...VALID_BODY, courts: times(51, "highbury-tennis") }).success).toBe(false);
   });
 });
 

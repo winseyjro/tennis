@@ -184,14 +184,15 @@ describe("R20.1 the Landing_Page's sections", () => {
     await expectNoAxeViolations();
   });
 
-  it("gives each court in landing.ts its own heading, in order, with its area", async () => {
+  it("gives each court in landing.ts its own list item, in order, with its area", async () => {
     await openLanding();
 
     const region: HTMLElement = section(HEADINGS.courts);
-    const courtHeadings: HTMLElement[] = headingsOf(region, "h3");
-    expect(courtHeadings).toHaveLength(LANDING.courts.length);
+    const items: HTMLElement[] = Array.from(region.querySelectorAll("li"));
+    expect(items).toHaveLength(LANDING.courts.length);
+    expect(headingsOf(region, "h3")).toHaveLength(0);
     LANDING.courts.forEach((court, i: number) => {
-      expect(courtHeadings[i]).toHaveTextContent(court.name);
+      expect(items[i]).toHaveTextContent(court.name);
       expect(court.area.trim()).not.toBe("");
       expect(region).toHaveTextContent(court.area);
     });
@@ -321,13 +322,42 @@ describe("S15 R8.1–R8.2 Courts we watch", () => {
     await openLanding();
 
     const region: HTMLElement = section(HEADINGS.courts);
-    expect(headingsOf(region, "h3").map((heading: HTMLElement) => heading.textContent?.trim())).toEqual(
-      COURTS.map((court) => court.displayName),
+    const names: (string | undefined)[] = Array.from(region.querySelectorAll("li > span:first-child")).map((el) =>
+      el.textContent?.trim(),
     );
+    expect(names).toEqual(COURTS.map((court) => court.displayName));
     for (const name of WITHHELD_COURT_NAMES) expect(region.textContent).not.toContain(name);
   });
-});
 
+  it("on a phone shows the first 3 compactly and the rest behind a native 'Show all N courts' toggle, with no scroll box", async () => {
+    await openLanding();
+    const region: HTMLElement = section(HEADINGS.courts);
+    const total: number = LANDING.courts.length;
+    const details: HTMLDetailsElement = region.querySelector("details") as HTMLDetailsElement;
+    expect(details).not.toBeNull();
+    expect(details.open).toBe(false);
+    expect(details.querySelector("summary")).toHaveTextContent(`Show all ${total} courts`);
+    // jsdom applies no CSS, so assert the class that hides the toggle once the details is open.
+    expect(details).toHaveClass("group");
+    expect(details.querySelector("summary")).toHaveClass("group-open:hidden");
+    expect(Array.from(region.querySelectorAll("ul")).filter((ul) => !details.contains(ul))[0]?.children).toHaveLength(3);
+    expect(region.querySelectorAll("li")).toHaveLength(total);
+    expect(region.querySelector(".overflow-y-auto, [tabindex]")).toBeNull();
+    await expectNoAxeViolations();
+  });
+  it("from sm up shows every court in one list with no toggle and no scroll box", async () => {
+    stubViewport(1024);
+    await openLanding();
+    const region: HTMLElement = section(HEADINGS.courts);
+    expect(region.querySelector("details")).toBeNull();
+    expect(region.querySelectorAll("ul")).toHaveLength(1);
+    expect(region.querySelectorAll("li")).toHaveLength(LANDING.courts.length);
+    expect(region.querySelector("ul")?.className).toMatch(/sm:grid-cols-2/);
+    expect(region.querySelector("ul")?.className).toMatch(/lg:grid-cols-3/);
+    expect(region.querySelector(".overflow-y-auto, [tabindex]")).toBeNull();
+    await expectNoAxeViolations();
+  });
+});
 describe("R20.10 structured data", () => {
   it("carries WebSite and SoftwareApplication JSON-LD that parse and hold their required properties", async () => {
     await openLanding();

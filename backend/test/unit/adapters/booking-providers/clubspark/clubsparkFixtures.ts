@@ -61,6 +61,9 @@ export const BROCKWELL: Court = {
       "https://www.lta.org.uk/play/book-a-tennis-court/courts/brockwell-park_03a2d315-2b9a-411d-8891-1bfde4cb4cf3/",
   },
   daysAhead: 7,
+  location: { lat: 51.5, lng: -0.1 },
+  area: "Islington",
+  courtCount: 1,
 };
 
 export const BROCKWELL_VENUE: ClubSparkVenue = ((): ClubSparkVenue => {

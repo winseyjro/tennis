@@ -7,6 +7,7 @@
 import type { ReactElement, ReactNode } from "react";
 import { Link } from "react-aria-components";
 import { LANDING, type LandingCourt, type LandingFaq, type LandingStep, type SampleSlot } from "../../content/landing";
+import { useIsSmUp } from "../../ui/useIsSmUp";
 import { jsonLdText, SOFTWARE_APPLICATION, WEBSITE } from "./structuredData";
 
 // Links on the grass hero: the default grass focus ring would vanish against it, so these draw theirs in on-grass.
@@ -38,14 +39,7 @@ export function LandingPage(): ReactElement {
       </Section>
       <Section id="courts" title="Courts we watch">
         <p className="text-ink-muted">{LANDING.courtsIntro}</p>
-        <ul className="mt-4 grid gap-4 sm:grid-cols-3">
-          {LANDING.courts.map((court: LandingCourt) => (
-            <li key={court.id} className="rounded-card border border-line bg-surface p-4">
-              <h3 className="font-semibold">{court.name}</h3>
-              <p className="mt-1 text-ink-muted">{court.area}</p>
-            </li>
-          ))}
-        </ul>
+        <CourtList />
       </Section>
       <Section id="sample-alert" title="What an alert looks like">
         <SampleAlertCard />
@@ -67,13 +61,57 @@ export function LandingPage(): ReactElement {
   );
 }
 
+/** Courts shown before the toggle on phones. */
+const PHONE_COURTS = 3;
+
+function CourtItems({ courts }: { courts: readonly LandingCourt[] }): ReactElement {
+  return (
+    <ul className="grid gap-x-8 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+      {courts.map((court: LandingCourt) => (
+        <li key={court.id}>
+          <span className="font-semibold">{court.name}</span>
+          <span className="block text-sm text-ink-muted">{court.area}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// A compact list with no card chrome and no inner scroll box, so the section stays a few short lines as the catalogue
+// grows. From `sm` up it is one list in two or three columns. On phones the first few show and the rest sit in a native
+// <details>. Every court is in the DOM either way, so the prerendered HTML (which uses the wide layout) names them all.
+function CourtList(): ReactElement {
+  const smUp: boolean = useIsSmUp();
+  const courts: readonly LandingCourt[] = LANDING.courts;
+  if (smUp || courts.length <= PHONE_COURTS) {
+    return (
+      <div className="mt-4">
+        <CourtItems courts={courts} />
+      </div>
+    );
+  }
+  return (
+    <div className="mt-4 flex flex-col gap-3">
+      <CourtItems courts={courts.slice(0, PHONE_COURTS)} />
+      <details className="group">
+        <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-grass group-open:hidden">
+          Show all {courts.length} courts
+        </summary>
+        <div className="pt-1">
+          <CourtItems courts={courts.slice(PHONE_COURTS)} />
+        </div>
+      </details>
+    </div>
+  );
+}
+
 function Hero(): ReactElement {
   return (
     <div className="relative overflow-hidden rounded-card bg-grass px-6 py-10 text-on-grass sm:px-10 sm:py-14">
-      {/* Chalk court lines, drawn in CSS: a baseline box with a centre service line. */}
+      {/* Chalk court lines, drawn in CSS. Landscape on phones (tramlines along top and bottom, net vertical), portrait from sm up (tramlines down the sides, centre line horizontal). Swapped after the user saw each orientation on a real device. */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-4 rounded-sm border-2 border-on-grass/25">
-        <div className="absolute inset-x-[12%] inset-y-0 border-x-2 border-on-grass/25" />
-        <div className="absolute inset-x-[12%] top-1/2 border-t-2 border-on-grass/25" />
+        <div className="absolute inset-x-0 inset-y-[12%] border-y-2 border-on-grass/25 sm:inset-x-[12%] sm:inset-y-0 sm:border-y-0 sm:border-x-2" />
+        <div className="absolute inset-y-[12%] left-1/2 border-l-2 border-on-grass/25 sm:inset-y-auto sm:left-[12%] sm:right-[12%] sm:top-1/2 sm:border-l-0 sm:border-t-2" />
       </div>
       <div className="relative flex max-w-prose flex-col items-start gap-4">
         <p className="font-semibold tracking-wide">CourtPing</p>

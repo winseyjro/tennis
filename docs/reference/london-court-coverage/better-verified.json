@@ -1,0 +1,420 @@
+{
+ "checked": "2026-12-31",
+ "window": "today to today+6, one request a second, CourtPing/1.0 User-Agent",
+ "note": "activities named drop-in, social, sessions or additional-player are not court hire: they have no price on some entries and would fail BetterTimesResponse",
+ "activities": [
+  {
+   "venueSlug": "barnet-burnt-oak-leisure-centre",
+   "activitySlug": "tennis-court-outdoor",
+   "venue": "Barnet Burnt Oak Leisure Centre",
+   "courts": 2,
+   "slotName": [
+    "Tennis Court - Outdoor"
+   ],
+   "price": [
+    "\u00a35.00",
+    "\u00a37.50"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 2,
+   "daysWithSlots": 5,
+   "statuses": {
+    "BOOK": 31
+   },
+   "inCatalogue": false
+  },
+  {
+   "venueSlug": "britannia-leisure-centre",
+   "activitySlug": "tennis-court-outdoor",
+   "venue": "Britannia Leisure Centre",
+   "courts": 2,
+   "slotName": [
+    "Tennis Court - Outdoor"
+   ],
+   "price": [
+    "\u00a311.15",
+    "\u00a313.80"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 2,
+   "daysWithSlots": 6,
+   "statuses": {
+    "BOOK": 65
+   },
+   "inCatalogue": false
+  },
+  {
+   "venueSlug": "charlton-lido",
+   "activitySlug": "tennis-court-outdoor",
+   "venue": "Charlton Lido and Lifestyle Club",
+   "courts": 6,
+   "slotName": [
+    "Tennis Court - Outdoor"
+   ],
+   "price": [
+    "\u00a36.00"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 6,
+   "daysWithSlots": 6,
+   "statuses": {
+    "BOOK": 47
+   },
+   "inCatalogue": false
+  },
+  {
+   "venueSlug": "gunnersbury-park-sports-hub",
+   "activitySlug": "tennis-court-outdoor",
+   "venue": "Gunnersbury Park Sports Hub",
+   "courts": 8,
+   "slotName": [
+    "Tennis Court - Outdoor",
+    "Tennis Court - Outdoor (Floodlit)"
+   ],
+   "price": [
+    "\u00a310.75",
+    "\u00a313.45"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 8,
+   "daysWithSlots": 5,
+   "statuses": {
+    "BOOK": 47
+   },
+   "inCatalogue": false
+  },
+  {
+   "venueSlug": "hackney-parks",
+   "activitySlug": "tennis-court-outdoor",
+   "venue": "Hackney Parks",
+   "courts": 3,
+   "slotName": [
+    "Tennis Court - Outdoor"
+   ],
+   "price": [
+    "\u00a38.30"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 3,
+   "daysWithSlots": 2,
+   "statuses": {
+    "FULL": 1,
+    "BOOK": 7
+   },
+   "inCatalogue": false
+  },
+  {
+   "venueSlug": "hampton-sports-and-fitness-centre",
+   "activitySlug": "tennis-court-outdoor",
+   "venue": "Hampton Sports and Fitness Centre",
+   "courts": 3,
+   "slotName": [
+    "Tennis Outdoor"
+   ],
+   "price": [
+    "\u00a311.40",
+    "\u00a311.90"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 3,
+   "daysWithSlots": 5,
+   "statuses": {
+    "BOOK": 32
+   },
+   "inCatalogue": false
+  },
+  {
+   "venueSlug": "islington-tennis-centre",
+   "activitySlug": "tufnell-park-tennis",
+   "venue": "Islington Tennis Centre and Gym",
+   "courts": 2,
+   "slotName": [
+    "Tufnell Park Tennis"
+   ],
+   "price": [
+    "\u00a312.85"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 2,
+   "daysWithSlots": 4,
+   "statuses": {
+    "FULL": 13,
+    "BOOK": 18
+   },
+   "inCatalogue": true
+  },
+  {
+   "venueSlug": "islington-tennis-centre",
+   "activitySlug": "tennis-court-outdoor",
+   "venue": "Islington Tennis Centre and Gym",
+   "courts": 2,
+   "slotName": [
+    "Tennis Court - Outdoor (Floodlit)"
+   ],
+   "price": [
+    "\u00a314.85"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 2,
+   "daysWithSlots": 5,
+   "statuses": {
+    "FULL": 14,
+    "BOOK": 53
+   },
+   "inCatalogue": true
+  },
+  {
+   "venueSlug": "islington-tennis-centre",
+   "activitySlug": "tennis-court-indoor",
+   "venue": "Islington Tennis Centre and Gym",
+   "courts": 6,
+   "slotName": [
+    "Tennis Court - Indoor"
+   ],
+   "price": [
+    "\u00a340.00"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 6,
+   "daysWithSlots": 5,
+   "statuses": {
+    "BOOK": 24,
+    "FULL": 43
+   },
+   "inCatalogue": false
+  },
+  {
+   "venueSlug": "islington-tennis-centre",
+   "activitySlug": "rosemary-gardens-tennis",
+   "venue": "Islington Tennis Centre and Gym",
+   "courts": 2,
+   "slotName": [
+    "Rosemary Gardens Tennis"
+   ],
+   "price": [
+    "\u00a312.85"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 2,
+   "daysWithSlots": 4,
+   "statuses": {
+    "BOOK": 32,
+    "FULL": 16
+   },
+   "inCatalogue": false
+  },
+  {
+   "venueSlug": "islington-tennis-centre",
+   "activitySlug": "highbury-tennis",
+   "venue": "Islington Tennis Centre and Gym",
+   "courts": 11,
+   "slotName": [
+    "Highbury Fields Tennis"
+   ],
+   "price": [
+    "\u00a312.85"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 11,
+   "daysWithSlots": 4,
+   "statuses": {
+    "BOOK": 45,
+    "FULL": 7
+   },
+   "inCatalogue": true
+  },
+  {
+   "venueSlug": "lee-valley-hockey-and-tennis-centre",
+   "activitySlug": "tennis-court-outdoor",
+   "venue": "Lee Valley Hockey and Tennis Centre",
+   "courts": 6,
+   "slotName": [
+    "Outdoor Court Hire"
+   ],
+   "price": [
+    "\u00a314.00"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 6,
+   "daysWithSlots": 4,
+   "statuses": {
+    "BOOK": 50,
+    "FULL": 1
+   },
+   "inCatalogue": false
+  },
+  {
+   "venueSlug": "lee-valley-hockey-and-tennis-centre",
+   "activitySlug": "tennis-court-indoor",
+   "venue": "Lee Valley Hockey and Tennis Centre",
+   "courts": 4,
+   "slotName": [
+    "Indoor Court Hire"
+   ],
+   "price": [
+    "\u00a334.00"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 4,
+   "daysWithSlots": 4,
+   "statuses": {
+    "FULL": 22,
+    "BOOK": 21
+   },
+   "inCatalogue": false
+  },
+  {
+   "venueSlug": "new-barnet-leisure-centre",
+   "activitySlug": "tennis-court-outdoor",
+   "venue": "New Barnet Leisure Centre",
+   "courts": 1,
+   "slotName": [
+    "Tennis Court - Outdoor"
+   ],
+   "price": [
+    "\u00a312.50"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 1,
+   "daysWithSlots": 5,
+   "statuses": {
+    "BOOK": 38
+   },
+   "inCatalogue": false
+  },
+  {
+   "venueSlug": "queensmead-sports-centre",
+   "activitySlug": "tennis-court-outdoor",
+   "venue": "Queensmead Sports Centre",
+   "courts": 2,
+   "slotName": [
+    "Tennis Court - Outdoor"
+   ],
+   "price": [
+    "\u00a315.30"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 2,
+   "daysWithSlots": 4,
+   "statuses": {
+    "BOOK": 28
+   },
+   "inCatalogue": false
+  },
+  {
+   "venueSlug": "sutton-sports-village",
+   "activitySlug": "tennis-court-dome",
+   "venue": "Sutton Sports Village",
+   "courts": 4,
+   "slotName": [
+    "Tennis Court - Dome 60min"
+   ],
+   "price": [
+    "\u00a332.20"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 4,
+   "daysWithSlots": 1,
+   "statuses": {
+    "BOOK": 6
+   },
+   "inCatalogue": false
+  },
+  {
+   "venueSlug": "teddington-sports-centre",
+   "activitySlug": "tennis-court-outdoor",
+   "venue": "Teddington Sports Centre",
+   "courts": 2,
+   "slotName": [
+    "Tennis Outdoor"
+   ],
+   "price": [
+    "\u00a311.90"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 2,
+   "daysWithSlots": 2,
+   "statuses": {
+    "BOOK": 14
+   },
+   "inCatalogue": false
+  },
+  {
+   "venueSlug": "waltham-forest-feel-good-centre",
+   "activitySlug": "tennis-court-outdoor",
+   "venue": "Waltham Forest Feel Good Centre",
+   "courts": 1,
+   "slotName": [
+    "Tennis Court - Outdoor"
+   ],
+   "price": [
+    "\u00a37.30",
+    "\u00a37.50"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 1,
+   "daysWithSlots": 6,
+   "statuses": {
+    "BOOK": 57
+   },
+   "inCatalogue": false
+  },
+  {
+   "venueSlug": "whitton-sports-and-fitness-centre",
+   "activitySlug": "tennis-court-outdoor",
+   "venue": "Whitton Sports and Fitness Centre",
+   "courts": 3,
+   "slotName": [
+    "Tennis Outdoor"
+   ],
+   "price": [
+    "\u00a311.90"
+   ],
+   "duration": [
+    "60min"
+   ],
+   "maxSpaces": 3,
+   "daysWithSlots": 4,
+   "statuses": {
+    "BOOK": 28
+   },
+   "inCatalogue": false
+  }
+ ]
+}

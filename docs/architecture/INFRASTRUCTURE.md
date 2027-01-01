@@ -1131,12 +1131,31 @@ tier is per account, so the legacy stack's functions use it too.
 **£5 flag: the estimate stays under £5.** At 3 courts the worker fits the free tier even if every check runs to the
 timeout. Without any free tier, 46,600 GB-seconds at the us-east-1 Arm list price (about $0.0000133 per GB-second;
 eu-west-2's wasn't checked separately, §11) is about $0.62 a month, and the 6,200 invocations cost under $0.01.
-The `COURT_LIMIT` of 8 in `backend/src/config/courtLimit.ts` is the review gate: a unit test fails if `COURTS` holds
-more than 8 courts, with a message that points here (S05 design D5). At 8 courts the 30 s bound is about 124,000 GB-seconds, still inside the free tier. At 137 courts (the
-orchestrator's "Phase 1") it would cost about $0 at 5 s, but roughly $23 a month at the 30 s bound, over budget. Redo
-this estimate before raising the limit. When the 9.4 Maximums are recorded, recompute this table from them: a
-per-minute Maximum overstates the average check, so it gives a cautious figure.
-
+**S17: 10 courts (R12.2, R12.3).** S17 added seven Better courts, so the catalogue holds 10, all Better, each with
+`daysAhead` 6 (7 dates, today to today + 6). The orchestrator, worker, schedules and queues are unchanged: every
+catalogue court is queued on every run. The five ClubSpark courts stay commented out in `courts.ts` (Cloudflare
+challenges requests from AWS IPs), so ClubSpark receives no requests. Assumptions: 256 MB, 69 runs a day
+(`Every15Minutes` 07:00 to 21:45 and 23:00 to 23:45 is 64, `ReleaseWindow` adds 5), 30 days, one worker invocation per
+court per run, and no retries. As above, the 5 s figure is a design estimate, not a measurement.
+| Duration per check | Invocations a month | GB-seconds a month at 10 courts | Share of the 400,000 free |
+|---|---|---|---|
+| ~5 s (estimate) | 20,700 | ~25,900 | ~6% |
+| 30 s (timeout, every check) | 20,700 | ~155,300 | ~39% |
+With 10 extra seconds of cold-start init on every invocation (40 s each) the bound is about 207,000 GB-seconds, still
+inside the free tier. **£5 flag: nothing exceeds £5.** Both rows fit the free tier. With no free tier at all, the 30 s
+row is about $2.07 a month at $0.0000133 per GB-second (us-east-1 Arm list price; eu-west-2 wasn't checked) and the
+invocations cost about $0.004. The extra SQS messages, log lines and DynamoDB writes stay inside their free tiers.
+`maxConcurrency` 2 means 10 checks take about 25 s of wall-clock time at 5 s each, and 150 s at 30 s each, well inside
+the 15-minute cadence (and inside the 180 s visibility timeout per message, which counts each message separately).
+**Request rate to Better:** 10 courts × 7 dates × 69 runs = 4,830 requests a day, about 145,000 a month, up from 1,449
+a day at 3 courts. A run sends 70 requests, at most 14 at once (2 workers × 7 parallel dates). Each worker run spreads
+over a few seconds, so the average is about one request every 18 seconds. Better's `v2/times` endpoint has no
+published limit, and the worker's handling of a throttled response is unchanged. **ClubSpark receives no requests** while its
+courts are withheld.
+`COURT_LIMIT` (8) and its unit test were removed in S12, so nothing in code gates the catalogue's size now. At 137
+courts (the orchestrator's "Phase 1") the 30 s bound would cost roughly $23 a month, over budget. Redo this estimate
+before adding courts in bulk, and when the S05 task 9.4 Maximums are recorded, recompute it from them: a per-minute
+Maximum overstates the average check, so it gives a cautious figure.
 ### 6.5 EmailSending (AppStack)
 
 The plan imported an existing, already-verified identity (`winseyjro.uk`). After the user registered
@@ -2478,9 +2497,9 @@ about $150 a month in SES alone under open-sign-up abuse after production access
   per-user cap (20 a day) and permanent-rejection rule came before production access, which removed the $45–$65
   sandbox retry cost; the $6 budget alert is the backstop.
 - **Worker duration at many courts** (§6.4): S05 fetches the 7 dates in parallel. On the estimate, about 25 courts
-  fit the free tier at 256 MB even if every check ran to the 30 s timeout, and about 150 at 5 s a check. `COURT_LIMIT`
-  (8) fails a unit test before the catalogue can grow past it; redo the estimate, from measured `Duration` Maximums,
-  before raising it.
+  fit the free tier at 256 MB even if every check ran to the 30 s timeout, and about 150 at 5 s a check. S17's 10
+  courts use about 39% of the free tier at the 30 s bound. Nothing gates the catalogue's size in code (S12 removed
+  `COURT_LIMIT`); redo the estimate, from measured `Duration` Maximums, before adding courts in bulk.
 - **WAF on pay-as-you-go** (about $8 a month per stage for the 3-rule web ACL): gated by the Free plan subscription
   in the same App deploy, the `ACTIVE` and web-ACL-count checks after each deploy, and a web ACL that is never
   retained (S09, above).

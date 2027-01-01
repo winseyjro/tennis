@@ -36,7 +36,7 @@ describe("Property 6: Better parsing keeps exactly the bookable slots (R5.2, R5.
         fc.array(entry, { maxLength: 16 }),
         async (courtId: string, venueSlug: string, activitySlug: string, date: string, entries: GeneratedEntry[]) => {
           const venue: BetterVenue = { system: "better", venueSlug, activitySlug };
-          const court: Court = { id: CourtId.of(courtId), displayName: "Generated court", venue, daysAhead: 6 };
+          const court: Court = { id: CourtId.of(courtId), displayName: "Generated court", venue, daysAhead: 6, location: { lat: 51.5, lng: -0.1 }, area: "Islington", courtCount: 1 };
           const fake: FakeFetch = fakeFetch({ json: { data: entries.map((e) => toWire(e, date)) } });
           const provider: BetterProvider = new BetterProvider(new BetterApiClient({ fetchImpl: fake.fetchImpl }));
 

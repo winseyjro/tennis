@@ -151,7 +151,7 @@ function scenario(parts: ScenarioParts): ProviderScenario {
     offset: parts.offset,
     date: today.plusDays(parts.offset),
     venue,
-    court: { id: CourtId.of("generated-clubspark"), displayName: "Generated ClubSpark", venue, daysAhead: parts.daysAhead },
+    court: { id: CourtId.of("generated-clubspark"), displayName: "Generated ClubSpark", venue, daysAhead: parts.daysAhead, location: { lat: 51.5, lng: -0.1 }, area: "Islington", courtCount: 1 },
     response: parts.response,
   };
 }

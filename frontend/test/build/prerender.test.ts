@@ -84,7 +84,9 @@ describe("R30.1 index.html holds the prerendered Landing_Page", () => {
     const h2s: string[] = Array.from(root?.querySelectorAll("main h2") ?? []).map(text);
     expect(h2s).toEqual(SECTION_HEADINGS);
     const h3s: string[] = Array.from(root?.querySelectorAll("main h3") ?? []).map(text);
-    for (const court of LANDING.courts) expect(h3s).toContain(court.name);
+    const courtItems: string[] = Array.from(root?.querySelectorAll("#courts li") ?? []).map(text);
+    expect(courtItems).toHaveLength(LANDING.courts.length);
+    for (const court of LANDING.courts) expect(courtItems.some((item: string) => item.includes(court.name))).toBe(true);
     for (const entry of LANDING.faq) expect(h3s).toContain(entry.question);
     const hrefs: string[] = Array.from(root?.querySelectorAll("main a[href]") ?? []).map(
       (link: Element) => link.getAttribute("href") ?? "",

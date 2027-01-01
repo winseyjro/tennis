@@ -40,6 +40,10 @@ const COURT_VIEWS: readonly CourtView[] = CATALOGUE_COURTS.map((court: Court) =>
   name: court.displayName,
   providerName: court.venue.system === "better" ? "Better" : "ClubSpark",
   bookingUrlTemplate: `https://bookings.example.org/${court.id.value}/{date}`,
+  lat: court.location.lat,
+  lng: court.location.lng,
+  area: court.area,
+  courtCount: court.courtCount,
 }));
 const POLICY: PreferencePolicy = {
   catalogue: new CourtCatalogue(CATALOGUE_COURTS),

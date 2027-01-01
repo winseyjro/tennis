@@ -50,13 +50,30 @@ Build a serverless notification system that:
 ## Functional Requirements
 
 ### FR1: Court monitoring
-- Poll Better.org.uk API for three Islington activities:
+- Poll Better.org.uk API for ten London activities (the catalogue, `backend/src/domain/courts/courts.ts`; S17 added the
+  last seven). The five ClubSpark courts S12 built are withheld until ClubSpark allows CourtPing's requests.
   - Highbury Fields Tennis (`highbury-tennis`)
   - Islington Outdoor Tennis (`tennis-court-outdoor`)
   - Tufnell Park Tennis (`tufnell-park-tennis`)
+  - Islington Indoor Tennis (`islington-indoor-tennis`)
+  - Lee Valley Indoor Tennis (`lee-valley-indoor-tennis`)
+  - Rosemary Gardens Tennis (`rosemary-gardens-tennis`)
+  - Gunnersbury Park Tennis (`gunnersbury-park-tennis`)
+  - Lee Valley Outdoor Tennis (`lee-valley-outdoor-tennis`)
+  - Whitton Tennis (`whitton-tennis`)
+  - Haggerston Tennis (`haggerston-tennis`)
 - Check up to 6 days ahead (Better's booking window)
 - Run every 15 minutes
 - Extra poll at 22:00 and 22:05 (new slot release window)
+- **Court finder (S17):** users choose courts in one search box ("Postcode, park or court name"). A postcode lists the
+  nearest courts first with distances in miles; other text filters by court name and area. Chosen courts show as
+  removable chips, up to the limit of 10. The UK outward-code (outcode) table behind the postcode search loads as a
+  lazy chunk when the finder first appears, not with the landing page or Home. The typed postcode is never stored or
+  sent anywhere. The table's data comes from the ONS Open Postcode Directory via postcodes.io, under the Open
+  Government Licence v3.0 (credited in `docs/architecture/FRONTEND.md` §8.1). "Use my location" is temporarily
+  disabled. On phones the list shows 3 rows and "Show N more"; from `sm` up it scrolls in a window about 3 rows tall.
+  The landing page's "Courts we watch" is a compact list with a "Show all N courts" toggle on phones. See FRONTEND.md
+  §8.1 for the final UI, including the Alerts screen's "Discard changes" button and the sticky header and side nav.
 
 ### FR2: User preference matching
 - Each user specifies:
@@ -94,7 +111,7 @@ Build a serverless notification system that:
 
 ### Performance
 - Lambda cold start: < 3 seconds
-- API polling (3 courts × 6 days): < 20 seconds total
+- API polling (10 courts × 7 dates, up to 2 courts at a time): < 20 seconds total
 - Email delivery: < 5 seconds per user
 
 ### Cost

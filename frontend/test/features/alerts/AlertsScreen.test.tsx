@@ -30,13 +30,14 @@ import {
   TOO_MANY_COURT_HOURS,
   chooseHour,
   closeOptions,
-  courtCard,
-  courtCards,
+  chosenCourtNames,
   courtHoursMeter,
-  courtPicker,
+  courtRow,
+  courtRows,
   dayRow,
   dayToggles,
   expectInDocumentOrder,
+  finderBox,
   fromSelects,
   openOptions,
   politeAnnouncements,
@@ -44,6 +45,7 @@ import {
   stubDeviceTimeZone,
   textMatcher,
   toSelects,
+  toggleCourt,
 } from "./editorQueries";
 
 const EMAIL: string = "player@example.com";
@@ -106,14 +108,14 @@ function renderEditor(
   return { router, api, queryClient, user };
 }
 
-/** Renders /alerts and waits for the lazy screen and its court picker. */
+/** Renders /alerts and waits for the lazy screen and its Court_Finder. */
 async function openEditor(
   preferences: PreferencesResponse,
   options?: Parameters<typeof renderEditor>[1],
 ): Promise<RenderedEditor> {
   const rendered: RenderedEditor = renderEditor(preferences, options);
   await waitFor(() => expect(document.title).toBe("Alerts · CourtPing"));
-  await screen.findByRole("group", { name: "Courts" }, { timeout: 3000 });
+  await screen.findByRole("textbox", { name: "Find courts" }, { timeout: 3000 });
   return rendered;
 }
 
@@ -164,20 +166,77 @@ afterEach(() => {
   for (const log of Array.from(document.querySelectorAll("[data-live-announcer] [role=log]"))) log.replaceChildren();
 });
 
-describe("R16.1 court cards", () => {
-  it("shows one card per court of GET /courts, in its order, named by the court, with the saved courts selected", async () => {
+describe("R16.1 the courts of GET /courts, in the Court_Finder", () => {
+  it("lists one row per court of GET /courts, in its order, named by the court, with the saved courts shown as chips", async () => {
     // Not the fixture's order, so nothing passes by sorting or by a copied list.
     const reordered: CourtsResponse = {
       ...COURTS_RESPONSE,
       courts: [...COURTS_RESPONSE.courts].reverse(),
     };
     const { api } = await openEditor(WEEKDAY_EVENINGS, { courts: reordered });
-    expectNames(courtCards(), [TUFNELL, OUTDOOR, HIGHBURY]);
-    expect(courtCard(TUFNELL)).toBeChecked();
-    expect(courtCard(OUTDOOR)).not.toBeChecked();
-    expect(courtCard(HIGHBURY)).toBeChecked();
+    expect(courtRows()).toHaveLength(3);
+    [TUFNELL, OUTDOOR, HIGHBURY].forEach((name: string, index: number) =>
+      expect(courtRows()[index]).toHaveAccessibleName(new RegExp(`^${name}`)),
+    );
+    expect(courtRow(TUFNELL)).toBeChecked();
+    expect(courtRow(OUTDOOR)).not.toBeChecked();
+    expect(courtRow(HIGHBURY)).toBeChecked();
+    expect(chosenCourtNames()).toEqual([HIGHBURY, TUFNELL]);
     expect(api.callsTo("listCourts")).toHaveLength(1);
     await expectNoAxeViolations();
+  });
+});
+
+describe("S17 R8.1 to R8.4 the Court_Finder replaces the court picker", () => {
+  it("R8.1 shows the finder, not the picker, and takes the cap from GET /courts' limits", async () => {
+    const capped: CourtsResponse = { ...COURTS_RESPONSE, limits: { maxCourts: 2, maxSubscriptionRows: 50 } };
+    const { user } = await openEditor(WEEKDAY_EVENINGS, { courts: capped });
+    expect(finderBox()).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Courts" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Your courts (2 of 2)" })).toBeInTheDocument();
+    // At the cap, the court that isn't chosen can't be added; a chosen one can still be removed.
+    expect(courtRow(OUTDOOR)).toBeDisabled();
+    expect(screen.getByText("You can watch up to 2 courts. Remove one to add another.")).toBeInTheDocument();
+    await toggleCourt(user, TUFNELL);
+    expect(chosenCourtNames()).toEqual([HIGHBURY]);
+    expect(courtRow(TUFNELL)).not.toBeChecked();
+    expect(saveButton()).toBeEnabled();
+  });
+
+  it("R8.1 shows the problems about courts beside the chips", async () => {
+    const { user } = await openEditor(WEEKDAY_EVENINGS);
+    await toggleCourt(user, HIGHBURY);
+    await toggleCourt(user, TUFNELL);
+    expect(chosenCourtNames()).toEqual([]);
+    expect(screen.getByText("Pick at least one court")).toBeVisible();
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it("R8.2 leaves the Court_Hours_Meter and the saved body as they were: 2 courts × 20 hours, PUT with the chosen ids", async () => {
+    const { api, user } = await openEditor(WEEKDAY_EVENINGS);
+    expect(courtHoursMeter()).toHaveTextContent("40 / 50");
+    await toggleCourt(user, OUTDOOR);
+    expect(courtHoursMeter()).toHaveTextContent("60 / 50");
+    expect(courtHoursMeter()).toHaveAttribute("data-tone", "error");
+    await toggleCourt(user, OUTDOOR);
+    await toggleCourt(user, TUFNELL);
+    expect(courtHoursMeter()).toHaveTextContent("20 / 50");
+    await user.click(saveButton());
+    await waitFor(() => expect(api.callsTo("savePreferences")).toHaveLength(1));
+    expect(api.callsTo("savePreferences")[0]).toEqual({
+      method: "savePreferences",
+      body: { courts: ["highbury-tennis"], dayTimeWindows: windows(WEEKDAYS, 18, 22), active: true },
+    });
+  });
+
+  it("R8.4 shows a saved preference's courts as chips on load, with nothing typed and no search", async () => {
+    await openEditor(WEEKDAY_EVENINGS);
+    expect(finderBox()).toHaveValue("");
+    expect(chosenCourtNames()).toEqual([HIGHBURY, TUFNELL]);
+    expect(screen.getByRole("heading", { name: "Your courts (2 of 10)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: `Remove ${HIGHBURY}` })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: `Remove ${TUFNELL}` })).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
   });
 });
 
@@ -301,7 +360,7 @@ describe("R16.5 the Court_Hours_Meter", () => {
     expect(courtHoursMeter()).toHaveAttribute("data-tone", "normal");
     expect(screen.queryByText(textMatcher(/Too many court-hours/))).not.toBeInTheDocument();
 
-    await user.click(courtCard(OUTDOOR)); // 3 × 15 = 45
+    await toggleCourt(user, OUTDOOR); // 3 × 15 = 45
     expect(courtHoursMeter()).toHaveTextContent("45 / 50");
     expect(courtHoursMeter()).toHaveAttribute("data-tone", "warning");
     expect(screen.queryByText(textMatcher(/Too many court-hours/))).not.toBeInTheDocument();
@@ -313,7 +372,7 @@ describe("R16.5 the Court_Hours_Meter", () => {
     expect(saveButton()).toBeDisabled();
     await expectNoAxeViolations();
 
-    await user.click(courtCard(TUFNELL)); // 2 × 20 = 40
+    await toggleCourt(user, TUFNELL); // 2 × 20 = 40
     expect(courtHoursMeter()).toHaveTextContent("40 / 50");
     expect(courtHoursMeter()).toHaveAttribute("data-tone", "normal");
     expect(screen.queryByText(textMatcher(/Too many court-hours/))).not.toBeInTheDocument();
@@ -331,17 +390,17 @@ describe("R16.6 Save is disabled while invalid or unchanged", () => {
     const { user } = await openEditor(WEEKDAY_EVENINGS);
     expect(saveButton()).toBeDisabled();
 
-    await user.click(courtCard(TUFNELL));
+    await toggleCourt(user, TUFNELL);
     expect(saveButton()).toBeEnabled();
     // Back to what's saved: courts compare as a set, whatever order they were picked in.
-    await user.click(courtCard(TUFNELL));
+    await toggleCourt(user, TUFNELL);
     expect(saveButton()).toBeDisabled();
 
     // No court selected.
-    await user.click(courtCard(HIGHBURY));
-    await user.click(courtCard(TUFNELL));
+    await toggleCourt(user, HIGHBURY);
+    await toggleCourt(user, TUFNELL);
     expect(saveButton()).toBeDisabled();
-    await user.click(courtCard(HIGHBURY));
+    await toggleCourt(user, HIGHBURY);
     expect(saveButton()).toBeEnabled();
 
     // No time range: every day toggle off.
@@ -357,7 +416,7 @@ describe("R16.7 saving", () => {
   it("sends PUT /me/preferences, shows Save as pending, writes the response into the cache and shows Saved", async () => {
     const { api, queryClient, router, user } = await openEditor(WEEKDAY_EVENINGS);
     const release: () => void = holdSaves(api);
-    await user.click(courtCard(TUFNELL));
+    await toggleCourt(user, TUFNELL);
     await user.click(saveButton());
     await waitFor(() => expect(saveButton()).toHaveAttribute("aria-busy", "true"));
 
@@ -373,7 +432,7 @@ describe("R16.7 saving", () => {
     expect(api.callsTo("getPreferences")).toHaveLength(1);
     expect(saveButton()).not.toHaveAttribute("aria-busy", "true");
     // What's on screen is now what's saved.
-    expect(courtCard(TUFNELL)).not.toBeChecked();
+    expect(chosenCourtNames()).not.toContain(TUFNELL);
     expect(saveButton()).toBeDisabled();
     await expectNoAxeViolations();
 
@@ -390,7 +449,7 @@ describe("R16.8 a 400 from the save", () => {
     const { api, queryClient, user } = await openEditor(WEEKDAY_EVENINGS, {
       setUp: (fake: FakeApi) => fake.failNext("savePreferences", new ApiError(400, "Invalid preferences", details)),
     });
-    await user.click(courtCard(TUFNELL));
+    await toggleCourt(user, TUFNELL);
     await user.click(saveButton());
 
     const first: HTMLElement = await screen.findByText(details[0] as string);
@@ -405,7 +464,7 @@ describe("R16.8 a 400 from the save", () => {
 
     // The edits are still there and can be saved again; nothing was cached or confirmed.
     expect(api.callsTo("savePreferences")).toHaveLength(1);
-    expect(courtCard(TUFNELL)).not.toBeChecked();
+    expect(chosenCourtNames()).not.toContain(TUFNELL);
     expect(saveButton()).toBeEnabled();
     expect(queryClient.getQueryData(queryKeys.preferences)).toEqual(WEEKDAY_EVENINGS);
     expect(within(screen.getByRole("region", { name: "Notifications" })).queryByText("Saved")).not.toBeInTheDocument();
@@ -413,6 +472,21 @@ describe("R16.8 a 400 from the save", () => {
   });
 });
 
+describe("the Discard changes button", () => {
+  it("shows only with unsaved changes and puts the editor back to what's saved", async () => {
+    const { user } = await openEditor(WEEKDAY_EVENINGS);
+    expect(screen.queryByRole("button", { name: "Discard changes" })).not.toBeInTheDocument();
+    const before: readonly string[] = chosenCourtNames();
+    await toggleCourt(user, TUFNELL);
+    expect(saveButton()).toBeEnabled();
+    expect(chosenCourtNames()).not.toEqual(before);
+    await user.click(screen.getByRole("button", { name: "Discard changes" }));
+    expect(chosenCourtNames()).toEqual(before);
+    expect(saveButton()).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Discard changes" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Alerts" })).toHaveFocus();
+  });
+});
 describe("R16.9 the discard guard", () => {
   it("leaves without asking when nothing is unsaved", async () => {
     const { router, user } = await openEditor(WEEKDAY_EVENINGS);
@@ -423,7 +497,7 @@ describe("R16.9 the discard guard", () => {
 
   it("asks Discard changes? before leaving with unsaved changes, stays on Keep editing and leaves on Discard", async () => {
     const { router, user } = await openEditor(WEEKDAY_EVENINGS);
-    await user.click(courtCard(TUFNELL));
+    await toggleCourt(user, TUFNELL);
 
     await user.click(mainNavLink("History"));
     const dialog: HTMLElement = await screen.findByRole("alertdialog", { name: "Discard changes?" });
@@ -432,7 +506,7 @@ describe("R16.9 the discard guard", () => {
     await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(router.state.location.pathname).toBe("/alerts");
-    expect(courtCard(TUFNELL)).not.toBeChecked();
+    expect(chosenCourtNames()).not.toContain(TUFNELL);
     expect(saveButton()).toBeEnabled();
 
     await user.click(mainNavLink("History"));
@@ -445,9 +519,9 @@ describe("R16.9 the discard guard", () => {
   it("makes the browser warn before the page unloads only while there are unsaved changes", async () => {
     const { user } = await openEditor(WEEKDAY_EVENINGS);
     expect(beforeUnloadIsBlocked()).toBe(false);
-    await user.click(courtCard(TUFNELL));
+    await toggleCourt(user, TUFNELL);
     expect(beforeUnloadIsBlocked()).toBe(true);
-    await user.click(courtCard(TUFNELL));
+    await toggleCourt(user, TUFNELL);
     expect(beforeUnloadIsBlocked()).toBe(false);
   });
 });
@@ -487,14 +561,14 @@ describe("R16.11 GET /courts fails", () => {
     const retry: HTMLElement = await screen.findByRole("button", { name: "Retry" }, { timeout: 3000 });
     // The first try and the two retries of R12.5.
     expect(api.callsTo("listCourts")).toHaveLength(3);
-    expect(screen.queryByRole("group", { name: "Courts" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Find courts" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("alert").length).toBeGreaterThan(0);
     await expectNoAxeViolations();
 
     await user.click(retry);
-    expect(await screen.findByRole("group", { name: "Courts" })).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "Find courts" })).toBeInTheDocument();
     expect(api.callsTo("listCourts")).toHaveLength(4);
-    expect(courtPicker()).toBeInTheDocument();
+    expect(finderBox()).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 });

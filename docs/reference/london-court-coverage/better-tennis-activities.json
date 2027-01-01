@@ -1,0 +1,1444 @@
+[
+ {
+  "slug": "active-hampton",
+  "name": "Active Hampton",
+  "postcode": "TW12 3YH",
+  "lat": 51.427,
+  "lng": -0.37114,
+  "place_type": null,
+  "tennis": []
+ },
+ {
+  "slug": "albany-leisure-centre",
+  "name": "Albany Leisure Centre",
+  "postcode": "EN3 5XH",
+  "lat": 51.668,
+  "lng": -0.04031,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "archway-leisure-centre",
+  "name": "Archway Leisure Centre",
+  "postcode": "N19 5DD",
+  "lat": 51.5657716,
+  "lng": -0.1358459,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "arnos-pools",
+  "name": "Arnos Pools",
+  "postcode": "N11 1BD",
+  "lat": 51.61549183960229,
+  "lng": -0.13018740456663483,
+  "place_type": "Swimming Pool",
+  "tennis": []
+ },
+ {
+  "slug": "ashburton-hall-park",
+  "name": "Ashburton Hall & Park",
+  "postcode": "CR0 6NN",
+  "lat": 51.3835,
+  "lng": -0.0659,
+  "place_type": null,
+  "tennis": []
+ },
+ {
+  "slug": "atherton-leisure-centre",
+  "name": "Atherton Leisure Centre",
+  "postcode": "E15 4JF",
+  "lat": 51.544751150116895,
+  "lng": 0.01577480640149374,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "barking-sporthouse-and-gym",
+  "name": "Barking Sporthouse & Gym",
+  "postcode": "RM8 2JR",
+  "lat": 51.5459,
+  "lng": 0.111215,
+  "place_type": null,
+  "tennis": []
+ },
+ {
+  "slug": "barnet-burnt-oak-leisure-centre",
+  "name": "Barnet Burnt Oak Leisure Centre",
+  "postcode": "HA8 0NP",
+  "lat": 51.6049588,
+  "lng": -0.2553306,
+  "place_type": "Leisure Centre",
+  "tennis": [
+   {
+    "category": "tennis",
+    "name": "Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "tennis-court-outdoor",
+    "name": "Tennis Court - Outdoor",
+    "courts": 2,
+    "locationNames": [
+     "Tennis Court 1, Barnet Burnt Oak Leisure Centre",
+     "Tennis Court 2, Barnet Burnt Oak Leisure Centre"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "barnet-copthall-leisure-centre",
+  "name": "Barnet Copthall Leisure Centre",
+  "postcode": "NW41PX",
+  "lat": 51.6046943,
+  "lng": -0.2268381,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "bellingham-leisure-and-lifestyle-centre",
+  "name": "Bellingham Leisure and Lifestyle Centre",
+  "postcode": "SE6 3BT",
+  "lat": 51.43111,
+  "lng": -0.019968,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "gym-bexleyheath",
+  "name": "Better Gym Bexleyheath",
+  "postcode": "DA6 8DT",
+  "lat": 51.4578009,
+  "lng": 0.1330229,
+  "place_type": "Gym",
+  "tennis": []
+ },
+ {
+  "slug": "gym-brentwood",
+  "name": "Better Gym Brentwood",
+  "postcode": "CM14 4BX",
+  "lat": 51.619496,
+  "lng": 0.302224,
+  "place_type": "Gym",
+  "tennis": []
+ },
+ {
+  "slug": "kings-hall-leisure-centre",
+  "name": "Better Gym Hackney",
+  "postcode": "E8 1BJ",
+  "lat": 51.5513595,
+  "lng": -0.0524287,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "gym-pinner",
+  "name": "Better Gym Pinner",
+  "postcode": "HA5 2HZ",
+  "lat": 51.595475,
+  "lng": -0.385208,
+  "place_type": "Gym",
+  "tennis": []
+ },
+ {
+  "slug": "gym-romford",
+  "name": "Better Gym Romford",
+  "postcode": "RM1 3AB",
+  "lat": 51.5800606,
+  "lng": 0.1823047,
+  "place_type": "Gym",
+  "tennis": []
+ },
+ {
+  "slug": "gym-sidcup",
+  "name": "Better Gym Sidcup",
+  "postcode": "DA14 6EH",
+  "lat": 51.4257366,
+  "lng": 0.1039245,
+  "place_type": "Gym",
+  "tennis": []
+ },
+ {
+  "slug": "gym-teddington",
+  "name": "Better Gym Teddington",
+  "postcode": "TW11 8RF",
+  "lat": 51.425939,
+  "lng": -0.338393,
+  "place_type": "Gym",
+  "tennis": []
+ },
+ {
+  "slug": "gym-walthamstow",
+  "name": "Better Gym Walthamstow Stadium",
+  "postcode": "E4 8SJ",
+  "lat": 51.60359,
+  "lng": -0.016266,
+  "place_type": "Gym",
+  "tennis": []
+ },
+ {
+  "slug": "botwell-green-leisure-centre",
+  "name": "Botwell Green Sports and Leisure Centre",
+  "postcode": "UB3 2HW",
+  "lat": 51.5075,
+  "lng": -0.418212,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "britannia-leisure-centre",
+  "name": "Britannia Leisure Centre",
+  "postcode": "N1 5FT",
+  "lat": 51.534244152029,
+  "lng": -0.082955257571105,
+  "place_type": "Leisure Centre",
+  "tennis": [
+   {
+    "category": "tennis",
+    "name": "Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "tennis-court-outdoor",
+    "name": "Tennis Court - Outdoor",
+    "courts": 2,
+    "locationNames": [
+     "Tennis Court 1, Britannia Leisure Centre",
+     "Tennis Court 2, Britannia Leisure Centre"
+    ]
+   },
+   {
+    "category": "tennis-additional-player-tickets",
+    "name": "Tennis Additional Player Tickets",
+    "courts": 1,
+    "locationNames": [
+     "Tennis Admission, Britannia Leisure Centre"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "cally-pool",
+  "name": "Cally Pool and Gym",
+  "postcode": "N1 ONH",
+  "lat": 51.5385,
+  "lng": -0.116909,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "canons-leisure-centre",
+  "name": "Canons Leisure Centre",
+  "postcode": "CR4 4HD",
+  "lat": 51.3997,
+  "lng": -0.161339,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "charlton-lido",
+  "name": "Charlton Lido and Lifestyle Club",
+  "postcode": "SE18 4LX",
+  "lat": 51.4751,
+  "lng": 0.038967,
+  "place_type": "Swimming Pool",
+  "tennis": [
+   {
+    "category": "tennis",
+    "name": "Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "tennis-court-outdoor",
+    "name": "Tennis Court - Outdoor",
+    "courts": 6,
+    "locationNames": [
+     "Junior Court 1, Charlton Lido and Lifestyle Club",
+     "Junior Court 2, Charlton Lido and Lifestyle Club",
+     "Tennis Court 1, Charlton Lido and Lifestyle Club",
+     "Tennis Court 2, Charlton Lido and Lifestyle Club",
+     "Tennis Court 3, Charlton Lido and Lifestyle Club",
+     "Tennis Court 4, Charlton Lido and Lifestyle Club"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "chelsea-sports-centre",
+  "name": "Chelsea Sports Centre",
+  "postcode": "SW35PL",
+  "lat": 51.4874027,
+  "lng": -0.1678373,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "chingford-leisure-centre",
+  "name": "Chingford Leisure Centre",
+  "postcode": "E4 9EY",
+  "lat": 51.6171,
+  "lng": -0.005559,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "clissold-leisure-centre",
+  "name": "Clissold Leisure Centre",
+  "postcode": "N16 9EX",
+  "lat": 51.5579,
+  "lng": -0.084595,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "clissold-park-splash-pad",
+  "name": "Clissold Park Splash Pad",
+  "postcode": "N16 9HJ",
+  "lat": 51.56055,
+  "lng": -0.08917,
+  "place_type": null,
+  "tennis": []
+ },
+ {
+  "slug": "coldharbour-leisure-centre",
+  "name": "Coldharbour Leisure Centre",
+  "postcode": "SE9 3LX",
+  "lat": 51.4371,
+  "lng": 0.053596,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "copper-box-arena",
+  "name": "Copper Box Arena",
+  "postcode": "E20 3HB",
+  "lat": 51.5446,
+  "lng": -0.021522,
+  "place_type": "Arena",
+  "tennis": []
+ },
+ {
+  "slug": "croydon-sports-arena",
+  "name": "Croydon Sports Arena",
+  "postcode": "SE25 4QL",
+  "lat": 51.3931,
+  "lng": -0.0621,
+  "place_type": "Arena",
+  "tennis": []
+ },
+ {
+  "slug": "crystal-palace-leisure-centre",
+  "name": "Crystal Palace National Sports Centre",
+  "postcode": "SE192BB",
+  "lat": 51.4189989,
+  "lng": -0.0677686,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "east-ham-leisure-cente",
+  "name": "East Ham Leisure Centre",
+  "postcode": "E6 2RT",
+  "lat": 51.532398,
+  "lng": 0.056572,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "edmonton-leisure-centre",
+  "name": "Edmonton Leisure Centre",
+  "postcode": "N9 0TR",
+  "lat": 51.62429,
+  "lng": -0.06026,
+  "place_type": null,
+  "tennis": []
+ },
+ {
+  "slug": "finchley-lido-leisure-centre",
+  "name": "Finchley Lido Leisure Centre",
+  "postcode": "N12 0GL",
+  "lat": 51.6048,
+  "lng": -0.173542,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "finsbury-leisure-centre",
+  "name": "Finsbury Leisure Centre",
+  "postcode": "EC1V 3PU",
+  "lat": 51.5261266,
+  "lng": -0.0951542,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "forest-hill-pools",
+  "name": "Forest Hill Pools",
+  "postcode": "SE23 3HZ",
+  "lat": 51.436578,
+  "lng": -0.055175,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "gainsborough-playing-fields",
+  "name": "Gainsborough Playing Fields",
+  "postcode": "E15 2GW",
+  "lat": 51.547,
+  "lng": -0.0236,
+  "place_type": "Outdoor Courts",
+  "tennis": []
+ },
+ {
+  "slug": "glass-mill-leisure-centre",
+  "name": "Glass Mill Leisure Centre",
+  "postcode": "SE13 7FT",
+  "lat": 51.464365,
+  "lng": -0.013814,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "gunnersbury-park-sports-hub",
+  "name": "Gunnersbury Park Sports Hub",
+  "postcode": "W3 8LQ",
+  "lat": 51.500481,
+  "lng": -0.28953,
+  "place_type": "Leisure Centre",
+  "tennis": [
+   {
+    "category": "tennis",
+    "name": "Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "tennis-court-outdoor",
+    "name": "Tennis Court - Outdoor",
+    "courts": 8,
+    "locationNames": [
+     "Tennis Court 1, Tennis Courts, Gunnersbury Park Sports Hub",
+     "Tennis Court 2, Tennis Courts, Gunnersbury Park Sports Hub",
+     "Tennis Court 3, Tennis Courts, Gunnersbury Park Sports Hub",
+     "Tennis Court 4, Tennis Courts, Gunnersbury Park Sports Hub",
+     "Tennis Court 5, Tennis Courts, Gunnersbury Park Sports Hub",
+     "Tennis Court 6, Tennis Courts, Gunnersbury Park Sports Hub",
+     "Tennis Court 7, Tennis Courts, Gunnersbury Park Sports Hub",
+     "Tennis Court 8, Tennis Courts, Gunnersbury Park Sports Hub"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "hackney-marshes",
+  "name": "Hackney Marshes",
+  "postcode": "E9 5PF",
+  "lat": 51.5524,
+  "lng": -0.0228,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "hackney-parks",
+  "name": "Hackney Parks",
+  "postcode": "E2 8NH",
+  "lat": 51.5524,
+  "lng": -0.0228,
+  "place_type": "Open Space",
+  "tennis": [
+   {
+    "category": "tennis",
+    "name": "Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "tennis-court-outdoor",
+    "name": "Tennis Court - Outdoor",
+    "courts": 3,
+    "locationNames": [
+     "Haggerston MUGA Court 1, Hackney Parks",
+     "Haggerston MUGA Court 2, Hackney Parks",
+     "Haggerston MUGA Court 3, Hackney Parks"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "hammersmith-fitness-squash-centre",
+  "name": "Hammersmith Fitness and Squash Centre",
+  "postcode": "W6 8DW",
+  "lat": 51.4920561,
+  "lng": -0.2200859,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "hampton-sports-and-fitness-centre",
+  "name": "Hampton Sports and Fitness Centre",
+  "postcode": "TW12 3HB",
+  "lat": 51.432,
+  "lng": -0.3639,
+  "place_type": null,
+  "tennis": [
+   {
+    "category": "tennis",
+    "name": "Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "tennis-court-outdoor",
+    "name": "Tennis Court - Outdoor",
+    "courts": 3,
+    "locationNames": [
+     "MUGA Court 1, Hampton Sports and Fitness Centre",
+     "MUGA Court 2, Hampton Sports and Fitness Centre",
+     "MUGA Court 3, Hampton Sports and Fitness Centre"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "hendon-leisure-centre",
+  "name": "Hendon Leisure Centre",
+  "postcode": "NW2 1XQ",
+  "lat": 51.5739526,
+  "lng": -0.2155321,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "highbury-leisure-centre",
+  "name": "Highbury Leisure Centre",
+  "postcode": "N5 1RR",
+  "lat": 51.5477,
+  "lng": -0.103269,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "highgrove-leisure-centre",
+  "name": "Highgrove Pool and Fitness Centre",
+  "postcode": "HA4 8DZ",
+  "lat": 51.5798,
+  "lng": -0.409282,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "hillingdon-sports-leisure-centre",
+  "name": "Hillingdon Sports and Leisure Complex",
+  "postcode": "UB8 1ES",
+  "lat": 51.5518,
+  "lng": -0.46802,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "ironmonger-row-baths",
+  "name": "Ironmonger Row Baths",
+  "postcode": "EC1V 3AA",
+  "lat": 51.5266,
+  "lng": -0.094859,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "islington-tennis-centre",
+  "name": "Islington Tennis Centre and Gym",
+  "postcode": "N7 9PL",
+  "lat": 51.5462388,
+  "lng": -0.1211113,
+  "place_type": "Leisure Centre",
+  "tennis": [
+   {
+    "category": "tufnell-park-tennis",
+    "name": "Tufnell Park Tennis",
+    "courts": 2,
+    "locationNames": [
+     "Tufnell Park Court 1",
+     "Tufnell Park Court 2"
+    ]
+   },
+   {
+    "category": "tennis",
+    "name": "Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "tennis-drop-in",
+    "name": "Tennis Drop-In",
+    "courts": 5,
+    "locationNames": [
+     "Indoor Court 1, Islington Tennis Centre and Gym",
+     "Indoor Court 5, Islington Tennis Centre and Gym",
+     "Indoor Court 6, Islington Tennis Centre and Gym",
+     "Indoor Courts",
+     "Indoor Courts"
+    ]
+   },
+   {
+    "category": "tennis-court-outdoor",
+    "name": "Tennis Court - Outdoor",
+    "courts": 2,
+    "locationNames": [
+     "Outdoor Court 1, Islington Tennis Centre and Gym",
+     "Outdoor Court 2, Islington Tennis Centre and Gym"
+    ]
+   },
+   {
+    "category": "tennis-court-indoor",
+    "name": "Tennis Court - Indoor",
+    "courts": 6,
+    "locationNames": [
+     "Indoor Court 1, Islington Tennis Centre and Gym",
+     "Indoor Court 2, Islington Tennis Centre and Gym",
+     "Indoor Court 3, Islington Tennis Centre and Gym",
+     "Indoor Court 4, Islington Tennis Centre and Gym",
+     "Indoor Court 5, Islington Tennis Centre and Gym",
+     "Indoor Court 6, Islington Tennis Centre and Gym"
+    ]
+   },
+   {
+    "category": "tennis-social",
+    "name": "Social Tennis",
+    "courts": 1,
+    "locationNames": [
+     "Indoor Courts"
+    ]
+   },
+   {
+    "category": "rosemary-gardens-tennis",
+    "name": "Rosemary Gardens Tennis",
+    "courts": 2,
+    "locationNames": [
+     "Rosemary Gardens Court 1",
+     "Rosemary Gardens Court 2"
+    ]
+   },
+   {
+    "category": "highbury-tennis",
+    "name": "Highbury Fields Tennis",
+    "courts": 11,
+    "locationNames": [
+     "Highbury Fields Court 1",
+     "Highbury Fields Court 10",
+     "Highbury Fields Court 11",
+     "Highbury Fields Court 2",
+     "Highbury Fields Court 3",
+     "Highbury Fields Court 4",
+     "Highbury Fields Court 5",
+     "Highbury Fields Court 6",
+     "Highbury Fields Court 7",
+     "Highbury Fields Court 8",
+     "Highbury Fields Court 9"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "jubilee-hall-gym",
+  "name": "Jubilee Hall Gym",
+  "postcode": "WC2E 8BE",
+  "lat": 51.51196,
+  "lng": -0.1214,
+  "place_type": null,
+  "tennis": []
+ },
+ {
+  "slug": "kensington-leisure-centre",
+  "name": "Kensington Leisure Centre",
+  "postcode": "W10 6EX",
+  "lat": 51.5114309,
+  "lng": -0.2121396,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "kentish-town-sports-centre",
+  "name": "Kentish Town Sports Centre",
+  "postcode": "NW5 3DU",
+  "lat": 51.5475,
+  "lng": -0.144713,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "kings-cross-fitness",
+  "name": "King's Cross Fitness",
+  "postcode": "N1C 4EP",
+  "lat": 51.5373886,
+  "lng": -0.1248812,
+  "place_type": null,
+  "tennis": []
+ },
+ {
+  "slug": "leatherhead-leisure-centre",
+  "name": "Leatherhead Leisure Centre",
+  "postcode": "KT22 9BL",
+  "lat": 51.29019567250066,
+  "lng": -0.3335967448402364,
+  "place_type": "Leisure Centre",
+  "tennis": [
+   {
+    "category": "tennis",
+    "name": "Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "tennis-court-outdoor",
+    "name": "Tennis Court - Outdoor",
+    "courts": 1,
+    "locationNames": [
+     "MUGA 1, Leatherhead Leisure Centre"
+    ]
+   },
+   {
+    "category": "short-tennis",
+    "name": "Short Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "social-short-tennis",
+    "name": "Social Short Tennis",
+    "courts": 1,
+    "locationNames": [
+     "Sports Hall"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "lee-valley-athletics-centre",
+  "name": "Lee Valley Athletics Centre",
+  "postcode": "N9 0AR",
+  "lat": 51.63147,
+  "lng": -0.03726,
+  "place_type": "Gym",
+  "tennis": []
+ },
+ {
+  "slug": "lee-valley-hockey-and-tennis-centre",
+  "name": "Lee Valley Hockey and Tennis Centre",
+  "postcode": "E20 3AD",
+  "lat": 51.55325,
+  "lng": -0.01615,
+  "place_type": "Outdoor Courts",
+  "tennis": [
+   {
+    "category": "tennis",
+    "name": "Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "tennis-sessions",
+    "name": "Tennis Sessions",
+    "courts": 6,
+    "locationNames": [
+     "Indoor Court 1, Lee Valley Hockey and Tennis Centre",
+     "Indoor Court 3 & Indoor Court 4a, Lee Valley Hockey and Tennis Centre",
+     "Indoor Court 3, Lee Valley Hockey and Tennis Centre",
+     "Indoor Court 4a, Lee Valley Hockey and Tennis Centre",
+     "Outdoor Court 1 & Outdoor Court 2, Lee Valley Hockey and Tennis Centre",
+     "Outdoor Court 1, Lee Valley Hockey and Tennis Centre"
+    ]
+   },
+   {
+    "category": "tennis-drop-in",
+    "name": "Tennis Drop-In",
+    "courts": 2,
+    "locationNames": [
+     "Indoor Court 1 & Indoor Court 2, Lee Valley Hockey and Tennis Centre",
+     "Indoor Court 4a, Lee Valley Hockey and Tennis Centre"
+    ]
+   },
+   {
+    "category": "tennis-court-outdoor",
+    "name": "Tennis Court - Outdoor",
+    "courts": 6,
+    "locationNames": [
+     "Outdoor Court 1, Lee Valley Hockey and Tennis Centre",
+     "Outdoor Court 2, Lee Valley Hockey and Tennis Centre",
+     "Outdoor Court 3, Lee Valley Hockey and Tennis Centre",
+     "Outdoor Court 4, Lee Valley Hockey and Tennis Centre",
+     "Outdoor Court 5, Lee Valley Hockey and Tennis Centre",
+     "Outdoor Court 6, Lee Valley Hockey and Tennis Centre"
+    ]
+   },
+   {
+    "category": "tennis-court-indoor",
+    "name": "Tennis Court - Indoor",
+    "courts": 4,
+    "locationNames": [
+     "Indoor Court 1, Lee Valley Hockey and Tennis Centre",
+     "Indoor Court 2, Lee Valley Hockey and Tennis Centre",
+     "Indoor Court 3, Lee Valley Hockey and Tennis Centre",
+     "Indoor Court 4a, Lee Valley Hockey and Tennis Centre"
+    ]
+   },
+   {
+    "category": "tennis-social",
+    "name": "Social Tennis",
+    "courts": 3,
+    "locationNames": [
+     "Indoor Court 1 & Indoor Court 2, Lee Valley Hockey and Tennis Centre",
+     "Indoor Court 1, Indoor Court 2, & Indoor Court 3, Lee Valley Hockey and Tennis Centre",
+     "Outdoor Court 1, Outdoor Court 2, & Outdoor Court 3, Lee Valley Hockey and Tennis Centre"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "lee-valley-ice-centre",
+  "name": "Lee Valley Ice Centre",
+  "postcode": "E10 7QL",
+  "lat": 51.56365,
+  "lng": -0.04565,
+  "place_type": "Gym",
+  "tennis": []
+ },
+ {
+  "slug": "lee-valley-riding-centre",
+  "name": "Lee Valley Riding Centre",
+  "postcode": "E10 7QL",
+  "lat": 51.56653863779434,
+  "lng": -0.041383735517715285,
+  "place_type": "Field",
+  "tennis": []
+ },
+ {
+  "slug": "lee-valley-velopark",
+  "name": "Lee Valley VeloPark",
+  "postcode": "E20 3AB",
+  "lat": 51.55066,
+  "lng": -0.01546,
+  "place_type": "Gym",
+  "tennis": []
+ },
+ {
+  "slug": "lee-valley-white-water-centre",
+  "name": "Lee Valley White Water Centre",
+  "postcode": "EN91AB",
+  "lat": 51.68863,
+  "lng": -0.01671,
+  "place_type": "Open Space",
+  "tennis": []
+ },
+ {
+  "slug": "leyton-leisure-centre",
+  "name": "Leyton Leisure Centre",
+  "postcode": "E10",
+  "lat": 51.573046,
+  "lng": -0.0088,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "leytonstone-leisure-centre",
+  "name": "Leytonstone Leisure Centre",
+  "postcode": "E11 4LA",
+  "lat": 51.5604,
+  "lng": 0.003602,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "lillie-road-fitness-centre",
+  "name": "Lillie Road Fitness Centre",
+  "postcode": "SW6 7PD",
+  "lat": 51.483,
+  "lng": -0.215903,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "london-fields-lido",
+  "name": "London Fields Lido",
+  "postcode": "E8 3EU",
+  "lat": 51.5423,
+  "lng": -0.061496,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "mabley-green-park",
+  "name": "Mabley Green Park",
+  "postcode": "E9 5HW",
+  "lat": 51.5498,
+  "lng": -0.0293,
+  "place_type": "Open Space",
+  "tennis": []
+ },
+ {
+  "slug": "monks-hill-sports-centre",
+  "name": "Monks Hill Sport Centre",
+  "postcode": "CR2 8HD",
+  "lat": 51.351,
+  "lng": -0.0469,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "morden-leisure-centre",
+  "name": "Morden Leisure Centre",
+  "postcode": "SM4 5HE",
+  "lat": 51.3926,
+  "lng": -0.205693,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "new-addington-leisure-centre",
+  "name": "New Addington Leisure Centre",
+  "postcode": "CR0 0JB",
+  "lat": 51.340679,
+  "lng": -0.016029,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "new-barnet-leisure-centre",
+  "name": "New Barnet Leisure Centre",
+  "postcode": "EN4 9BS",
+  "lat": 51.6353,
+  "lng": -0.156755,
+  "place_type": "Leisure Centre",
+  "tennis": [
+   {
+    "category": "tennis",
+    "name": "Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "tennis-court-outdoor",
+    "name": "Tennis Court - Outdoor",
+    "courts": 1,
+    "locationNames": [
+     "Tennis Court 1 & Tennis Court 2, New Barnet Leisure Centre"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "newham-leisure-centre",
+  "name": "Newham Leisure Centre",
+  "postcode": "E13 8SD",
+  "lat": 51.5196997336241,
+  "lng": 0.037804863874695845,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "oasis-sports-centre",
+  "name": "Oasis Sport Centre",
+  "postcode": "WC2H 9AG",
+  "lat": 51.5157,
+  "lng": -0.125887,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "online-only",
+  "name": "Online only",
+  "postcode": "Online only",
+  "lat": 51.491,
+  "lng": 0.07724,
+  "place_type": null,
+  "tennis": []
+ },
+ {
+  "slug": "pancras-square-leisure-centre",
+  "name": "Pancras Square Leisure",
+  "postcode": "N1C 4AG",
+  "lat": 51.534,
+  "lng": -0.126772,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "peter-may-sports-centre",
+  "name": "Peter May Sports Centre",
+  "postcode": "E17 4HR",
+  "lat": 51.6008,
+  "lng": -0.009939,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "phoenix-fitness-centre-and-janet-adegoke-swimming-pool",
+  "name": "Phoenix Fitness Centre and Janet Adegoke Swimming Pool",
+  "postcode": "W12 7DB",
+  "lat": 51.5127,
+  "lng": -0.23535,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "platinum-jubilee-leisure-centre",
+  "name": "Platinum Jubilee Leisure Centre",
+  "postcode": "UB7 9NQ",
+  "lat": 51.50145,
+  "lng": -0.46798,
+  "place_type": null,
+  "tennis": []
+ },
+ {
+  "slug": "pools-on-the-park",
+  "name": "Pools on the Park",
+  "postcode": "TW9 2SF",
+  "lat": 51.46529,
+  "lng": -0.30573,
+  "place_type": null,
+  "tennis": []
+ },
+ {
+  "slug": "queensbridge-sports-community-centre",
+  "name": "Queensbridge Sport & Community Centre",
+  "postcode": "E8 3XW",
+  "lat": 51.542135,
+  "lng": -0.071475,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "queensmead-sports-centre",
+  "name": "Queensmead Sports Centre",
+  "postcode": "HA4 OJE",
+  "lat": 51.5573,
+  "lng": -0.390894,
+  "place_type": "Leisure Centre",
+  "tennis": [
+   {
+    "category": "tennis",
+    "name": "Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "tennis-court-outdoor",
+    "name": "Tennis Court - Outdoor",
+    "courts": 2,
+    "locationNames": [
+     "Tennis Court 3, Queensmead Sports Centre",
+     "Tennis Court 4, Queensmead Sports Centre"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "score-leisure-centre",
+  "name": "Score Leisure Centre",
+  "postcode": "E10 5JY",
+  "lat": 51.560151493996386,
+  "lng": -0.014002401249372453,
+  "place_type": null,
+  "tennis": []
+ },
+ {
+  "slug": "shene-sports-and-fitness-centre",
+  "name": "Shene Sports and Fitness Centre",
+  "postcode": "SW14 8AT",
+  "lat": 51.463,
+  "lng": -0.25607,
+  "place_type": null,
+  "tennis": []
+ },
+ {
+  "slug": "sobell-leisure-centre",
+  "name": "Sobell Leisure Centre",
+  "postcode": "N7 7NY",
+  "lat": 51.5591117,
+  "lng": -0.1118816,
+  "place_type": "Ice Rink",
+  "tennis": []
+ },
+ {
+  "slug": "south-norwood-leisure-centre",
+  "name": "South Norwood Leisure Centre",
+  "postcode": "SE25 4PT",
+  "lat": 51.393743,
+  "lng": -0.067592,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "southbury-leisure-centre",
+  "name": "Southbury Leisure Centre",
+  "postcode": "EN1 1YP",
+  "lat": 51.65198314593091,
+  "lng": -0.06213670707946795,
+  "place_type": "Leisure Centre",
+  "tennis": [
+   {
+    "category": "short-tennis",
+    "name": "Short Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "short-tennis-drop-in",
+    "name": "Short Tennis Drop-In",
+    "courts": 1,
+    "locationNames": [
+     "Sports Hall"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "southgate-leisure-centre",
+  "name": "Southgate Leisure Centre",
+  "postcode": "N14 6AD",
+  "lat": 51.63423216692005,
+  "lng": -0.12439160898,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "sutcliffe-park-athletics-track",
+  "name": "Sutcliffe Park Sports Centre",
+  "postcode": "SE9 5LW",
+  "lat": 51.453797,
+  "lng": 0.027926,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "sutton-sports-village",
+  "name": "Sutton Sports Village",
+  "postcode": "SM1 3HH",
+  "lat": 51.377972,
+  "lng": -0.195647,
+  "place_type": "Leisure Centre",
+  "tennis": [
+   {
+    "category": "tennis",
+    "name": "Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "tennis-court-dome",
+    "name": "Tennis Court - Dome",
+    "courts": 4,
+    "locationNames": [
+     "Dome Court 1, Sutton Sports Village",
+     "Dome Court 2, Sutton Sports Village",
+     "Dome Court 3, Sutton Sports Village",
+     "Dome Court 4, Sutton Sports Village"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "swiss-cottage-leisure-centre",
+  "name": "Swiss Cottage Leisure Centre",
+  "postcode": "NW3 3NF",
+  "lat": 51.5424,
+  "lng": -0.173416,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "tadworth-leisure-and-community-centre",
+  "name": "Tadworth Leisure and Community Centre",
+  "postcode": "KT21 5FB",
+  "lat": 51.301958,
+  "lng": -0.233446,
+  "place_type": "Leisure Centre",
+  "tennis": [
+   {
+    "category": "short-tennis",
+    "name": "Short Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "short-tennis-drop-in",
+    "name": "Short Tennis Drop-In",
+    "courts": 2,
+    "locationNames": [
+     "Court 3 & Court 4, Tadworth Leisure and Community Centre",
+     "Court 4, Tadworth Leisure and Community Centre"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "talacre-community-sports-centre",
+  "name": "Talacre Community Sports Centre",
+  "postcode": "NW5 3AF",
+  "lat": 51.547056,
+  "lng": -0.147121,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "teddington-pools-and-fitness-centre",
+  "name": "Teddington Pools and Fitness Centre",
+  "postcode": "TW11 8EZ",
+  "lat": 51.42834,
+  "lng": -0.33108,
+  "place_type": null,
+  "tennis": []
+ },
+ {
+  "slug": "teddington-sports-centre",
+  "name": "Teddington Sports Centre",
+  "postcode": "TW11 9PJ",
+  "lat": 51.424,
+  "lng": -0.3037,
+  "place_type": null,
+  "tennis": [
+   {
+    "category": "tennis",
+    "name": "Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "tennis-court-outdoor",
+    "name": "Tennis Court - Outdoor",
+    "courts": 2,
+    "locationNames": [
+     "MUGA Court 2, Teddington Sports Centre",
+     "MUGA Court 3, Teddington Sports Centre"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "thamesmere-leisure-centre",
+  "name": "Thamesmere Leisure Centre",
+  "postcode": "SE28 8RE",
+  "lat": 51.5078,
+  "lng": 0.109202,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "ladywell-arena",
+  "name": "The Alex Yee Ladywell Arena",
+  "postcode": "SE6 4QX",
+  "lat": 51.448,
+  "lng": -0.0222,
+  "place_type": "Arena",
+  "tennis": []
+ },
+ {
+  "slug": "eltham-centre",
+  "name": "The Eltham Centre",
+  "postcode": "SE91HA",
+  "lat": 51.4515,
+  "lng": 0.057367,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "greenwich-centre",
+  "name": "The Greenwich Centre",
+  "postcode": "SE10 9GB",
+  "lat": 51.484378,
+  "lng": 0.008104,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "the-plumstead-centre",
+  "name": "The Plumstead Centre",
+  "postcode": "SE18 1JL",
+  "lat": 51.486198,
+  "lng": 0.096341,
+  "place_type": "Leisure Centre",
+  "tennis": [
+   {
+    "category": "short-tennis",
+    "name": "Short Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "short-tennis-60min",
+    "name": "Short Tennis 60min",
+    "courts": 1,
+    "locationNames": [
+     "Sumner Room, The Plumstead Centre"
+    ]
+   },
+   {
+    "category": "short-tennis-40",
+    "name": "Short Tennis 40min",
+    "courts": 1,
+    "locationNames": [
+     "Sumner Room, The Plumstead Centre"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "thornton-heath-leisure-centre",
+  "name": "Thornton Heath Leisure Centre",
+  "postcode": "CR7 8LF",
+  "lat": 51.399032,
+  "lng": -0.096946,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "vauxhall-leisure-centre",
+  "name": "Vauxhall Leisure Centre",
+  "postcode": "SW8 1DY",
+  "lat": 51.485494,
+  "lng": -0.12228,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "waddon-leisure-centre",
+  "name": "Waddon Leisure Centre",
+  "postcode": "CR0 4RG",
+  "lat": 51.364185,
+  "lng": -0.117674,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "walker-activity-dome",
+  "name": "Walker Activity Dome",
+  "postcode": "NE6 3BR",
+  "lat": 51.5193,
+  "lng": 0.0461,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "waltham-forest-feel-good-centre",
+  "name": "Waltham Forest Feel Good Centre",
+  "postcode": "E17 5AA",
+  "lat": 51.5955114,
+  "lng": -0.0137085,
+  "place_type": "Leisure Centre",
+  "tennis": [
+   {
+    "category": "tennis",
+    "name": "Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "tennis-drop-in",
+    "name": "Tennis Drop-In",
+    "courts": 1,
+    "locationNames": [
+     "Adult Tennis"
+    ]
+   },
+   {
+    "category": "tennis-court-outdoor",
+    "name": "Tennis Court - Outdoor",
+    "courts": 1,
+    "locationNames": [
+     "Multi use pitch , Waltham Forest Feel Good Centre"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "walthamstow-leisure-centre",
+  "name": "Walthamstow Leisure Centre",
+  "postcode": "E178RN",
+  "lat": 51.5758,
+  "lng": -0.02884,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "wavelengths-leisure-centre",
+  "name": "Wavelengths Leisure Centre",
+  "postcode": "SE8 4RJ",
+  "lat": 51.477728,
+  "lng": -0.023649,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "wembley-leisure-centre",
+  "name": "Wembley Leisure Centre",
+  "postcode": "HA9 0EF",
+  "lat": 51.560393,
+  "lng": -0.283061,
+  "place_type": null,
+  "tennis": []
+ },
+ {
+  "slug": "west-reservoir-centre",
+  "name": "West Reservoir Centre",
+  "postcode": "N4 2HA",
+  "lat": 51.5646709,
+  "lng": -0.0925337,
+  "place_type": "Open Space",
+  "tennis": []
+ },
+ {
+  "slug": "westminster-boating-base",
+  "name": "Westminster Boating Base",
+  "postcode": "SW1V 3JY",
+  "lat": 51.48539668,
+  "lng": -0.134781829,
+  "place_type": "Open Space",
+  "tennis": []
+ },
+ {
+  "slug": "whitton-sports-and-fitness-centre",
+  "name": "Whitton Sports and Fitness Centre",
+  "postcode": "TW2 6JW",
+  "lat": 51.446,
+  "lng": -0.354,
+  "place_type": null,
+  "tennis": [
+   {
+    "category": "tennis",
+    "name": "Tennis",
+    "courts": 0,
+    "locationNames": []
+   },
+   {
+    "category": "tennis-court-outdoor",
+    "name": "Tennis Court - Outdoor",
+    "courts": 3,
+    "locationNames": [
+     "MUGA Court 1, Whitton Sports and Fitness Centre",
+     "MUGA Court 2, Whitton Sports and Fitness Centre",
+     "MUGA Court 3, Whitton Sports and Fitness Centre"
+    ]
+   }
+  ]
+ },
+ {
+  "slug": "wimbledon-leisure-centre",
+  "name": "Wimbledon Leisure Centre & Spa",
+  "postcode": "SW191EW",
+  "lat": 51.4201,
+  "lng": -0.192422,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ },
+ {
+  "slug": "woolwich-waves-leisure-centre",
+  "name": "Woolwich Waves",
+  "postcode": "SE18 6ES",
+  "lat": 51.489927,
+  "lng": 0.068474,
+  "place_type": "Leisure Centre",
+  "tennis": []
+ }
+]

@@ -27,4 +27,10 @@ export interface Court {
   readonly venue: BetterVenue | ClubSparkVenue;
   /** The last date checked is today + daysAhead (S12 D5). */
   readonly daysAhead: number;
+  /** WGS84, 5 decimal places. Used only to sort courts by distance in the finder (S17 D2). */
+  readonly location: { readonly lat: number; readonly lng: number };
+  /** London borough, e.g. "Islington". */
+  readonly area: string;
+  /** Courts at the court's venue. Informational only: never drives matching or polling (S17 R1.4). */
+  readonly courtCount: number;
 }

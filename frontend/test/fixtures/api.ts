@@ -18,18 +18,30 @@ export const COURTS_RESPONSE: CourtsResponse = {
       name: "Highbury Fields Tennis",
       providerName: "Better",
       bookingUrlTemplate: `${BETTER_LOCATION}/highbury-tennis/{date}/by-time`,
+      lat: 51.5512,
+      lng: -0.099,
+      area: "Islington",
+      courtCount: 11,
     },
     {
       id: "tennis-court-outdoor",
       name: "Islington Outdoor Tennis",
       providerName: "Better",
       bookingUrlTemplate: `${BETTER_LOCATION}/tennis-court-outdoor/{date}/by-time`,
+      lat: 51.54568,
+      lng: -0.12249,
+      area: "Islington",
+      courtCount: 2,
     },
     {
       id: "tufnell-park-tennis",
       name: "Tufnell Park Tennis",
       providerName: "Better",
       bookingUrlTemplate: `${BETTER_LOCATION}/tufnell-park-tennis/{date}/by-time`,
+      lat: 51.55849,
+      lng: -0.13291,
+      area: "Islington",
+      courtCount: 2,
     },
   ],
   limits: { maxCourts: 10, maxSubscriptionRows: 50 },
@@ -42,6 +54,10 @@ export const CLUBSPARK_COURT: CourtView = {
   providerName: "ClubSpark",
   bookingUrlTemplate:
     "https://www.lta.org.uk/play/book-a-tennis-court/courts/brockwell-park_03a2d315-2b9a-411d-8891-1bfde4cb4cf3/",
+  lat: 51.45094,
+  lng: -0.10859,
+  area: "Lambeth",
+  courtCount: 6,
 };
 
 /** COURTS_RESPONSE with CLUBSPARK_COURT after the Better courts, where S12 put the ClubSpark courts. */

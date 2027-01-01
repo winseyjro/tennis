@@ -17,7 +17,7 @@ export function AppShell({ header, navigation, children }: AppShellProps) {
     <div className="flex min-h-dvh flex-col">
       <SkipLink targetId="main" />
       {header !== undefined && (
-        <header className="border-b border-line bg-surface pt-safe">
+        <header className="sticky top-0 z-40 border-b border-line bg-surface pt-safe">
           <div className="mx-auto flex min-h-14 w-full max-w-content items-center px-4 sm:px-6 lg:px-8">{header}</div>
         </header>
       )}

@@ -12,6 +12,9 @@ function court(id: string, displayName: string): Court {
     displayName,
     venue: { system: "better", venueSlug: "some-centre", activitySlug: id },
     daysAhead: 6,
+    location: { lat: 51.5, lng: -0.1 },
+    area: "Islington",
+    courtCount: 1,
   };
 }
 
@@ -34,7 +37,7 @@ describe("R2.1 ListCourts returns every catalogue court in catalogue order", () 
     expect(result.courts[2]).toBe(MIDDLE);
   });
 
-  it("returns the production catalogue's three courts in COURTS order", async () => {
+  it("returns the production catalogue's ten courts in COURTS order", async () => {
     const production: PreferencePolicy = policy(COURTS, MAX_COURTS, MAX_SUBSCRIPTION_ROWS);
 
     const result: CourtList = await new ListCourts(production).execute();
@@ -43,6 +46,13 @@ describe("R2.1 ListCourts returns every catalogue court in catalogue order", () 
       "highbury-tennis",
       "tennis-court-outdoor",
       "tufnell-park-tennis",
+      "islington-indoor-tennis",
+      "lee-valley-indoor-tennis",
+      "rosemary-gardens-tennis",
+      "gunnersbury-park-tennis",
+      "lee-valley-outdoor-tennis",
+      "whitton-tennis",
+      "haggerston-tennis",
       // The five ClubSpark courts are withheld from COURTS (Cloudflare challenges AWS IPs).
       // "brockwell-park-tennis",
       // "clapham-common-tennis",

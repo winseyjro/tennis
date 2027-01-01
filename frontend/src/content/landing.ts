@@ -84,6 +84,55 @@ const COURTS: readonly LandingCourt[] = [
     source: "https://www.better.org.uk/leisure-centre/london/islington/islington-parks/3041-islington-parks",
     checked: CHECKED,
   },
+  {
+    id: "islington-indoor-tennis",
+    name: "Islington Indoor Tennis",
+    area: "Islington Tennis Centre, Market Road",
+    source: ".kiro/specs/17-court-finder/design.md",
+    checked: CHECKED,
+  },
+  {
+    id: "lee-valley-indoor-tennis",
+    name: "Lee Valley Indoor Tennis",
+    area: "Lee Valley Hockey and Tennis Centre, Waltham Forest",
+    source: ".kiro/specs/17-court-finder/design.md",
+    checked: CHECKED,
+  },
+  {
+    id: "rosemary-gardens-tennis",
+    name: "Rosemary Gardens Tennis",
+    area: "Rosemary Gardens, Islington",
+    source: ".kiro/specs/17-court-finder/design.md",
+    checked: CHECKED,
+  },
+  {
+    id: "gunnersbury-park-tennis",
+    name: "Gunnersbury Park Tennis",
+    area: "Gunnersbury Park Sports Hub, Hounslow",
+    source: ".kiro/specs/17-court-finder/design.md",
+    checked: CHECKED,
+  },
+  {
+    id: "lee-valley-outdoor-tennis",
+    name: "Lee Valley Outdoor Tennis",
+    area: "Lee Valley Hockey and Tennis Centre, Waltham Forest",
+    source: ".kiro/specs/17-court-finder/design.md",
+    checked: CHECKED,
+  },
+  {
+    id: "whitton-tennis",
+    name: "Whitton Tennis",
+    area: "Whitton Sports and Fitness Centre, Richmond upon Thames",
+    source: ".kiro/specs/17-court-finder/design.md",
+    checked: CHECKED,
+  },
+  {
+    id: "haggerston-tennis",
+    name: "Haggerston Tennis",
+    area: "Haggerston, Hackney",
+    source: ".kiro/specs/17-court-finder/design.md",
+    checked: CHECKED,
+  },
   // The five ClubSpark courts are withheld; see the "Withheld" note in backend/src/domain/courts/courts.ts.
 ];
 

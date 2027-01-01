@@ -98,7 +98,7 @@ describe("Property 1: Entries that can't be booked yet change nothing (R1.1, R1.
         items,
         async (courtId: string, venueSlug: string, activitySlug: string, date: string, mixed: Item[]) => {
           const venue: BetterVenue = { system: "better", venueSlug, activitySlug };
-          const court: Court = { id: CourtId.of(courtId), displayName: "Generated court", venue, daysAhead: 6 };
+          const court: Court = { id: CourtId.of(courtId), displayName: "Generated court", venue, daysAhead: 6, location: { lat: 51.5, lng: -0.1 }, area: "Islington", courtCount: 1 };
           const londonDate: LondonDate = LondonDate.parse(date);
           const base: Item[] = [];
           for (const item of mixed) {

@@ -1,0 +1,302 @@
+rank,provider,identifier,name,postcode,borough,courts_reported,cum_courts,cum_pct_of_bookable,osm_public_courts_matched,in_catalogue,venue_type,geocode,lta_slug,lta_guid,lat,lng
+1,ClubSpark,WimbledonPark,Wimbledon Park,SW19 7HR,Merton,21,21,1.9,22,yes,public/venue,postcode,wimbledon-park,b1a2dc34-d3b5-4b01-930e-bbd9c40b2464,51.43519,-0.20147
+2,ClubSpark,TheSundridgeParkClub,The Sundridge Park Club,BR1 3NA,Bromley,17,38,3.5,17,,club (members likely),postcode,the-sundridge-park-club,35e5f2fc-b1c5-46c2-bc4f-3642eb6694ba,51.41593,0.02301
+3,ClubSpark,BarnElmsSportsCentre,Barn Elms Sports Centre,,Richmond upon Thames,16,54,4.9,0,,public/venue,outcode,barn-elms-sports-centre,cc6b5b7d-1fc8-41df-b558-30b43b8f2a32,51.4763,-0.24326
+4,ClubSpark,BatterseaParkTennisCourts,Battersea Park Tennis Courts,SW11 4NJ,Wandsworth,16,70,6.4,0,,public/venue,postcode,battersea-park-tennis-courts,b2eed0a9-2cf4-4d9d-95b8-46248117c9ba,51.4807,-0.16406
+5,ClubSpark,RaphaelPark,Raphael Park,RM2 5EB,Havering,12,82,7.5,2,,public/venue,postcode,raphael-park,e69a49a8-a446-46e1-af4c-616e4769f246,51.58451,0.19236
+6,ClubSpark,WestHamPark,West Ham Park,E7 9PU,Newham,12,94,8.6,12,,public/venue,postcode,west-ham-park,5f9758ed-db3c-4f5f-9e25-bcb5335e273f,51.53844,0.02218
+7,ClubSpark,GladstoneParkTennis,Gladstone Park,NW2 6HY,Brent,11,105,9.6,8,,public/venue,postcode,gladstone-park,bee84977-a311-452a-b8b9-1d5efe2cc9a1,51.56037,-0.2386
+8,Better,islington-tennis-centre:Highbury Fields,Islington Tennis Centre / Highbury Fields,,Islington,11,116,10.6,11,yes,public/venue,approx-anchor,,,51.5475,-0.099
+9,ClubSpark,FinsburyPark,Finsbury Park,,"Hackney,Haringey,Islington",10,126,11.5,8,yes,public/venue,outcode,finsbury-park,422ffc17-2283-483d-8ec3-65f7fda31a05,51.57013,-0.10366
+10,Better,lee-valley-hockey-and-tennis-centre,Lee Valley Hockey and Tennis Centre,E20 3AD,,10,136,12.4,6,,public/venue,coords,,,51.55325,-0.01615
+11,ClubSpark,LinksideLawnTennisClub,Linkside Lawn Tennis Club,E11 2LW,Redbridge,10,146,13.3,3,,club (members likely),postcode,linkside-lawn-tennis-club,d2800b78-9eb6-4dac-b52d-f60690f25c31,51.57147,0.0349
+12,ClubSpark,ParliamentHillFieldsTennisCourts,Parliament Hill Fields Tennis Courts,NW5 1QR,Camden,10,156,14.2,0,,public/venue,postcode,parliament-hill-fields-tennis-courts,64c6acf4-0ecd-476b-b548-899d9963386c,51.5593,-0.14975
+13,ClubSpark,CavendishPark2,Cavendish Park,HA4 9PG,Hillingdon,9,165,15.0,1,,public/venue,postcode,cavendish-park,8856251a-dccf-4d91-9f22-42f588847c8d,51.57302,-0.39495
+14,ClubSpark,ChingfordSchoolofTennisClub,Chingford School of Tennis Club,E4 9JG,Waltham Forest,9,174,15.8,2,,club (members likely),postcode,chingford-school-of-tennis-club,47f8e07a-1c99-454d-8ee1-fe1400bcfda3,51.6095,-0.00461
+15,ClubSpark,ClissoldParkHackney,Clissold Park,N16 0BF,Hackney,9,183,16.7,10,,public/venue,postcode,clissold-park,24e84e6c-f529-4cd1-8793-cb0cc106e6e7,51.56398,-0.08678
+16,ClubSpark,ClaphamCommon,Clapham Common,SW4 9AN,Wandsworth,8,191,17.4,8,yes,public/venue,postcode,clapham-common,2fb20762-62d1-4fc7-961c-f4404d4d1ae8,51.45452,-0.15275
+17,ClubSpark,CranstonParkLawnTennisSocialClub,Cranston Park Lawn Tennis & Social Club,RM14 3XR,Havering,8,199,18.1,0,,club (members likely),postcode,cranston-park-lawn-tennis--social-club,0336fe0b-42ab-4919-9539-babd684db33d,51.5488,0.25023
+18,ClubSpark,GeorgiansClub,Georgians Tennis Club,N8 8JJ,Haringey,8,207,18.9,0,,club (members likely),postcode,georgians-tennis-club,45847ed1-efe3-4510-9095-ace7ab4b43c4,51.58511,-0.13281
+19,Better,gunnersbury-park-sports-hub,Gunnersbury Park Sports Hub,W3 8LQ,,8,215,19.6,8,,public/venue,coords,,,51.50048,-0.28953
+20,Better,islington-tennis-centre,Islington Tennis Centre and Gym,N7 9PL,,8,223,20.3,2,yes,public/venue,coords,,,51.54624,-0.12111
+21,ClubSpark,LamptonPark,Lampton Park,TW3 4DN,Hounslow,8,231,21.0,8,,public/venue,postcode,lampton-park,2d9f0ff1-0e9f-4a15-8a2a-db6f8ca0ad55,51.47472,-0.36829
+22,ClubSpark,ridgeway-park,Ridgeway Park,E4 6XU,Waltham Forest,8,239,21.8,3,,public/venue,postcode,ridgeway-park,d1da98f3-0807-4c03-a6d6-c8125732f651,51.6252,-0.01221
+23,ClubSpark,ValentinesPark,Valentines Park,IG1 4UA,Redbridge,8,247,22.5,0,,public/venue,postcode,valentines-park,c57be7f7-05c4-4df6-bcf8-cb7c58596f23,51.56612,0.06603
+24,ClubSpark,AldersbrookLawnTennisClub,Aldersbrook Lawn Tennis Club,E11 3RH,Redbridge,7,254,23.1,0,,club (members likely),postcode,aldersbrook-lawn-tennis-club,b484b983-e200-40eb-8de4-096ea6c7e28c,51.5653,0.02373
+25,ClubSpark,BruceCastlePark,Bruce Castle,N17 8NS,Haringey,7,261,23.8,5,,public/venue,postcode,bruce-castle,de9afc73-49e9-49a0-94fa-3773a657702f,51.59885,-0.07168
+26,ClubSpark,BurgessParkSouthwark,Burgess Park,SE5 7LA,Southwark,7,268,24.4,8,,public/venue,postcode,burgess-park,12e87a80-3f5f-4985-9e81-eb064ba8f71b,51.48152,-0.09234
+27,ClubSpark,CarlisleParkRichmond,Carlisle Park,TW12 2LY,Richmond upon Thames,7,275,25.0,7,,public/venue,postcode,carlisle-park,f7ee25a8-a82f-4dea-8a8d-5a387e93c537,51.42213,-0.36962
+28,ClubSpark,CarshaltonLTC,Carshalton LTC,SM5 3LW,Sutton,7,282,25.7,0,,club (members likely),postcode,carshalton-ltc,41b3d686-1d3b-479d-b644-e8645c84d6a5,51.35509,-0.17057
+29,ClubSpark,CrescentLawnTennisClub,Crescent Lawn Tennis Club,DA14 6RA,Bexley,7,289,26.3,4,,club (members likely),postcode,crescent-lawn-tennis-club,f57d12bf-66b2-44ed-9d0d-574bdbe16e90,51.4256,0.09165
+30,ClubSpark,ElthorneTennis,Elthorne Tennis,W7 2AD,Ealing,7,296,27.0,6,,public/venue,postcode,elthorne-tennis,6cfc63b8-6857-42bb-862a-c88f1d5cb14c,51.50048,-0.32931
+31,ClubSpark,JosephHoodRecGround,Joseph Hood Recreation Ground,SM4 4AR,Merton,7,303,27.6,7,,public/venue,postcode,joseph-hood-recreation-ground,4b8c9006-3628-434d-93b3-970e2ed1e7fb,51.40317,-0.21065
+32,ClubSpark,OakwoodTennisClub,Oakwood Tennis Club,DA1 4DN,Bexley,7,310,28.2,0,,club (members likely),postcode,oakwood-tennis-club,0c1a037e-c4c5-4043-9a30-c792647e3262,51.45453,0.17041
+33,ClubSpark,OldWilsoniansLawnTennisClub,Old Wilsonians Lawn Tennis Club,BR2 7HN,Bromley,7,317,28.9,3,,club (members likely),postcode,old-wilsonians-lawn-tennis-club,8e18c84a-269d-40c8-a3b9-2d6e68580b6e,51.37743,0.00073
+34,ClubSpark,RavenscourtPark,Ravenscourt Park,,"Hammersmith and Fulham,Hounslow",7,324,29.5,0,,public/venue,outcode,ravenscourt-park,13496b8a-fc3f-4d46-b396-1bc11dc105c3,51.49256,-0.22843
+35,ClubSpark,RaynesParkResidentsLTC,Raynes Park Residents' LTC,SW20 9AN,Merton,7,331,30.1,8,,club (members likely),postcode,raynes-park-residents-ltc,e082f320-1b0a-4732-8d18-1a48a1c81aba,51.40192,-0.23124
+36,ClubSpark,SouthParkFulham,South Park,SW6 3EB,Hammersmith and Fulham,7,338,30.8,7,,public/venue,postcode,south-park,822b605f-d246-4ce8-90b0-2f22ca6c473d,51.46814,-0.19544
+37,ClubSpark,BEST,BEST,SW13 9SA,Richmond upon Thames,6,344,31.3,22,,public/venue,postcode,best,eac4a7d5-8e42-4777-afb4-7b7dda0b289a,51.4755,-0.23251
+38,ClubSpark,BarkingPark,Barking Park,IG11 8SS,Barking and Dagenham,6,350,31.9,6,,public/venue,postcode,barking-park,f5ecb843-7ecb-4a64-8aef-65a2eab98446,51.54351,0.08881
+39,ClubSpark,BrockwellPark,Brockwell Park,SE24 9BJ,Lambeth,6,356,32.4,0,yes,public/venue,postcode,brockwell-park,03a2d315-2b9a-411d-8891-1bfde4cb4cf3,51.44639,-0.10605
+40,ClubSpark,BroomfieldPark,Broomfield Park,N13 4HR,Enfield,6,362,33.0,2,,public/venue,postcode,broomfield-park,79acde1b-44d5-40cc-899d-f0438eec63fb,51.61695,-0.11977
+41,Better,charlton-lido,Charlton Lido and Lifestyle Club,SE18 4LX,,6,368,33.5,8,,public/venue,coords,,,51.4751,0.03897
+42,ClubSpark,ClayhallPark,Clayhall Park,IG5 0EB,Redbridge,6,374,34.1,7,,public/venue,postcode,clayhall-park,b37283ab-c091-4b8c-bcf8-9a488bddfecb,51.58306,0.06021
+43,ClubSpark,CottenhamPark,Cottenham Park,SW20 0DJ,Merton,6,380,34.6,6,,public/venue,postcode,cottenham-park,e428e707-251b-430e-b969-dca7998a2ab5,51.41468,-0.23619
+44,ClubSpark,cuddington-recreation-ground,Cuddington Recreation Ground,KT4 8UJ,Sutton,6,386,35.2,0,,public/venue,postcode,cuddington-recreation-ground,c3a7acd9-b3fc-421c-a880-5af3b8994deb,51.37349,-0.24145
+45,ClubSpark,DansonParkTennis,Danson Park,DA6 8HL,Bexley,6,392,35.7,0,,public/venue,postcode,danson-park,2aa93779-9864-475b-b5ac-1feee12e52fc,51.45577,0.12261
+46,ClubSpark,EnfieldChaseLTC,Enfield Chase LTC,EN1 2LH,Enfield,6,398,36.2,0,,club (members likely),postcode,enfield-chase-ltc,b2471792-c621-4774-8ceb-665fba8a9fd5,51.64304,-0.07783
+47,ClubSpark,HeadstoneManorRec,Headstone Manor Park,HA2 6PZ,Harrow,6,404,36.8,6,,public/venue,postcode,headstone-manor-park,5cd980e7-8959-40f8-98e9-07ddba2bb59a,51.59386,-0.35066
+48,ClubSpark,HendonPark,Hendon Park,NW4 2TL,Barnet,6,410,37.3,6,,public/venue,postcode,hendon-park,d73068d6-2ebb-494d-9635-86d2e411787b,51.58372,-0.22214
+49,ClubSpark,OakwoodPark2,Oakwood Park,N14 6QA,Enfield,6,416,37.9,0,,public/venue,postcode,oakwood-park,02a5433e-fff2-44da-a723-773b46dade66,51.63922,-0.11924
+50,ClubSpark,OldCourthouseRecGround,Old Courthouse Rec Ground,EN5 2LL,Barnet,6,422,38.4,6,,public/venue,postcode,old-courthouse-rec-ground,1c5be8cd-465e-4515-a4f2-9b907e5b8d8d,51.64608,-0.20442
+51,ClubSpark,PavilionTennis,Pavilion Tennis,N22 7XL,Haringey,6,428,39.0,10,,public/venue,postcode,pavilion-tennis,fb39009a-6a72-4a4e-af0e-d59e9b4e0bc8,51.60051,-0.13395
+52,ClubSpark,PrestonPark,Preston Park,HA9 8RN,Brent,6,434,39.5,4,,public/venue,postcode,preston-park,72920b7f-37b3-44b5-a5a7-dee019349183,51.57189,-0.30103
+53,ClubSpark,QueensParkTennisCourts,Queen's Park Tennis Courts,NW6 6SG,Brent,6,440,40.1,6,,public/venue,postcode,queens-park-tennis-courts,62a33f54-1bff-49ac-9e26-67154ef07728,51.53489,-0.20837
+54,ClubSpark,RosedalePark,Rosedale Park,UB4 8HP,Hillingdon,6,446,40.6,6,,public/venue,postcode,rosedale-park,b708aa95-357c-4ec8-89d0-f21ae75d7937,51.52351,-0.42673
+55,ClubSpark,RussellPark,Russell Park,DA7 5AR,Bexley,6,452,41.2,1,,public/venue,postcode,russell-park,e926e49f-8254-4fb0-a2ca-16e1090d3cb0,51.46255,0.15196
+56,ClubSpark,ShootersHillLTC,Shooters Hill LTC LTD,SE18 3DA,Greenwich,6,458,41.7,6,,club (members likely),postcode,shooters-hill-ltc-ltd,15e7e51e-20c7-4290-96df-0be2466d8f58,51.47223,0.07368
+57,ClubSpark,stratford-park,Stratford Park,E15 4PT,Newham,6,464,42.3,6,,public/venue,postcode,stratford-park,70a9cd6f-d941-4df7-8608-4ef0fd65f297,51.53749,0.00575
+58,ClubSpark,ThamesideTennis,Thameside Tennis Club (CSLTC),SW13 9JT,Richmond upon Thames,6,470,42.8,0,,club (members likely),postcode,thameside-tennis-club-csltc,55cabe56-7667-4929-953e-b66cee1ba95b,51.4877,-0.23742
+59,ClubSpark,AlpertonSportsGround,Alperton Sports Ground,HA0 1JH,Brent,5,475,43.3,1,,club (members likely),postcode,alperton-sports-ground,31191813-1a9d-43da-a31e-254b1faae720,51.53473,-0.30438
+60,ClubSpark,BlackheathWanderers,Blackheath Wanderers LTC,SE12 8UF,Greenwich,5,480,43.7,0,,club (members likely),postcode,blackheath-wanderers-ltc,03ec66f9-dbd9-4408-9c1d-0cd771123c37,51.45574,0.0194
+61,ClubSpark,BramptonLawnTennisClub,Brampton Lawn Tennis Club,NW4 3SJ,Barnet,5,485,44.2,0,,club (members likely),postcode,brampton-lawn-tennis-club,78e210e2-95b5-431b-9952-1c59a6d1b624,51.58597,-0.22787
+62,ClubSpark,BrookGreenTennis,Brook Green Tennis,W6 7BD,Hammersmith and Fulham,5,490,44.6,0,,public/venue,postcode,brook-green-tennis,f1cd4dcf-dae1-430f-bc5c-4c26aa8759a3,51.49706,-0.22119
+63,ClubSpark,hylands-park,Hylands Park,RM11 1BP,Havering,5,495,45.1,6,,public/venue,postcode,hylands-park,bb4119e3-e818-4f30-b556-45a18d7dc7cf,51.57135,0.19796
+64,ClubSpark,KenningtonPark,Kennington Park,SE11 4BE,Lambeth,5,500,45.5,6,,public/venue,postcode,kennington-park,38f9b2bb-b840-45a9-9c6e-dc685f04ed25,51.48252,-0.10763
+65,ClubSpark,LadywellFields,Ladywell Fields,SE13 7HP,Lewisham,5,505,46.0,5,,public/venue,postcode,ladywell-fields,f285b458-743a-492f-8e28-90018ece24f0,51.45117,-0.02052
+66,ClubSpark,MayfieldTennis,Mayfield Tennis Club,N13 5DR,Enfield,5,510,46.4,0,,club (members likely),postcode,mayfield-tennis-club,3e06ee18-acb8-4208-83c5-94b01ac8ff53,51.61733,-0.09384
+67,ClubSpark,NorthActonPlayingFieldsTennisClub,North Acton Playing Fields,W3 0JF,Ealing,5,515,46.9,0,,public/venue,postcode,north-acton-playing-fields,1352d12e-b343-4677-855f-fbe5e1b6a76e,51.5195,-0.26892
+68,ClubSpark,NorthwayGardens,Northway Gardens,NW11 6RJ,Barnet,5,520,47.4,9,,public/venue,postcode,northway-gardens,97f9842e-bfb7-4ae9-a2be-bbb7e30d002e,51.5851,-0.18714
+69,ClubSpark,NorthwoodRecGround,Northwood Rec Ground,HA6 1HR,Hillingdon,5,525,47.8,2,,public/venue,postcode,northwood-rec-ground,55c60439-2d1d-46d3-8bfe-b37d1132b2ec,51.60296,-0.41853
+70,ClubSpark,OldDeerPark,Old Deer Park,TW9 2SF,Richmond upon Thames,5,530,48.3,5,,public/venue,postcode,old-deer-park,75260fcc-0395-446b-aa53-ab4a07c617c2,51.46617,-0.30374
+71,ClubSpark,RoehamptonPlayingFields,Roehampton Playing Fields,SW15 5BP,Wandsworth,5,535,48.7,5,,public/venue,postcode,roehampton-playing-fields,9711167b-7a63-44e1-86ba-103d09816cfe,51.454,-0.23657
+72,ClubSpark,TamworthRecreationGround,Tamworth Recreation Ground,CR4 3LB,Merton,5,540,49.2,5,,public/venue,postcode,tamworth-recreation-ground,e77a98ca-3386-4c90-a18c-d0748a40d291,51.41436,-0.16262
+73,ClubSpark,TrumbleGardens,Trumble Gardens,CR7 7JH,Croydon,5,545,49.6,5,,public/venue,postcode,trumble-gardens,9d042a1e-f25f-4def-8c5a-fa2bdd093931,51.39729,-0.10353
+74,ClubSpark,VictoriaPark11,Victoria Park (Finchley),N3 2NE,Barnet,5,550,50.1,5,,public/venue,postcode,victoria-park-finchley,bc17eec6-b77c-4481-a367-4bee95ce7f05,51.60549,-0.18468
+75,ClubSpark,WoodcockPark,Woodcock Park,HA3 0RD,Brent,5,555,50.5,1,,public/venue,postcode,woodcock-park,a3503bd6-be42-478a-bf7c-ab36ed2d4167,51.58135,-0.29958
+76,ClubSpark,abbotts-park,Abbotts Park,E10 6HT,Waltham Forest,4,559,50.9,4,,public/venue,postcode,abbotts-park,7f4e4db2-9ea6-4ecd-aa4e-8dac3d6b0d83,51.57189,-0.00693
+77,ClubSpark,AddiscombeRecGround,Addiscombe Rec Ground,CR0 7HR,Croydon,4,563,51.3,3,,public/venue,postcode,addiscombe-rec-ground,cfe268bc-ed42-48d2-9410-3ac031af8e6f,51.37769,-0.06924
+78,ClubSpark,AlexandraRecGround,Alexandra Rec Ground,KT5 9BE,Kingston upon Thames,4,567,51.6,4,,public/venue,postcode,alexandra-rec-ground,245404be-312c-443e-9fde-57811f6f66b6,51.38631,-0.29055
+79,ClubSpark,altash-gardens,Altash Gardens,SE9 3AL,Greenwich,4,571,52.0,7,,public/venue,postcode,altash-gardens,29ee9414-57e4-46d4-b573-a9cd6a986fe9,51.43561,0.06075
+80,ClubSpark,ArnosPark,Arnos Park,,"Barnet,Enfield,Haringey",4,575,52.4,0,,public/venue,outcode,arnos-park,9edf38d1-743b-4415-b297-4ef9676cfff2,51.61374,-0.139
+81,ClubSpark,beddington-park,Beddington Park,SM6 7NN,Sutton,4,579,52.7,4,,public/venue,postcode,beddington-park,f7c4efc2-b2cc-4b98-b734-217b2320a7f7,51.37318,-0.13988
+82,ClubSpark,BelairPark,Belair Park,SE21 7EX,Southwark,4,583,53.1,0,,public/venue,postcode,belair-park,e014e2b3-7f87-4fe0-9261-4a2b5ba0fa49,51.44313,-0.07098
+83,ClubSpark,BexleyheathTennisClub,Bexleyheath Tennis Club,DA16 1SY,Bexley,4,587,53.5,1,,club (members likely),postcode,bexleyheath-tennis-club,c57c37d4-1741-4e97-bf76-4690e2698255,51.46044,0.11601
+84,ClubSpark,CambridgeGardens,Cambridge Gardens,TW1 2TA,Richmond upon Thames,4,591,53.8,4,,public/venue,postcode,cambridge-gardens,2216a5a2-f801-46bd-92f6-dda22686bd69,51.4554,-0.30653
+85,ClubSpark,CentralParkDagenham,Central Park Dagenham,RM8 1JX,Barking and Dagenham,4,595,54.2,4,,public/venue,postcode,central-park-dagenham,3bb6a656-8187-4255-b252-e7a8aa973aee,51.56301,0.15966
+86,ClubSpark,ChelmsfordSquare,Chelmsford Square,NW10 3AR,Brent,4,599,54.6,4,,public/venue,postcode,chelmsford-square,15d248c2-5ac3-4cd5-af44-3f69a539791f,51.53861,-0.22541
+87,ClubSpark,chingford-memorial-park,Chingford Memorial Park,E4 9BT,Waltham Forest,4,603,54.9,3,,public/venue,postcode,chingford-memorial-park,f3e63a63-05f5-4ad5-9a91-4a7cc3fdf43a,51.61331,-0.01611
+88,ClubSpark,ConeyHallRecGround,Coney Hall Recreation Ground,BR4 9JJ,Bromley,4,607,55.3,1,,public/venue,postcode,coney-hall-recreation-ground,9ad1775a-5177-4725-986b-361a831848e7,51.36818,-0.0003
+89,ClubSpark,DownsLTC,Downs LTC,SM2 6HU,Sutton,4,611,55.6,0,,club (members likely),postcode,downs-ltc,8c25c77d-98ba-40c8-ab7d-3712245c26a8,51.3501,-0.2035
+90,ClubSpark,DulwichPark,Dulwich Park,SE21 7EB,Southwark,4,615,56.0,2,,public/venue,postcode,dulwich-park,aae62282-2de2-4950-ac4a-0ea947476505,51.44743,-0.07611
+91,ClubSpark,DundonaldRecGround,Dundonald Rec Ground,,"Merton,Wandsworth",4,619,56.4,0,,public/venue,outcode,dundonald-rec-ground,3ce3aed6-3c1d-4d6f-b54d-4d468d4dcb47,51.42417,-0.20282
+92,ClubSpark,EnfieldTownPark,Enfield Town Park,EN2 6HA,Enfield,4,623,56.7,4,,public/venue,postcode,enfield-town-park,ff70ce27-2fb8-4694-97df-d29f825fd2d4,51.64746,-0.08481
+93,ClubSpark,FirsFarmTennis,Firs Farm Recreation Ground,N21 2PJ,Enfield,4,627,57.1,4,,public/venue,postcode,firs-farm-recreation-ground,a84b765f-3cfb-4d46-9b3a-ecb6d1316b91,51.62858,-0.08879
+94,ClubSpark,GoldersHillPark,Golders Hill Park,NW11 7QP,Barnet,4,631,57.5,4,,public/venue,postcode,golders-hill-park,3c432b2e-f1c6-46ab-8d2d-e466df3f2b3c,51.56878,-0.19111
+95,ClubSpark,GoodmayesPark,Goodmayes Park,IG3 9PH,Redbridge,4,635,57.8,4,,public/venue,postcode,goodmayes-park,2befd45c-5dc2-42be-9607-3256325304cc,51.55779,0.11232
+96,ClubSpark,gooseley-playing-fields,Gooseley Playing Fields,E6 6AW,Newham,4,639,58.2,4,,public/venue,postcode,gooseley-playing-fields,88d785c5-03af-4b0c-868c-47566499bf99,51.52606,0.06457
+97,ClubSpark,HackneyDowns,Hackney Downs Park,E5 8NP,Hackney,4,643,58.6,5,,public/venue,postcode,hackney-downs-park,3df475ea-0986-403a-9f64-e520e234c73a,51.55275,-0.05941
+98,ClubSpark,HarrowRec,Harrow Recreation Ground,HA1 4QU,Harrow,4,647,58.9,1,,public/venue,postcode,harrow-recreation-ground,e7a309e6-0176-4f67-96b7-75cd27b2814b,51.58498,-0.34801
+99,ClubSpark,HarrowWealdRec,Harrow Weald Recreation Ground,HA3 6EL,Harrow,4,651,59.3,0,,public/venue,postcode,harrow-weald-recreation-ground,2c16bc3b-cfe4-4083-9ae8-8e0e861e7bec,51.60493,-0.34023
+100,ClubSpark,HillingdonCourtPark,Hillingdon Court Park,UB10 9JX,Hillingdon,4,655,59.7,1,,public/venue,postcode,hillingdon-court-park,07f1782c-662d-4ca6-b5c0-60a0ec6068e7,51.54606,-0.45129
+101,ClubSpark,HillsideGardensPark,Hillside Gardens Park,SW2 3HL,Lambeth,4,659,60.0,4,,public/venue,postcode,hillside-gardens-park,e37baae4-39b1-47b0-bd81-b2cdbb6f7a8f,51.43809,-0.11615
+102,ClubSpark,JohnInnesParkMorden,John Innes Park,SW19 3LL,Merton,4,663,60.4,4,,public/venue,postcode,john-innes-park,cc72823d-34db-4d47-b552-e15305b7c2ff,51.40783,-0.20538
+103,ClubSpark,KingGeorgesFieldRichmond,King George's Field,TW10 7RS,Richmond upon Thames,4,667,60.7,0,,public/venue,postcode,king-georges-field,c6a2c8a7-3af7-429b-8c10-5c51ea2e8dbb,51.44424,-0.31419
+104,ClubSpark,KingsHallRoad,Kings Hall Road,BR3 1LN,Bromley,4,671,61.1,0,,public/venue,postcode,kings-hall-road,bf14e292-7ccc-4383-8c2a-abbebd107e71,51.41204,-0.03735
+105,ClubSpark,little-ilford-park,Little Ilford Park,E12 5NG,Newham,4,675,61.5,1,,public/venue,postcode,little-ilford-park,8a633b84-1851-4394-b865-83c5f700d2c9,51.55009,0.06578
+106,ClubSpark,MillfieldsParkMiddlesex,Millfields Park,E5 0AR,Hackney,4,679,61.8,4,,public/venue,postcode,millfields-park,cae4c16c-5823-4875-bd0f-dc86175fded2,51.5571,-0.04411
+107,ClubSpark,MoorMeadRecreationGround,Moor Mead Recreation Ground,TW1 1JS,Richmond upon Thames,4,683,62.2,4,,public/venue,postcode,moor-mead-recreation-ground,1d2c7098-827f-43b6-9a24-4d4577ed9a82,51.45368,-0.32491
+108,ClubSpark,MordenPark,Morden Park,SM4 5AD,Merton,4,687,62.6,1,,public/venue,postcode,morden-park,1cf80f80-682a-4982-afcc-849ddf3857b0,51.39941,-0.20028
+109,ClubSpark,NorburyParkLTC,Norbury Park LTC,SW16 4RZ,Croydon,4,691,62.9,0,,club (members likely),postcode,norbury-park-ltc,1198c0ba-0296-4caf-962f-da6ef9583fd6,51.40493,-0.1167
+110,ClubSpark,NorthumberlandHeathRecreationGround,Northumberland Heath Recreation Ground,,Bexley,4,695,63.3,2,,public/venue,outcode,northumberland-heath-recreation-ground,14ed8b1d-857d-4ca4-92fd-31629fbdc715,51.47579,0.17556
+111,ClubSpark,PalewellCommon,Palewell Common,SW14 8RF,Richmond upon Thames,4,699,63.7,4,,public/venue,postcode,palewell-common,8965d6c5-d96d-43c8-b417-89258331c88f,51.45922,-0.26242
+112,ClubSpark,PrioryPark2,Priory Park Haringey,N8 7LA,Haringey,4,703,64.0,7,,public/venue,postcode,priory-park-haringey,86eb2a83-9794-4fb7-9f8c-933fcce1c092,51.58637,-0.12168
+113,ClubSpark,RavenscroftLawnTennisClub,Ravenscroft Lawn Tennis Club,EN5 4NF,Barnet,4,707,64.4,0,,club (members likely),postcode,ravenscroft-lawn-tennis-club,9e5034f0-aa27-4e66-9957-44ae5f0667ac,51.6535,-0.21108
+114,ClubSpark,RuskinPark,Ruskin Park,SE5 8EL,Lambeth,4,711,64.8,4,,public/venue,postcode,ruskin-park,f8d424f7-f693-4bcf-b35b-71c3ace7d818,51.46508,-0.09076
+115,ClubSpark,SheenCommon,Sheen Common,SW14 7ER,Richmond upon Thames,4,715,65.1,4,,public/venue,postcode,sheen-common,04699eba-76c9-4ab9-b767-89fd40f25155,51.45686,-0.27432
+116,ClubSpark,SidcupPlace,Sidcup Place,DA14 6BE,Bexley,4,719,65.5,0,,public/venue,postcode,sidcup-place,93b88358-3f62-4c3f-899b-36bf4ab033b0,51.42199,0.09946
+117,ClubSpark,SirJosephHoodMemorialPlayingFields,Sir Joseph Hood Memorial Playing Fields,KT3 6NE,Merton,4,723,65.8,4,,public/venue,postcode,sir-joseph-hood-memorial-playing-fields,3b1dab3c-07d9-4fe7-81d0-cc5b1f1c1cb3,51.39375,-0.23713
+118,ClubSpark,SouthwarkPark,Southwark Park,SE16 2TX,Southwark,4,727,66.2,4,,public/venue,postcode,southwark-park,4123ed12-8dd6-4f48-a706-6ab2fbde16ba,51.49536,-0.05345
+119,ClubSpark,spring-farm-park,Spring Farm Park,RM13 9XF,Havering,4,731,66.6,1,,public/venue,postcode,spring-farm-park,a723367f-3d89-4bcf-9318-dc7c276def20,51.52024,0.21281
+120,ClubSpark,StChadsPark,St Chads Park,RM6 6UL,Barking and Dagenham,4,735,66.9,2,,public/venue,postcode,st-chads-park,3edd551d-aa79-4eb3-b138-b14dd4808115,51.57391,0.1349
+121,Better,sutton-sports-village,Sutton Sports Village,SM1 3HH,,4,739,67.3,7,,public/venue,coords,,,51.37797,-0.19565
+122,ClubSpark,TannerStPark,Tanner St Park,SE1 3LL,Southwark,4,743,67.7,4,,public/venue,postcode,tanner-st-park,678288d9-d179-40aa-8727-9db920d15fdc,51.50046,-0.08015
+123,ClubSpark,TrailfindersSportsClub,Trailfinders Sports Club,W13 0DD,Ealing,4,747,68.0,0,,club (members likely),postcode,trailfinders-sports-club,de6fd59b-e2fc-4eda-8402-0b4b73f06ac7,51.52449,-0.32628
+124,ClubSpark,YorkHouseGardens,York House Gardens,TW1 3DD,Richmond upon Thames,4,751,68.4,4,,public/venue,postcode,york-house-gardens,5543368a-1fea-4e59-b28e-3ab00cbc97df,51.44818,-0.32299
+125,ClubSpark,AvondalePark,Avondale Park,,Kensington and Chelsea,3,754,68.7,3,,public/venue,postcode,avondale-park,8c262af8-7147-43ab-8324-b44be5d359d8,51.51019,-0.21173
+126,ClubSpark,BerkleyFields2,Berkeley Fields,UB6 7QJ,Ealing,3,757,68.9,1,,public/venue,postcode,berkeley-fields,b151140d-b6c9-4a82-801a-ddb196a50ba0,51.54993,-0.33073
+127,ClubSpark,BeverleyPark,Beverley Park,KT3 4AX,Kingston upon Thames,3,760,69.2,3,,public/venue,postcode,beverley-park,efbede25-f47a-40c0-bb3a-1e1b4477acda,51.40332,-0.24805
+128,ClubSpark,BigginWoods,Biggin Woods,SE19 3HT,Croydon,3,763,69.5,1,,public/venue,postcode,biggin-woods,fe0c5a5b-f954-4a86-8f8d-c2fad3b5ba2b,51.41562,-0.10403
+129,ClubSpark,BlackheathPark,Blackheath (Chesterfield Walk),SE10 8QX,Greenwich,3,766,69.8,0,,public/venue,postcode,blackheath-chesterfield-walk,de1fc5e6-36c5-4653-afb7-375a3f82d811,51.47341,-0.00161
+130,ClubSpark,byron-recreation-ground,Byron Recreation Ground,HA3 7FE,Harrow,3,769,70.0,1,,public/venue,postcode,byron-recreation-ground,c6994c62-39bf-4186-abbd-42d832a08199,51.59393,-0.32916
+131,ClubSpark,central-park,Central Park,E6 3HN,Newham,3,772,70.3,3,,public/venue,postcode,central-park,05d52334-770d-4897-b09d-614cd91bf90e,51.52781,0.05541
+132,ClubSpark,ChurchHouseGardens,Church House Gardens (Bromley),BR1 1JA,Bromley,3,775,70.6,1,,public/venue,postcode,church-house-gardens-bromley,e3248b5b-1b12-47ca-b467-4d44803d7a61,51.4019,0.01435
+133,ClubSpark,ChurchfieldGardens,Churchfield Gardens,HA4 8DG,Hillingdon,3,778,70.9,1,,public/venue,postcode,churchfield-gardens,7ce3a8e1-babd-4db1-8774-8a7fb373afcd,51.57715,-0.42521
+134,ClubSpark,CouldsonMemorialPark,Coulsdon Memorial Park,CR5 2HA,Croydon,3,781,71.1,2,,public/venue,postcode,coulsdon-memorial-park,af3ac345-41af-4ac2-89ee-cdb5a896fd3a,51.31399,-0.13547
+135,ClubSpark,CraigPark,Craig Park,N18 2HG,Enfield,3,784,71.4,3,,public/venue,postcode,craig-park,f2ebcbdc-e941-486f-94b8-cb247d1bc128,51.61538,-0.05631
+136,ClubSpark,DownLanePark,Down Lane Park,N17 9AU,Haringey,3,787,71.7,3,,public/venue,postcode,down-lane-park,3e9a3066-fb3f-4639-bb0e-d3a6648bb6f9,51.59305,-0.06275
+137,Better,hackney-parks,Hackney Parks,E2 8NH,,3,790,71.9,0,,public/venue,coords,,,51.5524,-0.0228
+138,Better,hampton-sports-and-fitness-centre,Hampton Sports and Fitness Centre,TW12 3HB,,3,793,72.2,0,,public/venue,coords,,,51.432,-0.3639
+139,ClubSpark,HaroldWoodPark,Harold Wood Park,RM3 0LU,Havering,3,796,72.5,3,,public/venue,postcode,harold-wood-park,bcce8192-200d-4c81-b8d5-882f24bfe965,51.58852,0.23104
+140,ClubSpark,harrow-lodge-park,Harrow Lodge Park,RM12 4PN,Havering,3,799,72.8,1,,public/venue,postcode,harrow-lodge-park,9745e11f-8a41-4515-ac89-44ac13fb7d4b,51.55257,0.19332
+141,ClubSpark,haynes-park,Haynes Park,RM11 2HU,Havering,3,802,73.0,3,,public/venue,postcode,haynes-park,53e15b73-bb7d-4944-a91c-15bc06c0ea1c,51.57744,0.21644
+142,ClubSpark,HazelwoodSportsGround,Hazelwood Rec,N13 5SU,Enfield,3,805,73.3,2,,public/venue,postcode,hazelwood-rec,8211f1bd-3858-4529-a6b9-334faf3c7a32,51.62055,-0.09634
+143,ClubSpark,HurlinghamPark,Hurlingham Park,,Hammersmith and Fulham,3,808,73.6,0,,public/venue,outcode,hurlingham-park,1370c1a8-69d0-4381-a6a8-471f065735fd,51.47654,-0.20095
+144,ClubSpark,KingEdwardMemorialPark,King Edward Memorial Park,E1W 3EG,Tower Hamlets,3,811,73.9,0,,public/venue,postcode,king-edward-memorial-park,171d3c06-eef4-4ec7-8864-14d642732fc2,51.51053,-0.05019
+145,ClubSpark,KingEdwardVIIPark,King Edward VII Park,HA9 7RX,Brent,3,814,74.1,3,,public/venue,postcode,king-edward-vii-park,36072346-23dd-4102-aec7-496040fc577b,51.5566,-0.29262
+146,ClubSpark,KingGeorgesPlayingFields,King George's Playing Fields,SM4 4PN,Merton,3,817,74.4,1,,public/venue,postcode,king-georges-playing-fields,dfe8c365-57d7-4811-8891-5824b431088d,51.38688,-0.21375
+147,ClubSpark,KingstonRoadRecreationGround,Kingston Road Recreation Ground,KT3 3RY,Kingston upon Thames,3,820,74.7,4,,public/venue,postcode,kingston-road-recreation-ground,c59e75a1-70ed-4f92-ba2a-3e54bab9ad68,51.40456,-0.27698
+148,ClubSpark,KnellerGardens,Kneller Gardens,TW2 6PH,Richmond upon Thames,3,823,75.0,0,,public/venue,postcode,kneller-gardens,3de933ba-9a8d-4b1b-819a-59d6ce958c10,51.44665,-0.35174
+149,ClubSpark,LinfordChristieStadium,Linford Christie Outdoor Sports Centre,,"Ealing,Hammersmith and Fulham",3,826,75.2,1,,public/venue,outcode,linford-christie-outdoor-sports-centre,ca8ed05a-2da4-4d6f-b218-a1279de71441,51.50837,-0.23959
+150,ClubSpark,lloyd-and-aveling-park,Lloyd and Aveling Park,E17 5EH,Waltham Forest,3,829,75.5,2,,public/venue,postcode,lloyd-and-aveling-park,d5188cde-2dc7-411c-af76-a00d77c002e3,51.59083,-0.02214
+151,ClubSpark,LytteltonPlayingFields,Lyttelton Playing Fields,,Barnet,3,832,75.8,4,,public/venue,postcode,lyttelton-playing-fields,04d7a746-fb69-413d-abe1-61cc670a4cf1,51.58556,-0.17758
+152,ClubSpark,MillHillPark,Mill Hill Park,NW7 2BD,Barnet,3,835,76.0,1,,public/venue,postcode,mill-hill-park,bd7fa086-5629-4d15-89a9-1a1ac79439cb,51.61115,-0.23584
+153,ClubSpark,NurseryRoadPlayingFields,Nursery Road Playing Fields,SW19 3BT,Merton,3,838,76.3,0,,public/venue,postcode,nursery-road-playing-fields,4897b0fe-6476-4161-b614-db911cfdc28b,51.41002,-0.19347
+154,ClubSpark,OakhillPark,Oak Hill Park,EN4 8JS,Barnet,3,841,76.6,3,,public/venue,postcode,oak-hill-park,69b5c167-d6ef-4b64-a4ce-f451bcd3e656,51.63602,-0.14881
+155,ClubSpark,ParkHillRecGround,Park Hill Rec Ground,CR0 5SX,Croydon,3,844,76.9,3,,public/venue,postcode,park-hill-rec-ground,c3ac9716-4fd5-4384-be3c-b3af1e1aa151,51.36722,-0.0909
+156,ClubSpark,PlumsteadCommon,Plumstead Common,SE18 7QR,Greenwich,3,847,77.1,3,,public/venue,postcode,plumstead-common,e0a78043-7a01-4997-a595-6c1b5128cd76,51.48283,0.08229
+157,ClubSpark,PymmesPark,Pymmes Park,N18 2UG,Enfield,3,850,77.4,3,,public/venue,postcode,pymmes-park,d358e036-9d62-407f-a03b-2d35a5c83a7f,51.61714,-0.06669
+158,ClubSpark,RoeGreenPark,Roe Green Park,NW9 9PE,Brent,3,853,77.7,1,,public/venue,postcode,roe-green-park,ee74c45c-b80a-4c77-9ab2-803d0a320dc2,51.58464,-0.26863
+159,ClubSpark,SouthfieldRec,Southfield Rec,W4 5LD,Ealing,3,856,78.0,3,,public/venue,postcode,southfield-rec,02ede91d-f847-442b-ae79-0744941d4e59,51.50271,-0.2627
+160,ClubSpark,SpringHillParkTennis,Spring Hill Recreation Ground,E5 9BL,Hackney,3,859,78.2,8,,public/venue,postcode,spring-hill-recreation-ground,67d25210-d577-463e-bd8d-25ea794def26,51.57323,-0.05916
+161,ClubSpark,stanley-park-sutton,Stanley Park (Sutton),SM5 3JZ,Sutton,3,862,78.5,3,,public/venue,postcode,stanley-park-sutton,36b9d494-2be7-4b79-be92-041de55f3b4a,51.3552,-0.16252
+162,ClubSpark,SunnyhillPark,Sunnyhill Park,NW4 4XA,Barnet,3,865,78.8,3,,public/venue,postcode,sunnyhill-park,9a069f47-fbe6-4c54-a418-39075c4d274b,51.59795,-0.233
+163,ClubSpark,SuttonCommonRecreationGround,Sutton Common Park,SM3 9JW,Sutton,3,868,79.1,1,,public/venue,postcode,sutton-common-park,738bb171-dbb8-4c2b-aa89-37fab95cf52d,51.38413,-0.20668
+164,ClubSpark,UpminsterPark,Upminster Park,RM14 2AJ,Havering,3,871,79.3,1,,public/venue,postcode,upminster-park,497ab607-608e-4ea6-93cc-d6bceb9d2fef,51.55404,0.24848
+165,ClubSpark,VictoriaParkLONDON,Victoria Park,E9 5DU,Tower Hamlets,3,874,79.6,0,yes,public/venue,postcode,victoria-park,329bba54-4dbc-402e-a87e-0ecfeeabb0b5,51.54353,-0.03356
+166,ClubSpark,west-harrow-recreation-ground,West Harrow Recreation Ground,HA1 4AQ,Harrow,3,877,79.9,1,,public/venue,postcode,west-harrow-recreation-ground,46afac00-4b50-46c6-a252-0a74c65f3f11,51.57533,-0.3546
+167,ClubSpark,WestHeath,West Heath Recreation Ground,DA7 5RQ,Bexley,3,880,80.1,4,,public/venue,postcode,west-heath-recreation-ground,a3f2ac7c-da5d-4bee-a39a-dd64a4bd8687,51.47885,0.13115
+168,ClubSpark,WesterlyWare,Westerly Ware,TW9 3AP,Richmond upon Thames,3,883,80.4,2,,public/venue,postcode,westerly-ware,e6967a6d-cbee-4285-bf5a-27fd3b8a6fe4,51.48524,-0.28611
+169,Better,whitton-sports-and-fitness-centre,Whitton Sports and Fitness Centre,TW2 6JW,,3,886,80.7,0,,public/venue,coords,,,51.446,-0.354
+170,ClubSpark,ActonPark2,Acton Park,W3 7JX,Ealing,2,888,80.9,2,,public/venue,postcode,acton-park,d19f7ba0-0bbf-4c86-bb59-8193813b9367,51.50698,-0.25974
+171,ClubSpark,ArchbishopsParkLambethNorth,Archbishops Park,,Southwark,2,890,81.1,0,,public/venue,outcode,archbishops-park,307b4855-9c90-4b69-b855-415ff80a7417,51.48835,-0.09339
+172,ClubSpark,AshburtonPark,Ashburton Park,CR0 6RX,Croydon,2,892,81.2,1,,public/venue,postcode,ashburton-park,6880aebb-2973-481d-b413-a0e76d791a81,51.38353,-0.06592
+173,ClubSpark,BarleyLaneRecGround,Barley Lane Rec Ground,,Redbridge,2,894,81.4,0,,public/venue,outcode,barley-lane-rec-ground,c8fd0d69-12c8-4af7-9ef4-0aa61cc19376,51.56318,0.10281
+174,Better,barnet-burnt-oak-leisure-centre,Barnet Burnt Oak Leisure Centre,HA8 0NP,,2,896,81.6,0,,public/venue,coords,,,51.60496,-0.25533
+175,ClubSpark,BittacyHillPark,Bittacy Hill Park,,Barnet,2,898,81.8,0,,public/venue,outcode,bittacy-hill-park,61337eb0-d3e1-46fc-9797-439c8a743f69,51.61468,-0.23377
+176,ClubSpark,bostallgardens,Bostall Gardens,SE2 0TQ,Greenwich,2,900,82.0,0,,public/venue,postcode,bostall-gardens,090d965b-fef8-4e02-87f5-0e12ac3706d2,51.48637,0.11139
+177,Better,britannia-leisure-centre,Britannia Leisure Centre,N1 5FT,,2,902,82.1,0,,public/venue,coords,,,51.53424,-0.08296
+178,ClubSpark,BrunswickPark,Brunswick Park (Southwark),SE5 7RH,Southwark,2,904,82.3,2,,public/venue,postcode,brunswick-park-southwark,5f2eb567-89fe-452a-87f5-60cb42f5d35c,51.47484,-0.08536
+179,ClubSpark,canning-town-rec-ground,Canning Town Rec Ground,E13 8SE,Newham,2,906,82.5,1,,public/venue,postcode,canning-town-rec-ground,6369c98d-713c-46d6-a4f6-0d46233709f1,51.51838,0.03194
+180,ClubSpark,CatfordBridge,Catford Bridge,SE6 4RN,Lewisham,2,908,82.7,1,,public/venue,postcode,catford-bridge,e397087d-d00b-4950-af0b-c7856269f86c,51.44601,-0.02714
+181,ClubSpark,CentenaryPark,Centenary Park,HA7 2NW,Harrow,2,910,82.9,2,,public/venue,postcode,centenary-park,fd99a41d-fe04-4487-9162-f65cfe7e73c9,51.59679,-0.30368
+182,ClubSpark,ChandosRecreationGround,Chandos Recreation Ground,HA8 6JD,Harrow,2,912,83.1,1,,public/venue,postcode,chandos-recreation-ground,5e0d64da-8b43-4a61-a67b-31acf6c6dcdf,51.60521,-0.28587
+183,ClubSpark,ChapmansGreen,Chapmans Green,N22 5EA,Haringey,2,914,83.2,2,,public/venue,postcode,chapmans-green,b15c70ad-73b5-41f6-934f-ed6b8b7039cf,51.60041,-0.0978
+184,ClubSpark,CherryTreeWoods,Cherry Tree Wood,N2 9QH,Barnet,2,916,83.4,6,,public/venue,postcode,cherry-tree-wood,08f8cd1e-5eaa-479b-bfea-0400afe0cfb1,51.58732,-0.16105
+185,ClubSpark,ChestnutsPark,Chestnuts Park,N15 5AZ,Haringey,2,918,83.6,1,,public/venue,postcode,chestnuts-park,c9db1df6-ecc4-4965-bbf5-c2e71e7c06ce,51.58143,-0.08781
+186,ClubSpark,ChildsHillPark,Childs Hill Park,NW2 2AT,Barnet,2,920,83.8,2,,public/venue,postcode,childs-hill-park,7b300b14-7d8d-4189-a889-4ebc3b4fe7df,51.56628,-0.19986
+187,ClubSpark,ChinbrookPark,Chinbrook Meadows,SE12 9TN,Lewisham,2,922,84.0,2,,public/venue,postcode,chinbrook-meadows,8f2ec368-e250-49b1-b297-05060f7c91e7,51.43072,0.02408
+188,ClubSpark,ChurchfieldRecreationGround,Churchfield Recreation Ground,W7 3BQ,Ealing,2,924,84.2,2,,public/venue,postcode,churchfield-recreation-ground,061e1773-8c62-4c9b-a1ad-f8da199401e0,51.51435,-0.34194
+189,ClubSpark,CorriganAvenueRecreationGround,Corrigan Avenue Recreation Ground,CR5 2QU,Sutton,2,926,84.3,2,,public/venue,postcode,corrigan-avenue-recreation-ground,71321700-7296-4538-b19d-d4ec0fc41bd7,51.32572,-0.16056
+190,ClubSpark,DownhillsParkTennisClub,Downhills Park,N17 6PD,Haringey,2,928,84.5,1,,public/venue,postcode,downhills-park,7593c6d8-a344-4494-919a-6ba741573a52,51.58954,-0.08514
+191,ClubSpark,EdgwareburyPark,Edgwarebury Park,HA8 8QP,Barnet,2,930,84.7,2,,public/venue,postcode,edgwarebury-park,f099e90c-8fe3-4fbd-8535-f9bd532bdc29,51.62855,-0.27986
+192,ClubSpark,EelBrookCommon,Eel Brook Common,SW6 4QD,Hammersmith and Fulham,2,932,84.9,2,,public/venue,postcode,eel-brook-common,e70f9431-bb18-48fd-b907-fd5ac0b7de1e,51.47766,-0.19441
+193,ClubSpark,ElmhurstGardens,Elmhurst Gardens,,Redbridge,2,934,85.1,0,,public/venue,outcode,elmhurst-gardens,ed73d987-09c7-4d15-9f96-4fe98963c64b,51.59278,0.02501
+194,ClubSpark,EmslieHornimanPleasance,Emslie Horniman Pleasance Park,W10 5AW,Kensington and Chelsea,2,936,85.2,0,,public/venue,postcode,emslie-horniman-pleasance-park,ee7642c3-8057-4853-b98a-2eaace20c05c,51.52508,-0.21077
+195,ClubSpark,EtonGrove,Eton Grove,,"Barnet,Brent,Harrow",2,938,85.4,0,,public/venue,outcode,eton-grove,86a91fc9-b5d2-494c-a4bb-5837520cfd00,51.58819,-0.25471
+196,ClubSpark,FassnidgePark2,Fassnidge Park,UB8 2UW,Hillingdon,2,940,85.6,1,,public/venue,postcode,fassnidge-park,818fdeb5-f011-47a0-9fb4-71055839091b,51.54552,-0.48503
+197,ClubSpark,FriaryPark,Friary Park,N12 9PD,Barnet,2,942,85.8,0,,public/venue,postcode,friary-park,1d267afe-79ed-4ddb-8b79-d82fccff12d3,51.6191,-0.16796
+198,ClubSpark,GeraldineMaryHarmsworth,Geraldine Mary Harmsworth,SE1 6ER,Southwark,2,944,86.0,2,,public/venue,postcode,geraldine-mary-harmsworth,8d4edcff-b880-4e21-a027-ca82cc343fa5,51.49582,-0.10459
+199,ClubSpark,GrangewoodPark,Grangewood Park,SE25 6TH,Croydon,2,946,86.2,2,,public/venue,postcode,grangewood-park,b03eb97e-45f6-4b53-8527-bef505626823,51.40091,-0.09249
+200,ClubSpark,GrovelandsPark,Grovelands Park,N14 6RA,Enfield,2,948,86.3,4,,public/venue,postcode,grovelands-park,bc548df6-d188-41de-8103-e79e7fb19110,51.6322,-0.11762
+201,ClubSpark,HalliwickRec,Halliwick Rec,N10 1AG,Barnet,2,950,86.5,2,,public/venue,postcode,halliwick-rec,eb0ed587-d1bb-4c1b-a9d8-2c72782debf1,51.60129,-0.15028
+202,ClubSpark,HarmondsworthRecGround,Harmondsworth Recreation Ground,UB9 6TG,Hillingdon,2,952,86.7,0,,public/venue,postcode,harmondsworth-recreation-ground,ee48dd80-bde8-400d-af1f-efce2b7d64c5,51.61373,-0.49584
+203,ClubSpark,hermit-rd-rec,Hermit Rd Rec,E16 4JT,Newham,2,954,86.9,2,,public/venue,postcode,hermit-rd-rec,c5218674-662d-4a34-be99-c89f1bb9c3dc,51.52272,0.01367
+204,ClubSpark,HighamHillP,Higham Hill Park Tennis Courts,E17 5QT,Waltham Forest,2,956,87.1,2,,public/venue,postcode,higham-hill-park-tennis-courts,4ba6d80a-6504-4193-a7b0-4ef46c58eebc,51.59702,-0.0361
+205,ClubSpark,HillyFields,Hilly Fields,SE4 1LE,Lewisham,2,958,87.2,3,,public/venue,postcode,hilly-fields,73a37dbe-18fe-4ac6-8a16-073105b5e9fe,51.45806,-0.02753
+206,ClubSpark,HollandGarden,Holland Garden,SW20 0SH,Merton,2,960,87.4,2,,public/venue,postcode,holland-garden,8d0f683a-5dba-4802-ae69-ac5b87ec4e01,51.41427,-0.232
+207,ClubSpark,HonorOakRecreationGround,Honor Oak Recreation Ground,SE23 3LB,Lewisham,2,962,87.6,1,,public/venue,postcode,honor-oak-recreation-ground,09210dea-3498-43d1-8483-29490e230247,51.44993,-0.04879
+208,Better,islington-tennis-centre:Rosemary Gardens,Islington Tennis Centre / Rosemary Gardens,,Islington,2,964,87.8,2,yes,public/venue,approx-anchor,,,51.54,-0.087
+209,Better,islington-tennis-centre:Tufnell Park Playing Fields,Islington Tennis Centre / Tufnell Park Playing Fields,,Islington,2,966,88.0,2,yes,public/venue,approx-anchor,,,51.559,-0.137
+210,ClubSpark,KidbrookeGreen,Kidbrooke Green,SE3 9QR,Greenwich,2,968,88.2,2,,public/venue,postcode,kidbrooke-green,1a901ccf-e99a-4995-a3f3-e0093a803607,51.46409,0.03265
+211,ClubSpark,KingsField,Kings Field,KT1 4AE,Richmond upon Thames,2,970,88.3,2,,public/venue,postcode,kings-field,2619ea6b-cbae-4733-aa21-d965d7c07064,51.41087,-0.31217
+212,ClubSpark,LarkhallPark,Larkhall Park,SW8 2PX,Lambeth,2,972,88.5,0,,public/venue,postcode,larkhall-park,9bf5a08b-35a4-4d93-806f-09362d110ebe,51.47198,-0.13125
+213,ClubSpark,lodge-farm-park,Lodge Farm Park,RM2 5JB,Havering,2,974,88.7,0,,public/venue,postcode,lodge-farm-park,2d8820aa-235c-4077-8d8c-42c9adb6fb1d,51.58488,0.19431
+214,ClubSpark,LondonFieldsPark,London Fields Park,E8 3QN,Hackney,2,976,88.9,2,,public/venue,postcode,london-fields-park,c67a5893-b53e-4b77-8013-95fcfbe1526a,51.54327,-0.06183
+215,ClubSpark,Loxford,Loxford Park,IG1 2QA,Redbridge,2,978,89.1,3,,public/venue,postcode,loxford-park,04630d39-b6f0-45bd-aead-95932499e31d,51.54703,0.08176
+216,ClubSpark,lyle-park,Lyle Park,E16 2AU,Newham,2,980,89.3,2,,public/venue,postcode,lyle-park,3d006e1b-1473-472d-8490-0bd0fc9a2af0,51.50192,0.0232
+217,ClubSpark,ManorHouseGds,Manor House Gardens,SE13 5SU,Lewisham,2,982,89.4,1,,public/venue,postcode,manor-house-gardens,8a19f8a8-f59c-4e97-ae6a-138a09dedc31,51.45813,0.00436
+218,ClubSpark,MayowPark,Mayow Park,SE23 2XR,Lewisham,2,984,89.6,0,,public/venue,postcode,mayow-park,92f4f1da-ad43-439d-890e-27fc1899392e,51.43322,-0.04594
+219,ClubSpark,MellowsPark,Mellows Park,SM6 8JY,Sutton,2,986,89.8,1,,public/venue,postcode,mellows-park,1037d2a9-a028-4936-a3bc-42cf33abefc2,51.36211,-0.1339
+220,ClubSpark,TheMontesolePlayingFields,Montesole Playing Fields,HA5 3LP,Harrow,2,988,90.0,1,,public/venue,postcode,montesole-playing-fields,4fd6dce0-e251-4040-b1fd-bbf2e06b3e31,51.59932,-0.39027
+221,ClubSpark,MontrosePlayingFields,Montrose Playing Fields,HA8 0DP,Barnet,2,990,90.2,2,,public/venue,postcode,montrose-playing-fields,e21dc56b-5dc5-48e4-ace6-fa8861809f2c,51.59906,-0.2596
+222,ClubSpark,MoorhallRecGround,Moorhall Recreation Ground,UB9 6AP,Hillingdon,2,992,90.3,1,,public/venue,postcode,moorhall-recreation-ground,97941b3b-d8a0-4376-84b8-9f800078356a,51.59152,-0.48377
+223,ClubSpark,MyattsFieldsPark,Myatts Fields Park,SE5 9RA,Lambeth,2,994,90.5,2,,public/venue,postcode,myatts-fields-park,c7968b48-2c0c-4e2f-a2ae-850976a46f5e,51.47259,-0.10564
+224,ClubSpark,NewSouthgateRecGround,New Southgate Rec Ground,N11 1HA,Barnet,2,996,90.7,0,,public/venue,postcode,new-southgate-rec-ground,bebaa473-1b61-43e9-8ae9-1c681567f2bf,51.62788,-0.14847
+225,ClubSpark,OakleighWayRecreationGround,Oakleigh Way Recreation Ground,CR4 1AU,Merton,2,998,90.9,2,,public/venue,postcode,oakleigh-way-recreation-ground,dab72540-dbc7-4d9f-a501-2fb1f21d50e9,51.41137,-0.14691
+226,ClubSpark,OldDagenhamPark,Old Dagenham Park,RM10 9SS,Barking and Dagenham,2,1000,91.1,2,,public/venue,postcode,old-dagenham-park,e757dd73-823a-42bc-b985-7bbbc694cf74,51.5388,0.15829
+227,ClubSpark,PerivaleParkPitches,Perivale Park,UB6 8TJ,Ealing,2,1002,91.3,0,,public/venue,postcode,perivale-park,d9a65da2-25b1-4940-8511-d715dbc19843,51.53204,-0.33383
+228,ClubSpark,pinner-village-gardens,Pinner Village Gardens,HA5 5JR,Harrow,2,1004,91.4,0,,public/venue,postcode,pinner-village-gardens,7bc50c3b-0906-467d-953c-404620260860,51.5868,-0.38056
+229,ClubSpark,plashet-park,Plashet Park,E6 1DQ,Newham,2,1006,91.6,2,,public/venue,postcode,plashet-park,230b2435-e5d3-40bf-bc1f-9ff453818da1,51.53943,0.04633
+230,ClubSpark,PoverestPark,Poverest Park,BR6 0HN,Bromley,2,1008,91.8,2,,public/venue,postcode,poverest-park,fc6e70a4-186d-4d3e-9a6d-dd80c41cec97,51.38231,0.099
+231,ClubSpark,PrincesPark,Princes Park,NW11 0HY,Barnet,2,1010,92.0,2,,public/venue,postcode,princes-park,e6946701-7d35-4898-816c-dc87692f243c,51.58161,-0.20476
+232,ClubSpark,PurleyBeechesPark,Purley Beeches Park,CR2 0NL,Croydon,2,1012,92.2,2,,public/venue,postcode,purley-beeches-park,9ca5bae9-d187-4c8b-80a0-7530dbb8a2dd,51.34181,-0.09579
+233,ClubSpark,QueensburyRec,Queensbury Park,HA3 9PD,Harrow,2,1014,92.3,1,,public/venue,postcode,queensbury-park,ac3c30ed-3cdc-48b5-acf2-3a45bae3501f,51.59141,-0.29054
+234,Better,queensmead-sports-centre,Queensmead Sports Centre,HA4 OJE,,2,1016,92.5,0,,public/venue,coords,,,51.5573,-0.39089
+235,ClubSpark,RavenorPark,Ravenor Park,UB6 9QP,Ealing,2,1018,92.7,2,,public/venue,postcode,ravenor-park,6f448c48-b4c9-4ab3-bc2a-fca81801c3f8,51.52992,-0.36012
+236,ClubSpark,RayPark,Ray Park,IG8 7JF,Redbridge,2,1020,92.9,2,,public/venue,postcode,ray-park,f53dfe3d-a734-4523-839c-632df068a65b,51.60755,0.04304
+237,ClubSpark,RaynersMead,Rayners Mead,HA2 7LP,Harrow,2,1022,93.1,1,,public/venue,postcode,rayners-mead,22f4dfdc-6aae-4655-aec4-24d686fe4694,51.57956,-0.36848
+238,ClubSpark,rise-park,Rise Park,RM1 4XH,Havering,2,1024,93.3,1,,public/venue,postcode,rise-park,48368639-b7ab-429d-b506-60b852cdb461,51.59429,0.18505
+239,ClubSpark,RoxethRec,Roxeth Recreation Ground,HA1 3PD,Harrow,2,1026,93.4,1,,public/venue,postcode,roxeth-recreation-ground,af1a2e1c-b871-4d45-a976-406403be0854,51.56225,-0.34846
+240,ClubSpark,royal-victoria-gardens,Royal Victoria Gardens,E16 2FH,Newham,2,1028,93.6,1,,public/venue,postcode,royal-victoria-gardens,b242d703-8eaa-4a72-bea3-230fdd08b86f,51.49965,0.06249
+241,ClubSpark,RushgrovePark,Rushgrove Park,NW9 6QP,Barnet,2,1030,93.8,1,,public/venue,postcode,rushgrove-park,4283a763-c184-4110-afb1-59d2d7b5d8eb,51.5858,-0.24661
+242,ClubSpark,SevenKingsPark,Seven Kings Park,,Redbridge,2,1032,94.0,0,,public/venue,outcode,seven-kings-park,2cdae1c8-9674-4fdf-9ea4-cb704f764b82,51.56318,0.10281
+243,ClubSpark,ShirleyChurchRecGround,Shirley Church Rec Ground,CR0 5EL,Croydon,2,1034,94.2,1,,public/venue,postcode,shirley-church-rec-ground,f69a2042-8e77-4747-886f-871a61e2149f,51.37272,-0.04958
+244,ClubSpark,ShootersHillPost16Campus,Shooters Hill Sixth Form Academy,SE18 4LD,Greenwich,2,1036,94.4,0,,club (members likely),postcode,shooters-hill-sixth-form-academy,c6f62b02-6aa3-42a8-8361-21a9c89d8df1,51.4731,0.06146
+245,ClubSpark,SouthNorwoodLake,South Norwood Lake,SE25 4AN,Croydon,2,1038,94.5,3,,public/venue,postcode,south-norwood-lake,07ff47bf-2ccc-4ff6-84b9-b7b451e7b3f5,51.40537,-0.076
+246,ClubSpark,SouthOckendenRecGround,South Ockenden Rec Ground,,"Havering,Thurrock",2,1040,94.7,0,,public/venue,outcode,south-ockenden-rec-ground,16f5156c-a4c9-4e94-98d1-14bcaa7a9a33,51.50884,0.27624
+247,ClubSpark,SouthPark4,South Park,IG1 1SZ,Redbridge,2,1042,94.9,2,,public/venue,postcode,south-park,822b605f-d246-4ce8-90b0-2f22ca6c473d,51.55488,0.08928
+248,ClubSpark,SouthallPark2,Southall Park,UB1 3BT,Ealing,2,1044,95.1,3,,public/venue,postcode,southall-park,3ba804a4-0b62-494c-924d-03f27b1baf53,51.51016,-0.37332
+249,ClubSpark,SpikesBridgePark,Spikes Bridge Park,UB1 2AS,Ealing,2,1046,95.3,2,,public/venue,postcode,spikes-bridge-park,ad3b56db-8227-49c5-93b1-cc17db2744d0,51.51688,-0.38098
+250,ClubSpark,StationersPark,Stationers Park,N8 9LP,Haringey,2,1048,95.4,2,,public/venue,postcode,stationers-park,fdd0dd8d-f332-46a5-bb22-cb403ce136bf,51.57909,-0.11246
+251,ClubSpark,StreathamValePark,Streatham Vale Park,SW16 5AL,Lambeth,2,1050,95.6,1,,public/venue,postcode,streatham-vale-park,29dfbcd8-c72b-4629-ba93-212c3d73ee6a,51.4138,-0.14419
+252,ClubSpark,SwakeleysPark,Swakeleys Park,UB10 8NJ,Hillingdon,2,1052,95.8,1,,public/venue,postcode,swakeleys-park,86bf155d-8961-412f-8cf2-2a6fef166f93,51.5622,-0.45059
+253,ClubSpark,SydenhamWellPark,Sydenham Wells Park,SE26 6JQ,Lewisham,2,1054,96.0,2,,public/venue,postcode,sydenham-wells-park,36af8af5-6d59-497d-a3e9-a046f1f4b1e6,51.43052,-0.0631
+254,Better,teddington-sports-centre,Teddington Sports Centre,TW11 9PJ,,2,1056,96.2,0,,public/venue,coords,,,51.424,-0.3037
+255,ClubSpark,TelegraphHill,Telegraph Hill,SE14 5TN,Lewisham,2,1058,96.4,6,,public/venue,postcode,telegraph-hill,92853953-c509-4384-8df6-0b0c6e86605e,51.46794,-0.04631
+256,ClubSpark,TennisForTeddington,Tennis for Teddington,TW11 9EL,Richmond upon Thames,2,1060,96.5,3,,public/venue,postcode,tennis-for-teddington,e1dea42e-7f8c-45fc-ae9f-f6094533d25d,51.42338,-0.32781
+257,ClubSpark,TheClosesRecreationGround,The Closes Recreation Ground,UB7 7PY,Hillingdon,2,1062,96.7,1,,public/venue,postcode,the-closes-recreation-ground,7f6cff94-0fbe-487b-a986-74dc5d320d98,51.50369,-0.47341
+258,ClubSpark,UpperNorwoodRecreationGround,Upper Norwood Recreation Ground,SE19 3TE,Croydon,2,1064,96.9,2,,public/venue,postcode,upper-norwood-recreation-ground,d00d06d7-49da-4925-b320-8a33ec486cfd,51.41886,-0.09358
+259,ClubSpark,ValeFarm,Vale Farm,HA0 3HG,Brent,2,1066,97.1,0,,public/venue,postcode,vale-farm,77dc6b79-75f6-4ccf-91e1-36996bc7a9a7,51.5582,-0.31637
+260,ClubSpark,VauxhallPark,Vauxhall Park,SW8 1UD,Lambeth,2,1068,97.3,2,,public/venue,postcode,vauxhall-park,ed2c2180-e21f-494a-bf03-199755c45b64,51.48389,-0.12191
+261,ClubSpark,WaringPark,Waring Park,DA14 4EF,Bexley,2,1070,97.4,1,,public/venue,postcode,waring-park,24ce526e-65d3-4ddd-977a-85e549625a6b,51.43068,0.10838
+262,ClubSpark,WSTSClub,Wembley & Sudbury Tennis & Squash  Club,HA0 3AB,Brent,2,1072,97.6,0,,club (members likely),postcode,wembley--sudbury-tennis--squash--club,6e4ee688-1dd9-421a-905d-4f753a9ec2fe,51.55466,-0.30757
+263,ClubSpark,WestHendonPlayingFields,West Hendon Playing Fields,NW9 7EU,Barnet,2,1074,97.8,1,,public/venue,postcode,west-hendon-playing-fields,76dfa3e2-c81d-47db-9a8c-803b6501dca5,51.58136,-0.24641
+264,ClubSpark,WolfFieldsPark2,Wolf Fields Park,UB2 4JS,Ealing,2,1076,98.0,1,,public/venue,postcode,wolf-fields-park,86020c65-46b1-4674-9338-65f02f817600,51.49681,-0.37572
+265,ClubSpark,BarkingsideRec,Barkingside Recreation Ground,IG6 2PE,Redbridge,1,1077,98.1,1,,public/venue,postcode,barkingside-recreation-ground,c7f7869e-a425-43c0-8286-54d086324913,51.58909,0.0777
+266,ClubSpark,BelvedereRecreationGround,Belvedere Recreation Ground South,DA17 5EW,Bexley,1,1078,98.2,1,,public/venue,postcode,belvedere-recreation-ground-south,694f22e4-b36c-4053-aea7-b7c6696274d2,51.48442,0.1463
+267,ClubSpark,BethunePark,Bethune Park,N11 3BB,Barnet,1,1079,98.3,3,,public/venue,postcode,bethune-park,507b8af1-c936-4404-a041-6e28f89cde1f,51.62148,-0.15327
+268,ClubSpark,CentralParkChelmsford,Central Park,RM10 7EU,Barking and Dagenham,1,1080,98.4,0,,public/venue,postcode,central-park,05d52334-770d-4897-b09d-614cd91bf90e,51.55699,0.15879
+269,ClubSpark,CockLaneRecreationGround,Cock Lane Recreation Ground,,"Elmbridge,Kingston upon Thames,Mole Valley",1,1081,98.5,0,,public/venue,outcode,cock-lane-recreation-ground,10f1e3ca-9f73-46d4-9551-92db38013f0e,51.30196,-0.33961
+270,ClubSpark,GoddingtonPark,Goddington Park,BR6 9DH,Bromley,1,1082,98.5,3,,public/venue,postcode,goddington-park,21ce9b5c-96d1-44c0-836f-5cdec8c60334,51.36469,0.11325
+271,ClubSpark,GreatfieldsPark,Greatfields Park,IG11 7TX,Barking and Dagenham,1,1083,98.6,1,,public/venue,postcode,greatfields-park,e439fa9e-ffe3-44ff-bc47-154172b30018,51.53066,0.08817
+272,ClubSpark,AskeGardens,Joe White Gardens,N1 6BY,Hackney,1,1084,98.7,1,,public/venue,postcode,joe-white-gardens,6bc2df28-20fd-4bed-a6e6-e6ed2cbf1c5a,51.52857,-0.08453
+273,Better,new-barnet-leisure-centre,New Barnet Leisure Centre,EN4 9BS,,1,1085,98.8,0,,public/venue,coords,,,51.6353,-0.15676
+274,ClubSpark,PondersEndRecreationGround,Ponders End Recreation Ground,EN3 4EY,Enfield,1,1086,98.9,1,,public/venue,postcode,ponders-end-recreation-ground,57c10509-f65a-4c49-a90d-0a7447608576,51.6447,-0.04728
+275,ClubSpark,PoplarRecGround,Poplar Rec Ground,E14 0BP,Tower Hamlets,1,1087,99.0,2,,public/venue,postcode,poplar-rec-ground,53ba899e-64c5-486d-962a-fe79048d1d7e,51.51088,-0.01568
+276,ClubSpark,RickmanHillPark,Rickman Hill Park,CR5 3DR,Croydon,1,1088,99.1,0,,public/venue,postcode,rickman-hill-park,1c56a054-7ded-453c-8071-574773148106,51.31342,-0.15429
+277,ClubSpark,RopemakersFieldLONDON,Ropemakers Fields,E14 8BX,Tower Hamlets,1,1089,99.2,2,,public/venue,postcode,ropemakers-fields,39a6e0b2-097c-4078-b51e-a95770a0146b,51.50917,-0.03339
+278,ClubSpark,SouthNorwoodRecGround,South Norwood Rec Ground,SE25 6XD,Croydon,1,1090,99.3,1,,public/venue,postcode,south-norwood-rec-ground,bc4fc2cc-e5e7-4afa-83b6-f4e3eb97659f,51.39763,-0.0793
+279,ClubSpark,StJohnsParkLondon,St Johns Park,E14 3PE,Tower Hamlets,1,1091,99.4,0,,public/venue,postcode,st-johns-park,7b014acf-22e4-42f5-a509-4b7bd26cc759,51.4979,-0.0106
+280,ClubSpark,StonegrovePark,Stonegrove Park,HA8 7UB,Barnet,1,1092,99.5,2,,public/venue,postcode,stonegrove-park,fab50f2c-a750-46b8-9e15-70aff31f626c,51.61695,-0.28683
+281,ClubSpark,TheRookery,Streatham Common,SW16 3BX,Lambeth,1,1093,99.5,1,,public/venue,postcode,streatham-common,5c1fcb26-be28-4ac4-932f-fc26e6207e90,51.42146,-0.12086
+282,ClubSpark,TudorSportsGround,Tudor Sports Ground,EN5 5NY,Barnet,1,1094,99.6,1,,club (members likely),postcode,tudor-sports-ground,43af6bd0-c352-4b19-a895-bc687a2a6b08,51.65669,-0.18165
+283,Better,waltham-forest-feel-good-centre,Waltham Forest Feel Good Centre,E17 5AA,,1,1095,99.7,0,,public/venue,coords,,,51.59551,-0.01371
+284,ClubSpark,wandle-park,Wandle Park,CR0 4JR,Croydon,1,1096,99.8,1,,public/venue,postcode,wandle-park,76307ee2-89f5-4bc7-90b6-e0fce14a5b60,51.37286,-0.1119
+285,ClubSpark,WappingGardens,Wapping Gardens,E1 2QE,Tower Hamlets,1,1097,99.9,0,,public/venue,postcode,wapping-gardens,b766298a-1eb9-4e57-9aae-a14c0550a88b,51.51158,-0.05642
+286,ClubSpark,WickhamParkTennisClub,Wickham Park Tennis Club,BR4 0AU,Bromley,1,1098,100.0,2,,club (members likely),postcode,wickham-park-tennis-club,0cd6f51c-da59-42bc-9599-1aad78f74406,51.37955,-0.00311
+287,ClubSpark,albany-park,Albany Park,EN3 5PA,Enfield,0,1098,100.0,1,,public/venue,postcode,albany-park,060f19de-a7db-4ff7-b6c1-d271080aa6ed,51.66593,-0.03669
+288,ClubSpark,bush-hill-park,Bush Hill Park,EN1 1PS,Enfield,0,1098,100.0,1,,public/venue,postcode,bush-hill-park,d313196e-9a94-49ca-86e8-1c6609908bef,51.64907,-0.06957
+289,ClubSpark,durants-park,Durants Park,EN3 5AJ,Enfield,0,1098,100.0,3,,public/venue,postcode,durants-park,e3abfe3c-da5a-4c61-b6f9-1032a2da704a,51.65457,-0.04869
+290,ClubSpark,muga,MUGA,NW2 7SN,Brent,0,1098,100.0,0,,public/venue,postcode,muga,6b29fc40-ca47-1067-b31d-731619534025,51.56305,-0.24199
+291,ClubSpark,north-enfield-recreation,North Enfield Recreation,EN2 0DZ,Enfield,0,1098,100.0,1,,public/venue,postcode,north-enfield-recreation,5acb67ec-3c16-47d8-967c-a1703fca7649,51.66727,-0.07965
+292,Better,southbury-leisure-centre,Southbury Leisure Centre,EN1 1YP,,0,1098,100.0,0,,public/venue,coords,,,51.65198,-0.06214
+293,ClubSpark,tarmac-area,Tarmac Area,EN1 4RL,Enfield,0,1098,100.0,0,,public/venue,postcode,tarmac-area,6b29fc40-ca47-1067-b31d-242826331022,51.67867,-0.05463
+294,ClubSpark,tennis-courts-at-bethnal-green-gardens,Tennis courts at Bethnal Green Gardens,E2 0EU,Tower Hamlets,0,1098,100.0,4,,public/venue,postcode,tennis-courts-at-bethnal-green-gardens,6b29fc40-ca47-1067-b31d-799679325212,51.52457,-0.05408
+295,ClubSpark,tennis-courts-at-king-edward-memorial-park,Tennis courts at King Edward Memorial Park,E1W 3TD,Tower Hamlets,0,1098,100.0,4,,public/venue,postcode,tennis-courts-at-king-edward-memorial-park,6b29fc40-ca47-1067-b31d-057829405690,51.50834,-0.05016
+296,ClubSpark,tennis-courts-at-poplar-rec-ground,Tennis courts at Poplar Rec Ground,E14 0BX,Tower Hamlets,0,1098,100.0,0,,public/venue,postcode,tennis-courts-at-poplar-rec-ground,6b29fc40-ca47-1067-b31d-231307798130,51.50916,-0.0181
+297,ClubSpark,tennis-courts-at-ropemakers-field,Tennis courts at Ropemakers Field,E14 8BX,Tower Hamlets,0,1098,100.0,0,,public/venue,postcode,tennis-courts-at-ropemakers-field,6b29fc40-ca47-1067-b31d-801185526162,51.50917,-0.03339
+298,ClubSpark,tennis-courts-at-st-johns-park,Tennis courts at St Johns Park,E14 3PE,Tower Hamlets,0,1098,100.0,2,,public/venue,postcode,tennis-courts-at-st-johns-park,6b29fc40-ca47-1067-b31d-619548295084,51.4979,-0.0106
+299,ClubSpark,tennis-courts-at-victoria-park,Tennis courts at Victoria Park,E9 5DY,Hackney,0,1098,100.0,4,,public/venue,postcode,tennis-courts-at-victoria-park,6b29fc40-ca47-1067-b31d-714051078669,51.54248,-0.03722
+300,ClubSpark,tennis-courts-at-wapping-gardens,Tennis courts at Wapping Gardens,E1W 2QE,Tower Hamlets,0,1098,100.0,2,,public/venue,postcode,tennis-courts-at-wapping-gardens,6b29fc40-ca47-1067-b31d-209677889118,51.50453,-0.05946
+301,Better,the-plumstead-centre,The Plumstead Centre,SE18 1JL,,0,1098,100.0,0,,public/venue,coords,,,51.4862,0.09634

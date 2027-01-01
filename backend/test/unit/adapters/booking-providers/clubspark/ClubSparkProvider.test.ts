@@ -40,6 +40,9 @@ const WIMBLEDON: Court = {
     bookingPageUrl: `${LTA_PLAY_COURTS}wimbledon-park_b1a2dc34-d3b5-4b01-930e-bbd9c40b2464/`,
   },
   daysAhead: 8,
+  location: { lat: 51.5, lng: -0.1 },
+  area: "Islington",
+  courtCount: 1,
 };
 
 /**
@@ -59,6 +62,9 @@ const BATTERSEA_7_DAYS: Court = {
   displayName: "Battersea Park Tennis",
   venue: BATTERSEA_VENUE_7_DAYS,
   daysAhead: 7,
+  location: { lat: 51.5, lng: -0.1 },
+  area: "Islington",
+  courtCount: 1,
 };
 const BATTERSEA_GUEST: Court = {
   ...BATTERSEA_7_DAYS,
@@ -467,6 +473,9 @@ describe("R11.5 ClubSparkProvider rejects a court that isn't on ClubSpark", () =
     displayName: "Highbury Fields Tennis",
     venue: { system: "better", venueSlug: "islington-tennis-centre", activitySlug: "highbury-tennis" },
     daysAhead: 6,
+    location: { lat: 51.5, lng: -0.1 },
+    area: "Islington",
+    courtCount: 1,
   };
 
   it("throws ValidationError without calling ClubSpark", async () => {

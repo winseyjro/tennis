@@ -34,6 +34,10 @@ const EXPECTED_BODY: CourtsResponse = {
       providerName: "Better",
       bookingUrlTemplate:
         "https://bookings.better.org.uk/location/islington-tennis-centre/highbury-tennis/{date}/by-time",
+      lat: 51.5512,
+      lng: -0.099,
+      area: "Islington",
+      courtCount: 11,
     },
     {
       id: "tennis-court-outdoor",
@@ -41,6 +45,10 @@ const EXPECTED_BODY: CourtsResponse = {
       providerName: "Better",
       bookingUrlTemplate:
         "https://bookings.better.org.uk/location/islington-tennis-centre/tennis-court-outdoor/{date}/by-time",
+      lat: 51.54568,
+      lng: -0.12249,
+      area: "Islington",
+      courtCount: 2,
     },
     {
       id: "tufnell-park-tennis",
@@ -48,6 +56,87 @@ const EXPECTED_BODY: CourtsResponse = {
       providerName: "Better",
       bookingUrlTemplate:
         "https://bookings.better.org.uk/location/islington-tennis-centre/tufnell-park-tennis/{date}/by-time",
+      lat: 51.55849,
+      lng: -0.13291,
+      area: "Islington",
+      courtCount: 2,
+    },
+    {
+      id: "islington-indoor-tennis",
+      name: "Islington Indoor Tennis",
+      providerName: "Better",
+      bookingUrlTemplate:
+        "https://bookings.better.org.uk/location/islington-tennis-centre/tennis-court-indoor/{date}/by-time",
+      lat: 51.54624,
+      lng: -0.12111,
+      area: "Islington",
+      courtCount: 6,
+    },
+    {
+      id: "lee-valley-indoor-tennis",
+      name: "Lee Valley Indoor Tennis",
+      providerName: "Better",
+      bookingUrlTemplate:
+        "https://bookings.better.org.uk/location/lee-valley-hockey-and-tennis-centre/tennis-court-indoor/{date}/by-time",
+      lat: 51.55325,
+      lng: -0.01615,
+      area: "Waltham Forest",
+      courtCount: 4,
+    },
+    {
+      id: "rosemary-gardens-tennis",
+      name: "Rosemary Gardens Tennis",
+      providerName: "Better",
+      bookingUrlTemplate:
+        "https://bookings.better.org.uk/location/islington-tennis-centre/rosemary-gardens-tennis/{date}/by-time",
+      lat: 51.53864,
+      lng: -0.08846,
+      area: "Islington",
+      courtCount: 2,
+    },
+    {
+      id: "gunnersbury-park-tennis",
+      name: "Gunnersbury Park Tennis",
+      providerName: "Better",
+      bookingUrlTemplate:
+        "https://bookings.better.org.uk/location/gunnersbury-park-sports-hub/tennis-court-outdoor/{date}/by-time",
+      lat: 51.49967,
+      lng: -0.29296,
+      area: "Hounslow",
+      courtCount: 8,
+    },
+    {
+      id: "lee-valley-outdoor-tennis",
+      name: "Lee Valley Outdoor Tennis",
+      providerName: "Better",
+      bookingUrlTemplate:
+        "https://bookings.better.org.uk/location/lee-valley-hockey-and-tennis-centre/tennis-court-outdoor/{date}/by-time",
+      lat: 51.55325,
+      lng: -0.01615,
+      area: "Waltham Forest",
+      courtCount: 6,
+    },
+    {
+      id: "whitton-tennis",
+      name: "Whitton Tennis",
+      providerName: "Better",
+      bookingUrlTemplate:
+        "https://bookings.better.org.uk/location/whitton-sports-and-fitness-centre/tennis-court-outdoor/{date}/by-time",
+      lat: 51.44674,
+      lng: -0.35016,
+      area: "Richmond upon Thames",
+      courtCount: 3,
+    },
+    {
+      id: "haggerston-tennis",
+      name: "Haggerston Tennis",
+      providerName: "Better",
+      bookingUrlTemplate:
+        "https://bookings.better.org.uk/location/hackney-parks/tennis-court-outdoor/{date}/by-time",
+      lat: 51.53165,
+      lng: -0.06857,
+      area: "Hackney",
+      courtCount: 3,
     },
     // The five ClubSpark courts are withheld from COURTS (Cloudflare challenges AWS IPs).
     // {
@@ -190,6 +279,13 @@ describe("R2.2 a caller with a valid ID token gets 200 and the Courts_Response",
       "https://example.test/highbury-tennis/{date}",
       "https://example.test/tennis-court-outdoor/{date}",
       "https://example.test/tufnell-park-tennis/{date}",
+      "https://example.test/tennis-court-indoor/{date}",
+      "https://example.test/tennis-court-indoor/{date}",
+      "https://example.test/rosemary-gardens-tennis/{date}",
+      "https://example.test/tennis-court-outdoor/{date}",
+      "https://example.test/tennis-court-outdoor/{date}",
+      "https://example.test/tennis-court-outdoor/{date}",
+      "https://example.test/tennis-court-outdoor/{date}",
       // The five ClubSpark courts are withheld from COURTS (Cloudflare challenges AWS IPs).
       // "https://example.test/brockwellpark",
       // "https://example.test/ClaphamCommon",
