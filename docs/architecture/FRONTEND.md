@@ -558,8 +558,9 @@ as they are):
   machine; one verify run failed on them and passed when rerun (task 17). `routes.test.tsx` logs three known `act`
   warnings from Home.
 - Home-route JS is 200.40 kB of its 210 kB budget, and the design allows no further revision.
-- `help@courtping.net` is shown in the app but has no inbox yet, so mail to it bounces (design "Hand-off: support
-  inbox").
+- `help@courtping.net` is shown in the app and receives mail since S16 (2027-01-01): SES stores each message and a
+  Lambda forwards it to the owner's personal mailbox. It's receive only, so replies come from that mailbox, not from
+  `help@` (INFRASTRUCTURE.md §6.9).
 - `content/landing.ts` places "Islington Outdoor Tennis" at Islington Tennis Centre, Market Road, inferred from
   Better's pages; it should be checked.
 - `amazon-cognito-identity-js` 10 was a few weeks old when chosen. The `AuthService` port keeps a swap to one file.
