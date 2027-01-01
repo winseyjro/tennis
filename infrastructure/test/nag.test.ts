@@ -96,3 +96,18 @@ describe("S13 R8.1 / R8.3 TennisAccount passes cdk-nag with no acknowledgement",
     expect(acknowledgements(built.account)).toEqual([]);
   });
 });
+
+describe("S08 R5.1 every stack passes cdk-nag with no new acknowledgement", () => {
+  // Passes before the alarm exists and stays as a guard: the alarm adds no role, key or policy, so it needs no exception.
+  it("has no finding of any severity on Monitoring, and acknowledges nothing there", () => {
+    const app: App = newCliLikeApp();
+    const built = buildApp(app, stages, { budgetAlertEmail: BUDGET_ALERT_EMAIL });
+    const { threw, violations } = synthViolations(app);
+    expect(threw).toBe(false);
+    expect(violations.filter((v: ReportedViolation) => v.constructPaths.some((p: string) => p.includes("/Monitoring/")))).toEqual([]);
+    for (const stage of [built.stages.prod.app, built.stages.dev.app]) {
+      const monitoring = stage.node.findChild("Monitoring");
+      expect(acknowledgements(monitoring)).toEqual([]);
+    }
+  });
+});

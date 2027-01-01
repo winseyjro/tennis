@@ -132,6 +132,8 @@ const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
 /** Added to a stage's App list exactly when that stage has an opsEmail (S06 R10.6). */
 const APP_OPS_SUBSCRIPTION = "AWS::SNS::Subscription";
 
+/** S08 R3.1 / R3.2: added to a stage's App list exactly when that stage has alarms on (prod; dev has none). */
+const APP_FAILURE_QUEUE_ALARM = "AWS::CloudWatch::Alarm";
 /** Added to a stage's App list exactly when that stage has siteWwwRedirect: www's A and AAAA (S09 R8.1). */
 const APP_WWW_RECORDS: readonly string[] = times(2, "AWS::Route53::RecordSet");
 
@@ -305,6 +307,7 @@ function expectedStacks(stageList: readonly StageConfig[]): ExpectedStack[] {
       resourceTypes: [
         ...RESOURCE_TYPES.app,
         ...(s.opsEmail !== null ? [APP_OPS_SUBSCRIPTION] : []),
+        ...(s.alarms ? [APP_FAILURE_QUEUE_ALARM] : []),
         ...(s.siteWwwRedirect ? APP_WWW_RECORDS : []),
       ],
       dependsOn: [`${PREFIX[s.stage]}-Stateful`, `${PREFIX[s.stage]}-Edge`],
@@ -749,6 +752,50 @@ describe.each(STAGE_SETS)("buildApp(%s)", (label: string, stageList: readonly St
     });
   });
 
+  describe("S08 the failure-queue alarm in the app", () => {
+    type Resources = Record<string, { Type: string }>;
+    const resourcesOf = (id: string): Resources => (artifact(id).template as { Resources?: Resources }).Resources ?? {};
+    const alarmCount = (id: string): number =>
+      Object.values(resourcesOf(id)).filter((r) => r.Type === "AWS::CloudWatch::Alarm").length;
+
+    // Guards the oracle: the alarm exists in exactly the stages whose config turns alarms on.
+    it.each(expected.filter((e: ExpectedStack) => e.kind === "app"))(
+      "S08 R3.2 $id has one AWS::CloudWatch::Alarm exactly when its stage has alarms on",
+      (e: ExpectedStack) => {
+        const config = stageList.find((s: StageConfig) => s.stage === e.stage);
+        expect(alarmCount(e.id)).toBe(config?.alarms === true ? 1 : 0);
+      },
+    );
+
+    it("S08 R3.2 with the real config, TennisProd-App has exactly one alarm and TennisDev-App none", () => {
+      if (label !== "config.ts stages") return;
+      expect(alarmCount("TennisProd-App")).toBe(1);
+      expect(alarmCount("TennisDev-App")).toBe(0);
+    });
+
+    it("S08 R4.2 the alarm is MonitoringFailureQueueAlarm<hash>, and the ops topic keeps its S06 logical ID", () => {
+      const withAlarms = expected.filter(
+        (e: ExpectedStack) => e.kind === "app" && stageList.find((s: StageConfig) => s.stage === e.stage)?.alarms === true,
+      );
+      expect(withAlarms).toHaveLength(1);
+      for (const e of withAlarms) {
+        const ids = Object.keys(resourcesOf(e.id));
+        const alarmIds = ids.filter((id: string) => resourcesOf(e.id)[id]?.Type === "AWS::CloudWatch::Alarm");
+        expect(alarmIds).toHaveLength(1);
+        expect(alarmIds[0]).toMatch(/^MonitoringFailureQueueAlarm[0-9A-F]{8}$/);
+        expect(ids.filter((id: string) => /^MonitoringOpsTopic[0-9A-F]{8}$/.test(id))).toHaveLength(1);
+      }
+    });
+
+    it.each(expected.filter((e: ExpectedStack) => e.kind !== "app"))(
+      "S08 R4.6 $id has no new resource type",
+      (e: ExpectedStack) => {
+        const types = Object.values(resourcesOf(e.id)).map((r) => r.Type);
+        expect(types).not.toContain("AWS::CloudWatch::Alarm");
+        expect(types.sort()).toEqual([...RESOURCE_TYPES[e.kind]].sort());
+      },
+    );
+  });
   describe("S07 R3.2 PreferencesApi reads its own stage's Stateful outputs", () => {
     // Each value is resolved through the Stateful template's outputs, and every weak reference must name the App
     // stack's own Stateful stack, so a pool, client or table taken from the other stage fails.

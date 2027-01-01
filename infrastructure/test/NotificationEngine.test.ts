@@ -1391,6 +1391,43 @@ describe("NotificationEngine (construct in a bare stack)", () => {
     });
   });
 
+  describe("S08 R4.1 failureQueues", () => {
+    // S08 design D1 order; Monitoring's alarm reads the queues in this order.
+    const FAILURE_QUEUE_IDS = [
+      "CourtCheckDlq",
+      "ScheduleDlq",
+      "StreamHandlerFailures",
+      "SyncFailures",
+      "UserNotificationDlq",
+    ] as const;
+    // The four logical IDs already in S05_ENGINE_RESOURCES and S07_ENGINE_RESOURCES; the fifth is S06's.
+    const KNOWN_LOGICAL_IDS = [
+      "NotificationEngineCourtCheckDlqC4171974",
+      "NotificationEngineScheduleDlqA011E84D",
+      "NotificationEngineStreamHandlerFailures9A0F4E99",
+      "NotificationEngineSyncFailuresF0DD6F3D",
+    ];
+
+    it("holds the five failure queues, in the D1 order, under their existing logical IDs", () => {
+      const ids = build.engine.failureQueues.map((q) => logicalId(q));
+      expect(ids).toEqual(FAILURE_QUEUE_IDS.map((id: QueueId) => queueLogicalId(build.engine, id)));
+      expect(ids.slice(0, 4)).toEqual(KNOWN_LOGICAL_IDS);
+      expect(ids[4]).toMatch(/^NotificationEngineUserNotificationDlq[0-9A-F]{8}$/);
+      for (const id of ids) expect(build.resources[id]?.Type).toBe("AWS::SQS::Queue");
+    });
+
+    it("lists queues that are the engine's own children, not copies", () => {
+      expect(build.engine.failureQueues).toHaveLength(5);
+      expect(build.engine.failureQueues.map((q) => q.node.id)).toEqual([...FAILURE_QUEUE_IDS]);
+    });
+
+    it("leaves the engine's resources and logical IDs unchanged", () => {
+      const locked = [...S05_ENGINE_RESOURCES, ...S07_ENGINE_RESOURCES];
+      for (const [id, type] of locked) expect(build.resources[id]?.Type).toBe(type);
+      expect(ofType(build, "AWS::SQS::Queue")).toHaveLength(QUEUE_IDS.length);
+      expect(ofType(build, "AWS::CloudWatch::Alarm")).toHaveLength(0);
+    });
+  });
   // Values from the S06 design's "Infrastructure values" (INFRASTRUCTURE.md §6.4). Each queue's TLS-only policy is
   // checked by the QUEUE_IDS case in "R12.2 / R12.3 queues" above.
   describe("S06 R11.2 / R11.3 user-notification queues", () => {

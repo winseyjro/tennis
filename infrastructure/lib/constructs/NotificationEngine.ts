@@ -6,7 +6,7 @@ import { FilterCriteria, FilterRule, StartingPosition } from "aws-cdk-lib/aws-la
 import { DynamoEventSource, SqsDlq, SqsEventSource } from "aws-cdk-lib/aws-lambda-event-sources";
 import { ContextAttribute, Schedule, ScheduleExpression, ScheduleTargetInput } from "aws-cdk-lib/aws-scheduler";
 import { LambdaInvoke } from "aws-cdk-lib/aws-scheduler-targets";
-import { Queue, QueueEncryption, type QueueProps } from "aws-cdk-lib/aws-sqs";
+import { type IQueue, Queue, QueueEncryption, type QueueProps } from "aws-cdk-lib/aws-sqs";
 import { Construct } from "constructs";
 import type { StageConfig } from "../config";
 import type { SesSending } from "./EmailSending";
@@ -54,8 +54,14 @@ const FAILURE_RETENTION: Duration = Duration.days(14);
  * the stream mapping would restart it at LATEST and drop changes made in between.
  */
 export class NotificationEngine extends Construct {
-  // `config` is part of the design's binding props (and DataTables takes it the same way) so S08 can read
-  // `config.alarms` here without changing every caller; nothing on the S02 path depends on the stage yet.
+  /**
+   * The five failure queues in S08 D1's order: CourtCheckDlq, ScheduleDlq, StreamHandlerFailures, SyncFailures,
+   * UserNotificationDlq. Monitoring builds its one alarm over them (S08 D2).
+   */
+  readonly failureQueues: readonly IQueue[];
+
+  // `config` is part of the design's binding props (and DataTables takes it the same way) so callers pass the stage
+  // without a later signature change; the alarm gate lives in Monitoring (S08 D2), so the engine doesn't read it.
   // eslint-disable-next-line awscdk/no-unused-props
   constructor(scope: Construct, id: string, props: NotificationEngineProps) {
     super(scope, id);
@@ -279,6 +285,9 @@ export class NotificationEngine extends Construct {
     // because the queue is created after SubscriptionSync; addEnvironment and grant keep every existing ID in place.
     subscriptionSync.fn.addEnvironment("USER_NOTIFICATION_QUEUE_URL", userNotificationQueue.queueUrl);
     userNotificationQueue.grant(subscriptionSync.fn, "sqs:SendMessage");
+
+    // S08 D1, D2: the order is the alarm's metric order (m1 to m5), so it is fixed here and pinned by the engine test.
+    this.failureQueues = [courtCheckDlq, scheduleDlq, streamFailures, syncFailures, userNotificationDlq];
 
     // --- Notifier (S06 D24, D25): UserNotificationQueue → Notifier → SES, AP-05 to AP-08.
     const notifier = new TennisFunction(this, "Notifier", {

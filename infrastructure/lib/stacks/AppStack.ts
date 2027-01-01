@@ -66,7 +66,7 @@ export class AppStack extends Stack {
     const email = new EmailSending(this, "EmailSending", { config: props.config, opsTopic: monitoring.opsTopic });
 
     // Construct ID fixed: it is part of every engine resource's logical ID (design D22).
-    new NotificationEngine(this, "NotificationEngine", {
+    const engine = new NotificationEngine(this, "NotificationEngine", {
       config: props.config,
       courtAvailability: props.tables.courtAvailability,
       userPreferences: props.tables.userPreferences,
@@ -78,6 +78,9 @@ export class AppStack extends Stack {
       siteUrl: `https://${props.config.siteDomain}`,
     });
 
+    // Monitoring is built before the engine, so it can't take the queues in its constructor; the alarm is added here
+    // instead (S08 D2). It does nothing unless config.alarms is set.
+    monitoring.addFailureQueueAlarm(engine.failureQueues);
     // Construct ID fixed for the same reason (S07 design "PreferencesApi").
     const api = new PreferencesApi(this, "PreferencesApi", {
       config: props.config,
