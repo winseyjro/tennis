@@ -350,6 +350,19 @@ Order the tasks test-first:
 | Verification | Unit, property and component tests with axe checks, and a 500-court synthetic catalogue. Dev evidence: the finder on a phone and a desktop width after Deploy_A; each new court's live slots and a scheduled run writing them after Deploy_B. |
 | Deploy | Dev (gate 5): `TennisDev-App`, twice. |
 | Scope changes | As built:<br/>• **Finder UI:** one search box (postcode sorts by distance, a park or borough name filters), chosen courts as chips. Phones show 3 rows and "Show N more"; from `sm` up a scroll window about 3 rows tall (replaced the first "8 rows at a time" paging). The landing "Courts we watch" list reuses the window logic (compact list on phones).<br/>• **"Use my location" is temporarily disabled** (R7.10, R7.11): its code is commented under `LOCATION` markers and its tests are skipped; restore both together. The placeholder is "Postcode, park or court name".<br/>• **Seven new Better courts** added (Islington indoor, Rosemary Gardens, Lee Valley indoor and outdoor, Gunnersbury, Whitton, Haggerston), so the catalogue has 10.<br/>• **Follow-ups:** the landing hero's court lines follow the screen orientation; the Alerts screen has a "Discard changes" button; the banner, tablet top bar and laptop sidebar are sticky.<br/>• **Deploy_B evidence:** the user confirmed the deploy and the pages looked right; the R14.4 worker-log paste was not captured.<br/>• **Remains:** other Better activities that sell out less (Hampton, Teddington, Burnt Oak, Queensmead, Britannia, Charlton, New Barnet, Waltham Forest, Sutton); every ClubSpark venue, including S12's five, which wait for ClubSpark's Cloudflare rule; fixing S12's Victoria Park entry (it is the Glasgow park; the London one is `VictoriaParkLONDON`); restoring "Use my location". |
+### S18 · `18-privacy-notice`
+| | |
+|---|---|
+| Status | **Draft** (2027-01-01), waiting on gate 1 (design Q1–Q5). |
+| Order | Its own branch from `main`, after S16 is deployed (the notice names the `help@` inbox) and before S11. |
+| Implements | S10's hand-off "privacy notice". UK GDPR Articles 13 and 14: privacy information where people sign up. The ICO self-assessment says no fee is due. |
+| Scope | A public, prerendered `/privacy` page (lazy chunk, text in `content/privacy.ts`); a "Privacy notice" link in the public footer and under the sign-up form's submit button (new tab); a manual account-deletion runbook, tried once on a dev test user. |
+| Must not change | The CSP; `frontend/package.json` and the size budgets; the footer's existing text; the sign-up form's behaviour; `backend/`, `packages/`, `legacy/`; every `TennisProd-*` stack. |
+| Key criteria | See `requirements.md` R1–R8. |
+| Verification | Content, component, prerender and manifest tests. Dev evidence: `/privacy` signed out, both links, and the deletion runbook run on a test user. |
+| Deploy | Dev (gate 5): `TennisDev-App` (web content, and the routing function if it embeds the manifest). Prod comes with S11. |
+| Scope changes | None yet. |
+
 **Region (confirmed in S01).** The old stack, `TennisNotifierStack`, is deployed in eu-west-2 (London), account
 `711801599713`, with the aws-vault profile `tennis`. Everything new goes there too, with two exceptions that AWS
 requires in us-east-1 for CloudFront: the web ACL and the site's ACM certificate. S09 puts both in a per-stage Edge
@@ -381,6 +394,7 @@ protection on. S09 bootstrapped us-east-1 on 2026-12-29 with the default qualifi
 | S15 | 8 | One link in two places; no backend or infrastructure change |
 | S16 | 12 | Receive-only support inbox in `TennisAccount`: a forwarding Lambda, a receipt rule and DNS; one deploy |
 | S17 | 16 | A finder with postcode search (first), then seven Better courts; two dev deploys |
+| S18 | 11 | A static `/privacy` page, two links and a manual deletion runbook; one dev deploy |
 
 Each task should be a diff you can review in a few minutes. If a task's diff is larger than about 300 changed lines
 (not counting generated files and fixtures), split it.

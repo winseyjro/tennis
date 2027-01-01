@@ -22,7 +22,7 @@ Conventions:
 
 ## Tasks
 
-- [-] 1. Starting point
+- [x] 1. Starting point
   - Confirm `spec/16-support-inbox` is branched from `main` (done 2027-01-01, at `fa5b87c`) with
     `.kiro/specs/16-support-inbox/` carried over as untracked files, and commit the spec files as the first commit
   - USER-RUN, read-only, in eu-west-2:
@@ -56,8 +56,8 @@ Conventions:
       frontend-build 6.0s, integration 9.2s, infrastructure-tests 46.0s (23 suites, 2,388 tests, 7 snapshots), synth
       8.2s, audit 1.9s (only the existing test-only `parse5` exception).
 
-- [ ] 2. Config and `AccountOptions`
-  - [~] 2.1 Write failing tests
+- [x] 2. Config and `AccountOptions`
+  - [x] 2.1 Write failing tests
     - `infrastructure/test/config.test.ts`: `S16 R8.1`. `SUPPORT_ADDRESS` is `help@courtping.net`,
       `FORWARDING_ADDRESS` is `forwarding@courtping.net`, both on `HOSTED_ZONE.zoneName`, and `SUPPORT_FORWARD_TO`
       equals `BUDGET_ALERT_EMAIL`
@@ -65,14 +65,14 @@ Conventions:
       expected change). The budget's logical ID case is unchanged
     - Run both files: only the new cases fail
     - _Requirements: 8.1, 8.3_
-  - [~] 2.2 Implement
+  - [x] 2.2 Implement
     - `infrastructure/lib/config.ts`: the three constants with a "why" comment. `lib/app.ts`: `AccountOptions` gains
       `supportAddress`, `forwardingAddress` and `supportForwardTo`, passed to `AccountStack`. `bin/app.ts` passes the
       constants
     - _Requirements: 8.1_
 
-- [ ] 3. The header rewrite
-  - [~] 3.1 Write failing tests
+- [x] 3. The header rewrite
+  - [x] 3.1 Write failing tests
     - `backend/test/unit/application/services/rewriteForForwarding.test.ts`: `S16 R5.1–R5.7, R4.4`. Cases: a quoted
       display name, one with `"` and `\` in it, an RFC 2047 encoded name, no display name, no `From`; an existing
       `Reply-To` kept, `Reply-To` added from `From`, and none added without `From`; `To`, `Cc`, `Date` and
@@ -83,13 +83,13 @@ Conventions:
       one Marker_Header, and none of the R5.4 headers remains
     - Run them: they fail because the module doesn't exist
     - _Requirements: 4.4, 5.1–5.7_
-  - [~] 3.2 Implement
+  - [x] 3.2 Implement
     - `backend/src/application/services/rewriteForForwarding.ts`, as in design D3 and "Module layout". Works on
       `Uint8Array`, splits at the first blank line, and decodes only the header block (as latin1, so bytes round-trip)
     - _Requirements: 4.4, 5.1–5.7_
 
-- [ ] 4. The use case
-  - [~] 4.1 Write failing tests
+- [x] 4. The use case
+  - [x] 4.1 Write failing tests
     - `backend/test/unit/application/use-cases/ForwardSupportEmail.test.ts`, with in-memory `RawEmailStore` and
       `RawEmailSender` fakes and a recording logger: `S16 R4.1–R4.6`. A virus `FAIL` reads and sends nothing and logs
       `dropped-virus`; a message with the Marker_Header sends nothing and logs `dropped-loop`; otherwise one send
@@ -98,13 +98,13 @@ Conventions:
       `outcome`
     - Run it: it fails because the module doesn't exist
     - _Requirements: 4.1–4.6_
-  - [~] 4.2 Implement
+  - [x] 4.2 Implement
     - `application/ports/RawEmailStore.ts`, `application/ports/RawEmailSender.ts`,
       `application/use-cases/ForwardSupportEmail.ts`
     - _Requirements: 4.1–4.6_
 
-- [ ] 5. Adapters
-  - [~] 5.1 Write failing tests
+- [x] 5. Adapters
+  - [x] 5.1 Write failing tests
     - `backend/test/unit/adapters/s3/S3RawEmailStore.test.ts`: `S16 R4.3, R4.5`. With a recording client: one
       `GetObjectCommand` for the bucket and `inbound/<messageId>`; the body's bytes are returned; an SDK error is
       rethrown with no `cause` that could name an address (as `EmailSendError` does)
@@ -115,13 +115,13 @@ Conventions:
       (an expected change)
     - Run them: only the new cases fail
     - _Requirements: 4.3, 4.5_
-  - [~] 5.2 Implement
+  - [x] 5.2 Implement
     - `npm install -w backend @aws-sdk/client-s3@3.1197.0 --save-exact`. `adapters/s3/S3RawEmailStore.ts` and
       `adapters/ses/SesRawEmailSender.ts`
     - _Requirements: 4.3, 4.5_
 
-- [ ] 6. Environment, composition and entrypoint
-  - [~] 6.1 Write failing tests
+- [x] 6. Environment, composition and entrypoint
+  - [x] 6.1 Write failing tests
     - `backend/test/unit/config/env.test.ts`: `S16 R6.2`. `SupportForwarderEnv` accepts the three variables and
       rejects a missing or empty one
     - `backend/test/fixtures/ses/receipt-event.json`: an SES receipt event in the documented Lambda action shape,
@@ -133,14 +133,14 @@ Conventions:
       folders (an expected change)
     - Run them: only the new cases fail
     - _Requirements: 4.3, 4.7, 6.2, 6.5_
-  - [~] 6.2 Implement
+  - [x] 6.2 Implement
     - `config/env.ts` (`SupportForwarderEnv`), `composition/forwardSupportEmail.ts`,
       `entrypoints/mail/createForwardSupportEmailHandler.ts` and `entrypoints/mail/forward-support-email.ts`
     - Run `npm run verify`'s `layer-rules` and `unit` steps
     - _Requirements: 4.7, 6.2, 6.5_
 
-- [ ] 7. `SupportInbox`: identity, DNS and bucket
-  - [~] 7.1 Write failing tests
+- [x] 7. `SupportInbox`: identity, DNS and bucket
+  - [x] 7.1 Write failing tests
     - `infrastructure/test/SupportInbox.test.ts`: `S16 R1.1–R1.6, R3.1–R3.5, R8.6`. The `AWS::SES::EmailIdentity` for
       `courtping.net` with Easy DKIM RSA 2048 and MAIL FROM `bounce.courtping.net`; the three DKIM CNAMEs, the MAIL
       FROM MX and SPF; the apex MX with exactly one value; `_dmarc.courtping.net` with exactly `"v=DMARC1; p=none"`;
@@ -152,7 +152,7 @@ Conventions:
       WorkMail resource
     - Run it: it fails because the construct doesn't exist
     - _Requirements: 1.1–1.6, 3.1–3.5, 8.6_
-  - [~] 7.2 Implement
+  - [x] 7.2 Implement
     - `infrastructure/lib/constructs/SupportInbox.ts`: the identity (with `Identity.publicHostedZone`, since the
       apex is the zone's own name; see S06 D37), the MX and DMARC records, and the bucket, with "why" comments (D2,
       D4, D5, D8)
@@ -160,10 +160,21 @@ Conventions:
       the rule ARN without a dependency cycle. When task 8 adds the rule, check whether the CDK `S3` action also adds
       its `aws:Referer` statement; if it does, build that action with the L1 `CfnReceiptRule` instead, so the weaker
       statement isn't in the template. Record which you used
+    - Done: `infrastructure/lib/constructs/SupportInbox.ts`; `SupportInbox.test.ts` 19/19, `tsc --noEmit -p
+      infrastructure`, eslint and prettier clean. Not wired into `AccountStack` (task 8.2)
+    - Decisions: the identity uses `Identity.publicHostedZone(zone)` with `bounce.<apex>` MAIL FROM; the apex MX and
+      DMARC are `MxRecord` (no `recordName`, so it's the zone apex) and `TxtRecord`; `RemovalPolicies.of(this)` applies
+      `RETAIN` to the whole scope (identity, its L1 records, bucket, bucket policy). `bucket` and `identity` are
+      exposed as `IBucket` and `IEmailIdentity` because the `awscdk/no-construct-in-public-property-of-construct`
+      lint rule rejects concrete construct types. The SES statement is hand-written, with `StringEquals`
+      `aws:SourceAccount` and `ArnLike` `aws:SourceArn` from `Stack.of(this)`'s account and region, and no
+      `aws:Referer`. Props: `hostedZone { hostedZoneId, zoneName }` and `ruleSetName`.
+    - For task 8: still to check whether the CDK `S3` receipt action adds an `aws:Referer` statement. If it does, use
+      the L1 `CfnReceiptRule` for that action. Record which was used here then. (Not yet known; not checked in 7.2.)
     - _Requirements: 1.1–1.6, 3.1–3.5_
 
-- [ ] 8. `SupportInbox`: rule set, Forwarder and activation
-  - [~] 8.1 Write failing tests
+- [x] 8. `SupportInbox`: rule set, Forwarder and activation
+  - [x] 8.1 Write failing tests
     - `infrastructure/test/SupportInbox.test.ts`: `S16 R2.1–R2.5, R6.1–R6.4`. One rule, recipients
       exactly [Support_Address], `ScanEnabled`, `TlsPolicy: Require`, actions S3 (`inbound/`) then Lambda (`Event`);
       the custom resource's create and update call `SetActiveReceiptRuleSet` with the set's name, its delete call has
@@ -177,21 +188,76 @@ Conventions:
     - `infrastructure/test/nag.test.ts`: the app synthesises with no unacknowledged finding
     - Run them: only the new and expected cases fail
     - _Requirements: 2.1–2.5, 6.1–6.4, 8.2–8.4, 8.7_
-  - [~] 8.2 Implement
+  - [x] 8.2 Implement
     - Complete `SupportInbox.ts` with the `ReceiptRuleSet`, its rule, the Forwarder (`TennisFunction`), the
       `AwsCustomResource` (with its own log group retained for a month) with hand-written policy statements (S13
       D22). Add `SupportInbox` to `AccountStack`
     - cdk-nag suppressions, each with its reason (for example `AwsSolutions-S1` on the Inbound_Bucket, as in
       `WebHosting`)
     - _Requirements: 2.1–2.5, 6.1–6.4, 8.2, 8.7_
+    - **Task 8.2 record (2027-01-01):**
+      - **D8: L1 used.** In aws-cdk-lib 2.279.0 the `aws-ses-actions` `S3` action's `bind()` doesn't add an
+        `aws:Referer` statement. It adds its own `s3:PutObject` statement for `ses.amazonaws.com`, conditioned only on
+        `aws:SourceAccount`. That is still a second, weaker SES put statement, which R3.3 forbids, so the rule set and
+        rule are L1 `CfnReceiptRuleSet` / `CfnReceiptRule` with the S3 and Lambda actions written by hand. The bucket
+        has only the hand-written statement and the SSL deny.
+      - The rule set's fixed name is `courtping-support` (`AccountStack.ts`). `AccountStack` receives prod's
+        `hostedZone` from `buildApp`, because `lib/` may not value-import `config.ts` (R7.3 in `app.test.ts`).
+      - The Forwarder's `ses:SendEmail` resource is `formatArn` of `identity/<apex>`, not the identity's `Ref`. The
+        rule depends on the bucket policy and on SES's invoke permission, because SES checks both when the rule is
+        created. The activation depends on the rule, so on delete it deactivates before the rule and set go. The
+        invoke permission has `SourceAccount` but no `SourceArn`: naming the rule would create a cycle.
+      - Activation: `AwsCustomResource` with `installLatestAwsSdk: false`, its own `ActivationLogs` group (one month,
+        `RETAIN`), and its own `ActivationRole` (`AWSLambdaBasicExecutionRole` only). The single statement comes from
+        `AwsCustomResourcePolicy.fromStatements`: `ses:SetActiveReceiptRuleSet` on `*`.
+      - CDK creates the provider as a stack-scoped singleton (`TennisAccount/AWS679f…`), outside `SupportInbox/`,
+        where `nag.test.ts` forbids acknowledgements. With our own role, its IAM4 finding moves under `SupportInbox`.
+        Its `AwsSolutions-L1` finding (CDK picks `nodejs24.x` as eu-west-2's latest) is cleared by setting the
+        singleton's `CfnFunction.runtime` to `nodejs26.x`, the runtime every `TennisFunction` uses. It is not
+        acknowledged. **Check after deploy (task 10) that activation succeeds on `nodejs26.x`.**
+      - Acknowledgements, all under `TennisAccount/SupportInbox/`, each with a reason: `AwsSolutions-S1` (bucket),
+        `AwsSolutions-IAM5[Resource::*]` (activation policy), `AwsSolutions-IAM4[…AWSLambdaBasicExecutionRole]`
+        (ActivationRole), and `AwsSolutions-IAM5[Resource::<bucket>.Arn/inbound/*]` (Forwarder's DefaultPolicy).
+        `TennisFunction` adds its usual two acknowledgements for the Forwarder.
+      - Retention is now applied per resource (identity with its records, MX, DMARC, bucket with its policy) instead
+        of `RemovalPolicies.of(this)`, so it doesn't also catch the function and role resources.
+      - **Snapshots.** `TennisProd-App` and `TennisDev-App` differ only in `Code.S3Key`: 8 of 9 functions per stack,
+        16 lines in all. Every other stage snapshot is unchanged. Cause: in tasks 5–6, `composition/clients.ts` gained
+        the `@aws-sdk/client-s3` import and `s3Client()`, and `config/env.ts` gained `SupportForwarderEnv`. Every
+        bundle that imports either module has new content, so its asset hash changes. `ListCourts` imports neither,
+        and its hash is unchanged. Confirmed with an A/B run in a temporary `git worktree` at `9d613d0`. The absolute
+        hashes there differ from the committed ones, because the bundles depend on the checkout path. Copying only
+        `backend/src`, `backend/package.json` and `package-lock.json` from the working tree moved the same 8 of 9
+        hashes per App stack and nothing else. The worktree was then removed. Updated snapshots: `TennisProd-App`,
+        `TennisDev-App` (S3Key only) and `TennisAccount` (additions only; the budget is unchanged). The Stateful and
+        Edge snapshots weren't touched. S3 client code doesn't reach the other bundles: only the Forwarder's bundle
+        contains `GetObjectCommand`.
+      - Results: infrastructure `jest` 24 suites, 2,438 tests, 7 snapshots passed. `npm run build` (all
+        typechecks) and `npm run lint` clean. `npx cdk synth --strict` in `infrastructure/` with no credentials
+        (`env -i`, AWS config and credentials files set to `/dev/null`) succeeded for all 7 stacks.
 
-- [~] 9. Checkpoint
+- [x] 9. Checkpoint
   - Run `npm run verify` and paste its summary
   - Run `npx cdk synth --strict` in `infrastructure/` with no credentials
   - `git status --short frontend packages legacy` is empty (R8.5)
   - _Requirements: 8.4, 8.5, 9.1_
+  - **Task 9 record (2027-01-01):**
+    - `npm run verify`: all 9 steps passed. typecheck 10.5s, lint 11.9s, layer-rules 1.0s, unit 33.6s,
+      frontend-build 6.0s, integration 9.3s, infrastructure-tests 51.5s, synth 8.6s, audit 2.0s (only the existing
+      test-only `parse5` exception).
+    - `npx cdk synth --strict` in `infrastructure/` with `env -i` and the AWS config and credentials files set to
+      `/dev/null`: succeeded for all 7 stacks.
+    - `git status --short frontend packages legacy`: empty (R8.5 holds).
+    - **Deviation from R8.4:** R8.4 says the six stage snapshots are unchanged. `TennisProd-App` and
+      `TennisDev-App` snapshots changed in task 8.2, in `Code.S3Key` only (8 of 9 functions per stack). Cause: backend
+      source changed (`composition/clients.ts` and `config/env.ts`), so Lambda bundle content hashes changed. The
+      Stateful and Edge snapshots are unchanged. See the task 8.2 record.
+    - Stray folder: `backend/test/fixtures/layers/generated-Rcogte/` (a `src/config/imports-*.ts` tree, dated
+      21:17) looks like a leftover temporary fixture from an interrupted `layer-rules` test run. It is untracked,
+      not staged and not deleted. It is safe to remove by hand.
+    - Commits: made on `spec/16-support-inbox`, files staged by name. No `tasks.meta.json`, no stray folder.
 
-- [~] 10. Deploy (gate 5, USER-RUN)
+- [ ] 10. Deploy (gate 5, USER-RUN)
   - You run, after reading the agent's summary of the expected diff, in `infrastructure/`:
     - `aws-vault exec tennis -- npx cdk diff` for every stack. The agent checks that `TennisAccount` adds only
       `SupportInbox` resources and every other stack's diff is empty (R9.2)
@@ -200,7 +266,7 @@ Conventions:
     DKIM is `SUCCESS`, and `aws ses describe-active-receipt-rule-set --region eu-west-2` (R9.3)
   - _Requirements: 9.1–9.3_
 
-- [~] 11. Evidence (USER-RUN, the agent checks)
+- [ ] 11. Evidence (USER-RUN, the agent checks)
   - From an outside address, send a test message to `help@courtping.net`. Paste the Forwarded_Copy's `From`,
     `Reply-To`, `To` and `Authentication-Results` lines, and confirm Reply addresses the outside sender and DKIM and
     SPF pass (R9.4)
@@ -208,7 +274,7 @@ Conventions:
   - Paste the Forwarder's log line for each message from CloudWatch Logs (R9.7)
   - _Requirements: 9.4, 9.6, 9.7_
 
-- [~] 12. Update docs and close out
+- [ ] 12. Update docs and close out
   - INFRASTRUCTURE.md: `TennisAccount`, the DNS records, the SES identity and rule set, and the IAM (R10.1)
   - FRONTEND.md's known-limits line on `help@` (R10.2)
   - SPEC_IMPLEMENTATION_PLAN.md: S16 done with any scope changes; S10's hand-off (a) and open item (f) closed by S16, with replying as `help@`
