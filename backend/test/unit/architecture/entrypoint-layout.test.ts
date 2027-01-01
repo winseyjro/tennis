@@ -27,6 +27,7 @@ interface EntryLayout {
 }
 
 const API: string = "entrypoints/api";
+const MAIL: string = "entrypoints/mail";
 const ENGINE: string = "entrypoints/engine";
 const MAPPERS: string = `${API}/mappers.ts`;
 const OBSERVABILITY: string = "entrypoints/shared/observability";
@@ -92,6 +93,13 @@ const ENTRIES: readonly EntryLayout[] = [
     factory: `${API}/createListCourtsHandler`,
     factoryName: "createListCourtsHandler",
     builder: ["composition/listCourts"],
+  },
+  // S16: the support-inbox Forwarder, invoked by an SES receipt rule rather than by SQS, a stream or API Gateway.
+  {
+    entry: `${MAIL}/forward-support-email.ts`,
+    factory: `${MAIL}/createForwardSupportEmailHandler`,
+    factoryName: "createForwardSupportEmailHandler",
+    builder: ["composition/forwardSupportEmail"],
   },
 ];
 
@@ -178,6 +186,11 @@ describe("R10.3 each Lambda has a wiring-only entry file and a handler factory (
     expect(apiFiles).toEqual([...entryAndFactoryFilesIn(API), MAPPERS].sort());
   });
 
+  it("S16 R6.5 entrypoints/mail holds exactly the Forwarder's entry and its factory", () => {
+    const mailFiles: string[] = FILES.filter((f: string) => path.dirname(f) === MAIL);
+    expect(mailFiles).toEqual(entryAndFactoryFilesIn(MAIL));
+    expect(mailFiles).toHaveLength(2);
+  });
   describe.each(ENTRIES)("$entry", (layout: EntryLayout) => {
     it("imports only its factory, its builder and the shared logger", () => {
       expect(FILES).toContain(layout.entry);
