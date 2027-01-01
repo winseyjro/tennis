@@ -17,7 +17,15 @@ import { ArtifactMetadataEntryType } from "aws-cdk-lib/cloud-assembly-schema";
 import { type CloudAssembly, type CloudFormationStackArtifact, SynthesisMessageLevel } from "aws-cdk-lib/cx-api";
 import { buildApp, type BuiltApp, stackPrefix } from "../lib/app";
 import { RequireRetention } from "../lib/aspects/RequireRetention";
-import { BUDGET_ALERT_EMAIL, stages, type StageConfig, type StageName } from "../lib/config";
+import {
+  BUDGET_ALERT_EMAIL,
+  FORWARDING_ADDRESS,
+  stages,
+  type StageConfig,
+  type StageName,
+  SUPPORT_ADDRESS,
+  SUPPORT_FORWARD_TO,
+} from "../lib/config";
 import { SiteEdge } from "../lib/constructs/SiteEdge";
 import { contentSecurityPolicy, renderIndexHtml } from "../lib/constructs/webContent";
 import { AccountStack } from "../lib/stacks/AccountStack";
@@ -126,7 +134,26 @@ const RESOURCE_TYPES: Readonly<Record<StackKind, readonly string[]>> = {
     "AWS::IAM::Role",
     "AWS::IAM::Policy",
   ],
-  account: ["AWS::CDK::Metadata", "AWS::Budgets::Budget"],
+  account: [
+    "AWS::CDK::Metadata",
+    "AWS::Budgets::Budget",
+    // S16 SupportInbox (task 8): the apex identity and its 7 records (3 DKIM CNAMEs, MAIL FROM MX and SPF, apex MX,
+    // DMARC), the inbound bucket and its policy, the rule set and its one rule, the Forwarder (function, log group,
+    // role, default policy, SES's invoke permission), and the activation custom resource with its provider function,
+    // log group, role and policy.
+    "AWS::SES::EmailIdentity",
+    ...times(7, "AWS::Route53::RecordSet"),
+    "AWS::S3::Bucket",
+    "AWS::S3::BucketPolicy",
+    "AWS::SES::ReceiptRuleSet",
+    "AWS::SES::ReceiptRule",
+    ...times(2, "AWS::Lambda::Function"),
+    ...times(2, "AWS::Logs::LogGroup"),
+    ...times(2, "AWS::IAM::Role"),
+    ...times(2, "AWS::IAM::Policy"),
+    "AWS::Lambda::Permission",
+    "Custom::AWS",
+  ],
 };
 
 /** Added to a stage's App list exactly when that stage has an opsEmail (S06 R10.6). */
@@ -226,6 +253,22 @@ const STAGE_SETS: ReadonlyArray<readonly [string, readonly StageConfig[], string
   ["variant stages", VARIANT_STAGES, "budget@account-variant.test"],
 ];
 
+// S16 R8.1: the three support-inbox addresses buildApp takes beside budgetAlertEmail. The config.ts set passes the
+// config.ts constants; the variant set passes `.test` addresses, so an address hard-coded in lib/ fails.
+const SUPPORT_OPTIONS: Readonly<
+  Record<string, { supportAddress: string; forwardingAddress: string; supportForwardTo: string }>
+> = {
+  "config.ts stages": {
+    supportAddress: SUPPORT_ADDRESS,
+    forwardingAddress: FORWARDING_ADDRESS,
+    supportForwardTo: SUPPORT_FORWARD_TO,
+  },
+  "variant stages": {
+    supportAddress: "help@account-variant.test",
+    forwardingAddress: "forwarding@account-variant.test",
+    supportForwardTo: "budget@account-variant.test",
+  },
+};
 /**
  * S13 R8.2 / R3.6: the address TennisAccount's budget emails, per stage set. Written from the design ("StageConfig",
  * Q7) and STAGE_SETS above, not read from config.ts, so a changed BUDGET_ALERT_EMAIL fails here.
@@ -378,7 +421,10 @@ describe.each(STAGE_SETS)("buildApp(%s)", (label: string, stageList: readonly St
 
   beforeAll(() => {
     const app: App = newCliLikeApp();
-    built = buildApp(app, stageList, { budgetAlertEmail });
+    built = buildApp(app, stageList, {
+      budgetAlertEmail,
+      ...SUPPORT_OPTIONS[label]!,
+    });
     assembly = app.synth();
   });
 
@@ -727,11 +773,28 @@ describe.each(STAGE_SETS)("buildApp(%s)", (label: string, stageList: readonly St
       return (artifact("TennisAccount").template as { Resources?: Resources }).Resources ?? {};
     }
 
-    it("R8.1 / R8.3 TennisAccount holds exactly one resource, the budget, under its locked logical ID", () => {
-      const own = Object.entries(accountResources()).filter(([, r]) => r.Type !== "AWS::CDK::Metadata");
-      expect(own.map(([id, r]) => [id, r.Type])).toEqual([[BUDGET_LOGICAL_ID, "AWS::Budgets::Budget"]]);
+    it("R8.3 TennisAccount's budget is still under its locked logical ID, and is the only budget", () => {
+      const budgets = Object.entries(accountResources()).filter(([, r]) => r.Type === "AWS::Budgets::Budget");
+      expect(budgets.map(([id]) => id)).toEqual([BUDGET_LOGICAL_ID]);
     });
 
+    it("S16 R8.1 the support, forwarding and forward-to addresses passed to buildApp reach the rule and the Forwarder", () => {
+      const options = SUPPORT_OPTIONS[label];
+      if (options === undefined) throw new Error(`no support options for ${label}`);
+      const all = Object.values(accountResources());
+      const rules = all.filter((r) => r.Type === "AWS::SES::ReceiptRule");
+      expect(rules).toHaveLength(1);
+      expect((rules[0]?.Properties?.["Rule"] as { Recipients?: unknown }).Recipients).toEqual([options.supportAddress]);
+      const forwarders = all.filter(
+        (r) =>
+          r.Type === "AWS::Lambda::Function" &&
+          "INBOUND_BUCKET" in ((r.Properties?.["Environment"] as { Variables?: object } | undefined)?.Variables ?? {}),
+      );
+      expect(forwarders).toHaveLength(1);
+      const variables = (forwarders[0]?.Properties?.["Environment"] as { Variables: Record<string, unknown> }).Variables;
+      expect(variables["FORWARD_TO"]).toBe(options.supportForwardTo);
+      expect(variables["FORWARDING_ADDRESS"]).toBe(options.forwardingAddress);
+    });
     it("R8.2 / R3.6 every budget notification emails only the budgetAlertEmail passed to buildApp", () => {
       const expectedAddress: string | undefined = BUDGET_SUBSCRIBER[label];
       if (expectedAddress === undefined) throw new Error(`no budget subscriber oracle for ${label}`);

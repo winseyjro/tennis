@@ -20,6 +20,7 @@ import { EmailSending } from "../lib/constructs/EmailSending";
 import { Monitoring } from "../lib/constructs/Monitoring";
 import { NotificationEngine } from "../lib/constructs/NotificationEngine";
 import { PreferencesApi } from "../lib/constructs/PreferencesApi";
+import { SupportInbox } from "../lib/constructs/SupportInbox";
 import { REPO_ROOT, TennisFunction } from "../lib/constructs/TennisFunction";
 import type { StageConfig } from "../lib/config";
 import { StatefulStack } from "../lib/stacks/StatefulStack";
@@ -66,7 +67,9 @@ const CHILD_TIMEOUT_MS = 30_000;
 
 type EngineFunctionId = "Orchestrator" | "Worker" | "StreamHandler" | "SubscriptionSync" | "Notifier";
 type ApiFunctionId = "GetPreferences" | "PutPreferences" | "ListNotifications" | "ListCourts";
-type FunctionId = EngineFunctionId | ApiFunctionId;
+// S16 R6.1: the support inbox's Forwarder, built by SupportInbox in the same stack.
+type MailFunctionId = "Forwarder";
+type FunctionId = EngineFunctionId | ApiFunctionId | MailFunctionId;
 const ENGINE_FUNCTION_IDS: readonly EngineFunctionId[] = [
   "Orchestrator",
   "Worker",
@@ -83,7 +86,8 @@ const API_FUNCTION_IDS: readonly ApiFunctionId[] = [
   "ListCourts",
 ];
 // Every function in the app: the esbuild count below checks that no function is left out of this list.
-const FUNCTION_IDS: readonly FunctionId[] = [...ENGINE_FUNCTION_IDS, ...API_FUNCTION_IDS];
+const MAIL_FUNCTION_IDS: readonly MailFunctionId[] = ["Forwarder"];
+const FUNCTION_IDS: readonly FunctionId[] = [...ENGINE_FUNCTION_IDS, ...API_FUNCTION_IDS, ...MAIL_FUNCTION_IDS];
 
 interface SpawnCall {
   readonly command: string;
@@ -201,13 +205,29 @@ function buildBundles(): { readonly bundles: readonly Bundle[]; readonly spawnCa
       userPreferences: stateful.tables.userPreferences,
       notificationHistory: stateful.tables.notificationHistory,
     });
+    // S16: a ruleset name and addresses unlike config.ts; the bundle reads only its own environment.
+    const inbox = new SupportInbox(stack, "SupportInbox", {
+      hostedZone: CONFIG.hostedZone,
+      ruleSetName: "bundle-test-rule-set",
+      supportAddress: "help@bundle-test.test",
+      forwardingAddress: "forwarding@bundle-test.test",
+      forwardTo: "owner@bundle-test.example",
+    });
     const spawnCalls: SpawnCall[] = (spy.mock.calls as unknown as ReadonlyArray<readonly unknown[]>).map(toSpawnCall);
     const resources = (Template.fromStack(stack).toJSON() as { Resources: Record<string, CfnFunction> }).Resources;
 
-    const bundles: Bundle[] = FUNCTION_IDS.map((id: FunctionId) => {
-      const parent = (ENGINE_FUNCTION_IDS as readonly FunctionId[]).includes(id) ? engine : api;
+    const bundles: Bundle[] = FUNCTION_IDS.flatMap((id: FunctionId): Bundle[] => {
+      const parent = (ENGINE_FUNCTION_IDS as readonly FunctionId[]).includes(id)
+        ? engine
+        : (MAIL_FUNCTION_IDS as readonly FunctionId[]).includes(id)
+          ? inbox
+          : api;
       const construct = parent.node.tryFindChild(id);
-      if (!(construct instanceof TennisFunction)) throw new Error(`${parent.node.id} has no TennisFunction ${id}`);
+      // A mail function that doesn't exist yet leaves only its own cases failing (bundleFor throws), not every bundle's.
+      if (!(construct instanceof TennisFunction)) {
+        if ((MAIL_FUNCTION_IDS as readonly FunctionId[]).includes(id)) return [];
+        throw new Error(`${parent.node.id} has no TennisFunction ${id}`);
+      }
       const logicalId = stack.getLogicalId(construct.fn.node.defaultChild as CfnElement);
       const props = (resources[logicalId] as CfnFunction).Properties;
       const dir = path.join(app.outdir, `asset.${props.Code.S3Key.replace(/\.zip$/, "")}`);
@@ -218,7 +238,7 @@ function buildBundles(): { readonly bundles: readonly Bundle[]; readonly spawnCa
           typeof value === "string" ? value : dummyFor(name),
         ]),
       );
-      return { id, dir, file: path.join(dir, "index.mjs"), environment };
+      return [{ id, dir, file: path.join(dir, "index.mjs"), environment }];
     });
     return { bundles, spawnCalls };
   } finally {

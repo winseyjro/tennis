@@ -31,7 +31,7 @@ import { Queue } from "aws-cdk-lib/aws-sqs";
 import type { CloudAssembly } from "aws-cdk-lib/cx-api";
 import type { IConstruct } from "constructs";
 import { buildApp, type BuiltApp } from "../lib/app";
-import { BUDGET_ALERT_EMAIL, stages, type StageConfig, type StageName } from "../lib/config";
+import { BUDGET_ALERT_EMAIL, FORWARDING_ADDRESS, SUPPORT_ADDRESS, SUPPORT_FORWARD_TO, stages, type StageConfig, type StageName } from "../lib/config";
 import { EmailSending } from "../lib/constructs/EmailSending";
 import { Monitoring } from "../lib/constructs/Monitoring";
 import { entry, NotificationEngine } from "../lib/constructs/NotificationEngine";
@@ -1815,7 +1815,12 @@ describe("buildApp(config.ts stages): NotificationEngine in AppStack", () => {
 
   beforeAll(() => {
     const app: App = newCliLikeApp();
-    built = buildApp(app, stages, { budgetAlertEmail: BUDGET_ALERT_EMAIL });
+    built = buildApp(app, stages, {
+      budgetAlertEmail: BUDGET_ALERT_EMAIL,
+      supportAddress: SUPPORT_ADDRESS,
+      forwardingAddress: FORWARDING_ADDRESS,
+      supportForwardTo: SUPPORT_FORWARD_TO,
+    });
     ({ threw, violations } = synthViolations(app));
     // App.synth caches its assembly, so this returns the one synthViolations built.
     assembly = threw ? undefined : app.synth();
