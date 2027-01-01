@@ -188,7 +188,7 @@ Conventions:
     - `infrastructure/test/nag.test.ts`: the app synthesises with no unacknowledged finding
     - Run them: only the new and expected cases fail
     - _Requirements: 2.1–2.5, 6.1–6.4, 8.2–8.4, 8.7_
-  - [x] 8.2 Implement
+  - [-] 8.2 Implement
     - Complete `SupportInbox.ts` with the `ReceiptRuleSet`, its rule, the Forwarder (`TennisFunction`), the
       `AwsCustomResource` (with its own log group retained for a month) with hand-written policy statements (S13
       D22). Add `SupportInbox` to `AccountStack`
@@ -196,6 +196,24 @@ Conventions:
       `WebHosting`)
     - _Requirements: 2.1–2.5, 6.1–6.4, 8.2, 8.7_
     - **Task 8.2 record (2027-01-01):**
+      - **Defect found at gate 5 (task 11), fixed in a follow-up:** the Forwarder's first real message failed with
+        `AccessDeniedException: ... not authorized to perform 'ses:SendRawEmail' on resource
+        'arn:aws:ses:eu-west-2:<acct>:identity/courtping.net'`, thrown from `SesRawEmailSender.send`. SESv2
+        `SendEmail` with `Content.Raw` is authorised as the IAM action `ses:SendRawEmail`. The role granted only
+        `ses:SendEmail` (copied from `EmailSending`, which sends simple content), and `SupportInbox.test.ts` pinned
+        that, so the test encoded the defect. Fix: the statement's action is now `ses:SendRawEmail` alone (least
+        privilege: the Forwarder never sends simple or template content), with the same apex identity resource and
+        `StringEquals` `ses:FromAddress` = Forwarding_Address. SES's IAM guide lists `ses:FromAddress` as applying to
+        both `SendEmail` and `SendRawEmail`
+        (https://docs.aws.amazon.com/ses/latest/dg/control-user-access.html), so the condition stays effective. The
+        R6.3 test cases were changed first and failed, then `SupportInbox.ts` was fixed. Only the `TennisAccount`
+        snapshot changed. `design.md` (Forwarder bullet and Assumptions) and R6.3 in `requirements.md` now say
+        `ses:SendRawEmail`. Lesson: the IAM action follows the content type, not the SESv2 operation name.
+      - **Log observation:** the error's `errorType` was `zx`, a minified class name. `TennisFunction` bundles with
+        `minify: true` and no `keepNames`, so every thrown SDK or custom error class is logged under its mangled
+        name in the Lambda runtime's error record. The message text is intact. Reported only; shared bundling is
+        unchanged. Other functions' logs weren't read (no credentials), but they share the bundling, so they have the
+        same property.
       - **D8: L1 used.** In aws-cdk-lib 2.279.0 the `aws-ses-actions` `S3` action's `bind()` doesn't add an
         `aws:Referer` statement. It adds its own `s3:PutObject` statement for `ses.amazonaws.com`, conditioned only on
         `aws:SourceAccount`. That is still a second, weaker SES put statement, which R3.3 forbids, so the rule set and
@@ -203,7 +221,7 @@ Conventions:
         has only the hand-written statement and the SSL deny.
       - The rule set's fixed name is `courtping-support` (`AccountStack.ts`). `AccountStack` receives prod's
         `hostedZone` from `buildApp`, because `lib/` may not value-import `config.ts` (R7.3 in `app.test.ts`).
-      - The Forwarder's `ses:SendEmail` resource is `formatArn` of `identity/<apex>`, not the identity's `Ref`. The
+      - The Forwarder's `ses:SendRawEmail` (was `ses:SendEmail`, see the defect below) resource is `formatArn` of `identity/<apex>`, not the identity's `Ref`. The
         rule depends on the bucket policy and on SES's invoke permission, because SES checks both when the rule is
         created. The activation depends on the rule, so on delete it deactivates before the rule and set go. The
         invoke permission has `SourceAccount` but no `SourceArn`: naming the rule would create a cycle.
@@ -257,7 +275,7 @@ Conventions:
       not staged and not deleted. It is safe to remove by hand.
     - Commits: made on `spec/16-support-inbox`, files staged by name. No `tasks.meta.json`, no stray folder.
 
-- [ ] 10. Deploy (gate 5, USER-RUN)
+- [x] 10. Deploy (gate 5, USER-RUN)
   - You run, after reading the agent's summary of the expected diff, in `infrastructure/`:
     - `aws-vault exec tennis -- npx cdk diff` for every stack. The agent checks that `TennisAccount` adds only
       `SupportInbox` resources and every other stack's diff is empty (R9.2)
@@ -267,6 +285,10 @@ Conventions:
   - _Requirements: 9.1–9.3_
 
 - [ ] 11. Evidence (USER-RUN, the agent checks)
+  - **First attempt failed:** the first test message failed with `AccessDeniedException` on `ses:SendRawEmail` (the
+    raw message is stored in S3 as `inbound/tic8m713p77hngefjb06c8a323omuct8j75kito1`). Fixed as recorded in the task
+    8.2 record; redeploy `TennisAccount`, then send a new message. The stored message can be replayed by invoking the
+    Forwarder with an SES event naming that message ID, if wanted.
   - From an outside address, send a test message to `help@courtping.net`. Paste the Forwarded_Copy's `From`,
     `Reply-To`, `To` and `Authentication-Results` lines, and confirm Reply addresses the outside sender and DKIM and
     SPF pass (R9.4)

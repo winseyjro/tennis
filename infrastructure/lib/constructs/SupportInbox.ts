@@ -176,12 +176,14 @@ export class SupportInbox extends Construct {
         resources: [this.bucket.arnForObjects("inbound/*")],
       }),
     );
-    // The SESv2 action is `ses:SendEmail`. The condition pins the From address, so the function can't send as
+    // SESv2 `SendEmail` with `Content.Raw` is authorised as `ses:SendRawEmail`, not `ses:SendEmail` (found at gate 5:
+    // the first deploy got AccessDenied). The Forwarder sends only raw content, so that is the one action it needs.
+    // `ses:FromAddress` is evaluated for it, so the condition pins the From address and the function can't send as
     // `help@` or anyone else on the identity (D3, S13 D22).
     forwarder.fn.addToRolePolicy(
       new PolicyStatement({
         effect: Effect.ALLOW,
-        actions: ["ses:SendEmail"],
+        actions: ["ses:SendRawEmail"],
         // Named from the literal apex rather than the identity's Ref, so the grant reads as the domain it covers.
         resources: [
           Stack.of(this).formatArn({

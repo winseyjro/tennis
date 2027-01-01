@@ -520,10 +520,13 @@ describe("S16 SupportInbox rule set, Forwarder and activation", () => {
     });
     const byAction = (action: string): PolicyStatement[] => statements.filter((s) => asList(s.Action).includes(action));
 
-    it("has exactly three statements: tracing, s3:GetObject and ses:SendEmail", () => {
+    // Found at gate 5: SESv2 `SendEmail` with `Content.Raw` is authorised as the IAM action `ses:SendRawEmail`, not
+    // `ses:SendEmail` (the deployed Forwarder got AccessDenied). The Forwarder only sends raw content, so
+    // `ses:SendRawEmail` alone is least privilege. `ses:FromAddress` applies to both actions.
+    it("has exactly three statements: tracing, s3:GetObject and ses:SendRawEmail", () => {
       expect(statements).toHaveLength(3);
       const actions = statements.map((s) => asList(s.Action).sort().join(",")).sort();
-      expect(actions).toEqual(["s3:GetObject", "ses:SendEmail", "xray:PutTelemetryRecords,xray:PutTraceSegments"].sort());
+      expect(actions).toEqual(["s3:GetObject", "ses:SendRawEmail", "xray:PutTelemetryRecords,xray:PutTraceSegments"].sort());
       expect(statements.every((s) => s.Effect === "Allow")).toBe(true);
     });
 
@@ -535,17 +538,17 @@ describe("S16 SupportInbox rule set, Forwarder and activation", () => {
       expect(s).not.toHaveProperty("Condition");
     });
 
-    it("allows ses:SendEmail only on the apex identity's ARN, and only from the Forwarding_Address", () => {
-      const [s] = byAction("ses:SendEmail");
-      expect(byAction("ses:SendEmail")).toHaveLength(1);
-      expect(asList(s?.Action)).toEqual(["ses:SendEmail"]);
+    it("allows ses:SendRawEmail only on the apex identity's ARN, and only from the Forwarding_Address", () => {
+      const [s] = byAction("ses:SendRawEmail");
+      expect(byAction("ses:SendRawEmail")).toHaveLength(1);
+      expect(asList(s?.Action)).toEqual(["ses:SendRawEmail"]);
       expect(asList(s?.Resource).map(flat)).toEqual([`arn:aws:ses:${REGION}:${ACCOUNT}:identity/${ZONE.zoneName}`]);
       expect(s?.Condition).toEqual({ StringEquals: { "ses:FromAddress": FORWARDING_ADDRESS } });
     });
 
-    it("grants nothing else: no ses:SendRawEmail, no wildcard action, and no resource other than X-Ray's '*'", () => {
+    it("grants nothing else: no ses:SendEmail, no wildcard action, and no resource other than X-Ray's '*'", () => {
       const all = statements.flatMap((s) => asList(s.Action));
-      expect(all).not.toContain("ses:SendRawEmail");
+      expect(all).not.toContain("ses:SendEmail");
       expect(all.filter((a) => a.includes("*"))).toEqual([]);
       const wildcard = statements.filter((s) => asList(s.Resource).includes("*"));
       expect(wildcard.map((s) => asList(s.Action).sort())).toEqual([["xray:PutTelemetryRecords", "xray:PutTraceSegments"]]);

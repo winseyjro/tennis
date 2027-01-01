@@ -45,7 +45,7 @@ You took every recommended answer on 2026-12-30.
     limited to this rule by `aws:SourceArn` (Q10), lifecycle expiry after Q4's period, `RETAIN`.
   - A receipt rule set with one rule for `help@courtping.net`: scan on, TLS required, then an S3 action (prefix
     `inbound/`) and a Lambda action (`Event` invocation). It's activated per Q6.
-  - The forwarding function (a `TennisFunction`), allowed only `s3:GetObject` on `inbound/*` and `ses:SendEmail` on the
+  - The forwarding function (a `TennisFunction`), allowed only `s3:GetObject` on `inbound/*` and `ses:SendRawEmail` on the
     apex identity, with `ses:FromAddress` = `forwarding@courtping.net` (D3).
 - **Backend** (see [Module layout](#module-layout)): an entrypoint `entrypoints/mail/forward-support-email.ts`, a
   `ForwardSupportEmail` use case, and a pure `rewriteForForwarding` service that holds the header rules (D3).
@@ -94,8 +94,9 @@ Checked on 2026-12-30:
 - `TennisAccount` holds only `CostGuardrails` and deploys to eu-west-2 (`lib/app.ts`).
 - SES production access was granted for the account in eu-west-2 on 2026-12-30 (S13), so the forwarder can send to
   any address.
-- `EmailSending` grants `ses:SendEmail` (the SESv2 action) with a `ses:FromAddress` condition, which the Forwarder's
-  grant copies.
+- `EmailSending` grants `ses:SendEmail` (the SESv2 action for simple content) with a `ses:FromAddress` condition.
+  The Forwarder's grant copies the condition but not the action: it sends raw content, which SESv2 authorises as
+  `ses:SendRawEmail`. (Found at gate 5: the first deploy had copied `ses:SendEmail` and got `AccessDeniedException`.)
 - `aws-cdk-lib` has `ReceiptRuleSet` and `ReceiptRule`, and `aws-ses-actions` has `S3` and `Lambda` actions. None of
   them activates a rule set.
 

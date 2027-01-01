@@ -120,7 +120,7 @@ and reply.
    512 MB of memory and a 30-second timeout.
 2. THE Forwarder's environment SHALL hold exactly `INBOUND_BUCKET`, `FORWARD_TO` and `FORWARDING_ADDRESS` beyond
    `TennisFunction`'s defaults, and the handler SHALL parse them once with the `SupportForwarderEnv` Zod schema.
-3. THE Forwarder's role SHALL allow only `s3:GetObject` on `<Inbound_Bucket>/inbound/*` and `ses:SendEmail` on the
+3. THE Forwarder's role SHALL allow only `s3:GetObject` on `<Inbound_Bucket>/inbound/*` and `ses:SendRawEmail` on the
    Apex_Identity's ARN with `StringEquals` `ses:FromAddress` = Forwarding_Address, apart from `TennisFunction`'s
    logging and tracing.
 4. ONLY `ses.amazonaws.com` from this account SHALL be allowed to invoke the Forwarder.

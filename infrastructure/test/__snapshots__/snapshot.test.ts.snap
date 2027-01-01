@@ -343,7 +343,7 @@ exports[`R8.4 stack template snapshots TennisAccount 1`] = `
               },
             },
             {
-              "Action": "ses:SendEmail",
+              "Action": "ses:SendRawEmail",
               "Condition": {
                 "StringEquals": {
                   "ses:FromAddress": "forwarding@courtping.net",
