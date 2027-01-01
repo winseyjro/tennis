@@ -18,7 +18,7 @@ function MainNavigation({ pathname }: { readonly pathname: string }): ReactEleme
         items={NAV_ITEMS}
         currentHref={pathname}
         orientation="vertical"
-        className="w-56 shrink-0 border-r border-line bg-surface p-4"
+        className="top-chrome sticky h-[calc(100dvh-3.5625rem-env(safe-area-inset-top,0px))] w-56 shrink-0 self-start overflow-y-auto border-r border-line bg-surface p-4"
       />
     );
   }
@@ -28,7 +28,7 @@ function MainNavigation({ pathname }: { readonly pathname: string }): ReactEleme
         items={NAV_ITEMS}
         currentHref={pathname}
         orientation="horizontal"
-        className="border-b border-line bg-surface px-4 sm:px-6"
+        className="top-chrome sticky z-30 border-b border-line bg-surface px-4 sm:px-6"
       />
     );
   }

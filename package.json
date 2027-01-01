@@ -20,6 +20,7 @@
     "lint": "eslint .",
     "synth": "tsx scripts/synth.ts",
     "trigger:dev": "tsx scripts/trigger-dev.ts",
+    "outcodes:build": "tsx scripts/build-outcodes.ts",
     "verify": "tsx scripts/verify.ts"
   },
   "devDependencies": {

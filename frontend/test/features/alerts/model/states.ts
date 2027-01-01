@@ -51,6 +51,10 @@ function court(id: string, name: string): CourtView {
     name,
     providerName: "Better",
     bookingUrlTemplate: `https://bookings.better.org.uk/location/islington-tennis-centre/${id}/{date}/by-time`,
+    lat: 51.55,
+    lng: -0.1,
+    area: "Islington",
+    courtCount: 2,
   };
 }
 // Not in alphabetical order, so nothing can pass by sorting.

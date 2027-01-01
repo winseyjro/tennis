@@ -25,17 +25,58 @@ export function hourLabel(hour: number): string {
   return hour === 24 ? "Midnight" : `${String(hour).padStart(2, "0")}:00`;
 }
 
-/** The court picker: a group named "Courts" holding one checkbox card per court (R16.1). */
-export function courtPicker(): HTMLElement {
-  return screen.getByRole("group", { name: "Courts" });
+/**
+ * The Court_Finder (S17 R8.1) in place of S10's court picker: a text box named "Find courts", a Result_List of rows
+ * (buttons with the checkbox role and aria-checked) and the chosen courts as "Remove <name>" chips.
+ */
+export function finderBox(): HTMLElement {
+  return screen.getByRole("textbox", { name: "Find courts" });
 }
 
-export function courtCards(): HTMLElement[] {
-  return within(courtPicker()).getAllByRole("checkbox");
+/**
+ * The finder's rows now listed. A row is a button with role checkbox; the day toggles are real checkbox inputs, so
+ * they are told apart by tag.
+ */
+export function courtRows(): HTMLElement[] {
+  return screen.queryAllByRole("checkbox").filter((element: HTMLElement) => element.tagName === "BUTTON");
 }
 
-export function courtCard(name: string): HTMLElement {
-  return within(courtPicker()).getByRole("checkbox", { name });
+/** One listed row by court name; its accessible name also carries the area, court count and provider. */
+export function courtRow(name: string): HTMLElement {
+  const exact: RegExp = new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
+  return screen.getByRole("checkbox", { name: exact });
+}
+
+/** The chosen courts' chips, in order. "Remove it" and "Remove them" belong to the unknown-court warning. */
+export function courtChips(): HTMLElement[] {
+  return screen
+    .queryAllByRole("button", { name: /^Remove / })
+    .filter((chip: HTMLElement) => !["Remove it", "Remove them"].includes(chip.getAttribute("aria-label") ?? ""));
+}
+
+/** The names of the chosen courts, read from the chips, in chip order. */
+export function chosenCourtNames(): string[] {
+  return courtChips().map((chip: HTMLElement) => (chip.getAttribute("aria-label") ?? "").replace(/^Remove /, ""));
+}
+
+/** Types `name` into the finder's box, so only the matching court is listed. */
+export async function findCourt(user: UserEvent, name: string): Promise<void> {
+  const box: HTMLElement = finderBox();
+  await user.clear(box);
+  await user.type(box, name);
+}
+
+/** Finds the court by name and presses its row, which picks it or drops it. */
+export async function toggleCourt(user: UserEvent, name: string): Promise<void> {
+  await findCourt(user, name);
+  await user.click(courtRow(name));
+}
+
+/** Removes every chosen court by pressing its chip. */
+export async function removeAllCourts(user: UserEvent): Promise<void> {
+  for (let chips: HTMLElement[] = courtChips(); chips.length > 0; chips = courtChips()) {
+    await user.click(chips[0] as HTMLElement);
+  }
 }
 
 /** The day toggles of "Same times every day" mode, a group named "Days" (R16.2). */

@@ -28,11 +28,13 @@ The repository is being rebuilt to a new design, one Kiro spec at a time
   and its DLQ, worker, stream handler). Since S04 `TennisDev-Stateful` also holds the UserPreferences,
   CourtSubscription and NotificationHistory tables, which no Lambda used until S07. Since S05 the engine polls three
   Better courts at Islington Tennis Centre: `highbury-tennis`, `tennis-court-outdoor` and `tufnell-park-tennis`
-  (`backend/src/domain/courts/courts.ts`). Since S12 it also polls five ClubSpark courts in London:
-  `brockwell-park-tennis`, `clapham-common-tennis`, `finsbury-park-tennis`, `victoria-park-tennis` and
-  `wimbledon-park-tennis` (S12 D10). The `Every15Minutes` schedule runs every 15 minutes from 07:00 to 21:45 and
+  (`backend/src/domain/courts/courts.ts`). Since S17 it polls ten Better courts (seven more in Islington, Waltham
+  Forest, Hounslow, Richmond and Hackney) and the alerts screen has a court finder (search by postcode, park or court
+  name). S12's five ClubSpark courts (`brockwell-park-tennis`, `clapham-common-tennis`, `finsbury-park-tennis`,
+  `victoria-park-tennis`, `wimbledon-park-tennis`) are built but withheld from the catalogue, because ClubSpark's
+  Cloudflare rule blocks requests from AWS. The `Every15Minutes` schedule runs every 15 minutes from 07:00 to 21:45 and
   from 23:00 to 23:45, and the `ReleaseWindow` schedule at 22:00, 22:05, 22:15, 22:30 and 22:45 (London time). Each
-  run makes 21 Better requests (3 courts × 7 dates). Since S07 `TennisDev-Stateful` also holds a Cognito user pool
+  run makes 70 Better requests (10 courts × 7 dates). Since S07 `TennisDev-Stateful` also holds a Cognito user pool
   with self sign-up, and `TennisDev-App` an HTTP API where a signed-in user reads and saves their preferences and
   lists their notifications, plus a subscription sync that keeps the CourtSubscription table in step with saved
   preferences (see [Preferences API](#preferences-api-dev-user-run)). Since S06 dev sends notifications: the stream
@@ -401,9 +403,9 @@ notifier. A skip doesn't fail the run. The summary ends with `Result: OK (exit 0
 | 1 | The run failed: the invoke failed, a worker logged `court check failed`, the notifier logged `notification failed`, or one of the four failure queues isn't empty |
 | 2 | The script couldn't run or check: bad arguments, wrong account or no credentials, no `aws` CLI, a missing stack resource, or a failed log or queue read |
 
-A warning means the number of worker lines (skipped lines included) differs from `courtsQueued`, which is 3: fewer
+A warning means the number of worker lines (skipped lines included) differs from `courtsQueued`, which is 10: fewer
 means the workers hadn't finished (try a longer `--wait`), more means a scheduled run fell inside the window. Avoid
-the minute around a scheduled run (each quarter-hour, and 22:05). Each run makes 21 Better requests (3 courts × 7
+the minute around a scheduled run (each quarter-hour, and 22:05). Each run makes 70 Better requests (10 courts × 7
 dates), so run it when needed rather than in a loop. It needs credentials, so it isn't a `verify` step.
 
 ### Preferences API (dev, user-run)
@@ -799,8 +801,8 @@ aws-vault exec tennis -- aws dynamodb scan \
 
 The new dev stacks (S02) add about $0–$0.30 a month. Lambda, Scheduler, DynamoDB, CloudWatch Logs and X-Ray stay
 inside the free tier; the uncertain part is SQS, because the event source mapping long-polls the court-check queue
-even when idle and shares the account's 1 million free requests with the legacy queues. Dev also adds 21 Better
-requests per run (3 courts × 7 dates), 69 runs a day since S05.
+even when idle and shares the account's 1 million free requests with the legacy queues. Dev also adds 70 Better
+requests per run (10 courts × 7 dates since S17), 69 runs a day: about 4,830 a day (INFRASTRUCTURE.md §6.4).
 
 S07's auth and API add about $0.01 a month in normal use. Cognito Essentials is free under 10,000 monthly active
 users. It breaks the £5 budget under abuse, though: sign-up is open, so anyone can get a token, and sustained use at

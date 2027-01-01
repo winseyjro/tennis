@@ -85,10 +85,10 @@ describe("R7.5 the use case buildSavePreferences returns uses COURTS, maxCourts 
     expect((error as ValidationError).details).toContain("courts: 11 given, at most 10 allowed");
   });
 
-  // 3 catalogue courts × 17 hours = 51 rows, over the cap. The row cap is checked only when nothing else fails, so a
-  // single detail also shows that every catalogue court is accepted and 3 courts are within maxCourts.
-  it("rejects all three catalogue courts for 17 hours with the row-cap detail, before any DynamoDB request", async () => {
-    expect(COURTS).toHaveLength(3);
+  // 10 catalogue courts × 17 hours = 170 rows, over the cap. The row cap is checked only when nothing else fails, so a
+  // single detail also shows that every catalogue court is accepted and 10 courts are within maxCourts.
+  it("rejects all ten catalogue courts for 17 hours with the row-cap detail, before any DynamoDB request", async () => {
+    expect(COURTS).toHaveLength(10);
     const seventeenHours: DayTimeWindowProps[] = [{ day: 1, hourStart: 6, hourEnd: 23 }];
     const useCase: SavePreferences = buildSavePreferences({ USER_PREFERENCES_TABLE: TABLE_NAME });
 
@@ -98,7 +98,7 @@ describe("R7.5 the use case buildSavePreferences returns uses COURTS, maxCourts 
 
     expect(error).toBeInstanceOf(ValidationError);
     expect((error as ValidationError).details).toEqual([
-      "courts × hours gives 51 subscription rows, more than the cap of 50",
+      "courts × hours gives 170 subscription rows, more than the cap of 50",
     ]);
   });
 });

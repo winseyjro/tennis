@@ -4,7 +4,7 @@
 // file fails to compile until a step owns the new code.
 import type { ReactElement } from "react";
 import { CourtHoursMeter } from "../features/alerts/components/CourtHoursMeter";
-import { CourtPicker } from "../features/alerts/components/CourtPicker";
+import { CourtFinder } from "../features/alerts/components/CourtFinder";
 import { CourtsUnavailable } from "../features/alerts/components/CourtsUnavailable";
 import { DAY_NAMES, rangeLabel } from "../features/alerts/components/labels";
 import { TimePresets } from "../features/alerts/components/TimePresets";
@@ -34,7 +34,7 @@ const ALERTS_PARTS: SetupParts<EditorState, Problem> = {
   toBody,
   dayNames: DAY_NAMES,
   rangeLabel,
-  CourtPicker,
+  CourtFinder,
   TimesEditor,
   TimePresets,
   CourtHoursMeter,

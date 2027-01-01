@@ -42,6 +42,9 @@ export const HIGHBURY: Court = {
   displayName: "Highbury Fields Tennis",
   venue: HIGHBURY_VENUE,
   daysAhead: 6,
+  location: { lat: 51.5, lng: -0.1 },
+  area: "Islington",
+  courtCount: 1,
 };
 
 export interface RecordedRequest {

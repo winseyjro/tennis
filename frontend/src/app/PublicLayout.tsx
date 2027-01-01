@@ -21,7 +21,7 @@ export function PublicLayout(): ReactElement {
   return (
     <div className="flex min-h-dvh flex-col">
       <SkipLink targetId="main" />
-      <header className="border-b border-line bg-surface pt-safe">
+      <header className="sticky top-0 z-40 border-b border-line bg-surface pt-safe">
         <div className="mx-auto flex min-h-14 w-full max-w-content items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
           <Brand href="/" />
           <div className="flex items-center gap-2">

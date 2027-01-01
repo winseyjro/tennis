@@ -2,7 +2,7 @@
 // the @tennis/api-contracts response bodies. Every response built here is also parsed with its contract schema
 // (R10.3), so a mapper can't drift from what the SPA reads.
 import type { z } from "zod";
-import { NotificationsResponse, PreferencesBody, PreferencesResponse } from "@tennis/api-contracts";
+import { CourtsResponse, NotificationsResponse, PreferencesBody, PreferencesResponse } from "@tennis/api-contracts";
 import type { Page } from "../../../../src/application/ports/Page";
 import { CourtId } from "../../../../src/domain/courts/CourtId";
 import { Notification } from "../../../../src/domain/notifications/Notification";
@@ -10,8 +10,12 @@ import { DayTimeWindow, type DayTimeWindowProps } from "../../../../src/domain/p
 import { Preferences, type PreferencesInput } from "../../../../src/domain/preferences/Preferences";
 import { UserId } from "../../../../src/domain/shared/UserId";
 import { SlotId } from "../../../../src/domain/slots/SlotId";
+import { bookingUrlTemplate } from "../../../../src/adapters/booking-providers/bookingUrlTemplate";
+import type { Court } from "../../../../src/domain/courts/Court";
+import { COURTS } from "../../../../src/domain/courts/courts";
 import {
   bodyIssues,
+  toCourtsResponse,
   toNotificationsResponse,
   toPreferencesInput,
   toPreferencesResponse,
@@ -239,5 +243,33 @@ describe("R10.3 bodyIssues", () => {
   it("writes a top-level field's issue with the field name as the path", () => {
     const error: z.ZodError = zodErrorOf({ ...FIXTURE_PUT_BODY, active: "yes" });
     expect(bodyIssues(error)).toStrictEqual(["active: Invalid input: expected boolean, received string"]);
+  });
+});
+describe("S17 R2.1 toCourtsResponse", () => {
+  const LIMITS = { maxCourts: 10, maxSubscriptionRows: 50 };
+
+  it("maps each court's lat, lng, area and courtCount from the Court", () => {
+    const response = toCourtsResponse({ courts: COURTS, limits: LIMITS }, bookingUrlTemplate);
+    response.courts.forEach((view, index: number) => {
+      const court: Court = COURTS[index]!;
+      expect(view).toMatchObject({
+        lat: court.location.lat,
+        lng: court.location.lng,
+        area: court.area,
+        courtCount: court.courtCount,
+      });
+    });
+  });
+
+  it("keeps the Catalogue's order and every court", () => {
+    const reversed: readonly Court[] = [...COURTS].reverse();
+    const response = toCourtsResponse({ courts: reversed, limits: LIMITS }, bookingUrlTemplate);
+    expect(response.courts.map((c) => c.id)).toEqual(reversed.map((c: Court) => c.id.value));
+  });
+
+  it("passes the contract's CourtsResponse schema with the limits unchanged", () => {
+    const response = toCourtsResponse({ courts: COURTS, limits: LIMITS }, bookingUrlTemplate);
+    expect(CourtsResponse.parse(response)).toEqual(response);
+    expect(response.limits).toEqual(LIMITS);
   });
 });

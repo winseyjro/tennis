@@ -34,11 +34,13 @@ export interface SetupState {
   readonly courts: ReadonlySet<string>;
 }
 
-export interface CourtPickerPartProps<P extends SetupProblem> {
+export interface CourtFinderPartProps<P extends SetupProblem> {
   readonly courts: readonly CourtView[];
   readonly value: ReadonlySet<string>;
   readonly onChange: (courts: ReadonlySet<string>) => void;
   readonly problems: readonly P[];
+  /** `limits.maxCourts` from GET /courts. */
+  readonly maxCourts: number;
 }
 
 export interface TimesEditorPartProps<S extends SetupState, P extends SetupProblem> {
@@ -70,7 +72,7 @@ export interface SetupParts<S extends SetupState, P extends SetupProblem> {
   readonly toBody: (state: S) => PreferencesBody;
   readonly dayNames: Readonly<Record<Day, string>>;
   readonly rangeLabel: (range: { readonly start: number; readonly end: number }) => string;
-  readonly CourtPicker: ComponentType<CourtPickerPartProps<P>>;
+  readonly CourtFinder: ComponentType<CourtFinderPartProps<P>>;
   readonly TimesEditor: ComponentType<TimesEditorPartProps<S, P>>;
   readonly TimePresets: ComponentType<TimePresetsPartProps<S>>;
   readonly CourtHoursMeter: ComponentType<CourtHoursMeterPartProps<S>>;
@@ -122,7 +124,7 @@ function rejection(error: unknown): ApiError | null {
 export function SetupScreen<S extends SetupState, P extends SetupProblem>({
   parts,
 }: SetupScreenProps<S, P>): ReactElement {
-  const { CourtPicker, TimesEditor, TimePresets, CourtHoursMeter, CourtsUnavailable } = parts;
+  const { CourtFinder, TimesEditor, TimePresets, CourtHoursMeter, CourtsUnavailable } = parts;
   const api: Api = useApi();
   const queryClient: QueryClient = useQueryClient();
   const navigate = useNavigate();
@@ -231,11 +233,12 @@ export function SetupScreen<S extends SetupState, P extends SetupProblem>({
         <div ref={content} className="flex flex-col gap-6">
           {step.id === "courts" &&
             (catalogue !== undefined ? (
-              <CourtPicker
+              <CourtFinder
                 courts={catalogue.courts}
                 value={state.courts}
                 onChange={(value: ReadonlySet<string>) => setState(parts.setCourts(state, value))}
                 problems={shownProblems("courts")}
+                maxCourts={catalogue.limits.maxCourts}
               />
             ) : courts.isError && !courts.isFetching ? (
               <CourtsUnavailable onRetry={() => void courts.refetch()} />

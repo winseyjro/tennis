@@ -18,10 +18,12 @@ export interface TextFieldProps
   readonly description?: ReactNode;
   /** Shown under the input, which is then invalid. The form decides when; the field doesn't validate itself. */
   readonly errorMessage?: string;
+  /** A hint inside the empty input. React Aria 1.23 takes it on Input, not TextField. Never a stand-in for the label. */
+  readonly placeholder?: string;
   readonly className?: string;
 }
 
-export function TextField({ label, description, errorMessage, className, ...props }: TextFieldProps) {
+export function TextField({ label, description, errorMessage, placeholder, className, ...props }: TextFieldProps) {
   return (
     <AriaTextField
       {...props}
@@ -36,7 +38,7 @@ export function TextField({ label, description, errorMessage, className, ...prop
           {description}
         </Text>
       )}
-      <Input className={INPUT} />
+      <Input className={INPUT} placeholder={placeholder} />
       <FieldError className={ERROR}>{errorMessage}</FieldError>
     </AriaTextField>
   );

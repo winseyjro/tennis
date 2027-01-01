@@ -32,6 +32,9 @@ function court(id: string, displayName: string): Court {
     displayName,
     venue: { system: "better", venueSlug: "islington-tennis-centre", activitySlug: id },
     daysAhead: 6,
+    location: { lat: 51.5, lng: -0.1 },
+    area: "Islington",
+    courtCount: 1,
   };
 }
 

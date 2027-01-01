@@ -11,6 +11,7 @@
     "verify.ts",
     "synth.ts",
     "trigger-dev.ts",
+    "build-outcodes.ts",
     "test/**/*.ts"
   ]
 }

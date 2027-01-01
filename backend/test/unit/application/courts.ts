@@ -9,5 +9,8 @@ export function testCourt(id: string): Court {
     displayName: `Test court ${id}`,
     venue: { system: "better", venueSlug: "test-venue", activitySlug: id },
     daysAhead: 6,
+    location: { lat: 51.5, lng: -0.1 },
+    area: "Islington",
+    courtCount: 1,
   };
 }

@@ -9,7 +9,7 @@
 //   one, has aria-current="step".
 // - "Back" and "Next" buttons. On the first step Back is either absent or disabled. On the review step "Next" gives
 //   way to "Turn on alerts", which saves.
-// - The courts step shows the Alerts_Editor's court picker; the times step its times editor, presets ("Quick picks")
+// - The courts step shows the Alerts_Editor's Court_Finder (S17 R8.1); the times step its times editor, presets ("Quick picks")
 //   and Court_Hours_Meter (R14.2), found with the same helpers as the editor's tests (editorQueries.ts).
 // - Next from a step whose part of the Editor_State has a problem leaves the user on that step (R14.3) and the
 //   problem's message is on screen after the press. Whether Next is disabled or shows the message when pressed is
@@ -36,16 +36,20 @@ import { restoreViewport, stubViewport } from "../../support/viewport";
 import {
   DAY_NAMES,
   TOO_MANY_COURT_HOURS,
-  courtCard,
-  courtCards,
+  chosenCourtNames,
   courtHoursMeter,
-  courtPicker,
+  courtRow,
+  courtRows,
   dayToggles,
   expectInDocumentOrder,
+  findCourt,
+  finderBox,
   fromSelects,
+  removeAllCourts,
   shownRanges,
   textMatcher,
   toSelects,
+  toggleCourt,
 } from "../alerts/editorQueries";
 
 const EMAIL: string = "player@example.com";
@@ -94,11 +98,11 @@ function renderSetup(
   return { router, api, queryClient, user };
 }
 
-/** Renders /setup and waits for the lazy screen and its court picker. */
+/** Renders /setup and waits for the lazy screen and its Court_Finder. */
 async function openSetup(options?: Parameters<typeof renderSetup>[0]): Promise<RenderedSetup> {
   const rendered: RenderedSetup = renderSetup(options);
   await waitFor(() => expect(document.title).toBe("Set up alerts · CourtPing"));
-  await screen.findByRole("group", { name: "Courts" }, { timeout: 3000 });
+  await screen.findByRole("textbox", { name: "Find courts" }, { timeout: 3000 });
   return rendered;
 }
 
@@ -149,11 +153,9 @@ function isChecked(element: HTMLElement): boolean {
   return (element as HTMLInputElement).checked === true || element.getAttribute("aria-checked") === "true";
 }
 
-/** Unticks every court, whatever the flow starts with. */
+/** Removes every chosen court by pressing its chip, whatever the flow starts with. */
 async function clearCourts(user: UserEvent): Promise<void> {
-  for (const card of courtCards()) {
-    if (isChecked(card)) await user.click(card);
-  }
+  await removeAllCourts(user);
 }
 
 /** Leaves "Same times every day" with no day picked, so the current mode has no time range (noTimes). */
@@ -167,8 +169,8 @@ async function clearTimes(user: UserEvent): Promise<void> {
 /** Highbury and Tufnell, Monday to Friday 18–22 (2 × 20 = 40 court-hours), then on to the review step. */
 async function reachReview(user: UserEvent): Promise<void> {
   await clearCourts(user);
-  await user.click(courtCard(TUFNELL));
-  await user.click(courtCard(HIGHBURY));
+  await toggleCourt(user, TUFNELL);
+  await toggleCourt(user, HIGHBURY);
   await user.click(nextButton());
   expectStep("Times");
   await user.click(preset("Weekday evenings"));
@@ -233,17 +235,17 @@ describe("R14.1 three steps with an indicator, Back and Next", () => {
     expect(nextButton()).toBeInTheDocument();
     await expectNoAxeViolations();
 
-    await user.click(courtCard(HIGHBURY));
+    await toggleCourt(user, HIGHBURY);
     await user.click(nextButton());
     expectStep("Times");
-    expect(screen.queryByRole("group", { name: "Courts" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Find courts" })).not.toBeInTheDocument();
     expect(backButton()).toBeEnabled();
     await user.click(preset("Weekday evenings"));
     await expectNoAxeViolations();
 
     await user.click(nextButton());
     expectStep("Review");
-    expect(screen.queryByRole("group", { name: "Courts" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Find courts" })).not.toBeInTheDocument();
     expect(fromSelects()).toHaveLength(0);
     expect(screen.queryByRole("button", { name: "Next" })).not.toBeInTheDocument();
     expect(finishButton()).toBeEnabled();
@@ -256,7 +258,7 @@ describe("R14.1 three steps with an indicator, Back and Next", () => {
     expect(shownRanges()).toEqual([["18:00", "22:00"]]);
     await user.click(backButton());
     expectStep("Courts");
-    expect(courtCard(HIGHBURY)).toBeChecked();
+    expect(chosenCourtNames()).toContain(HIGHBURY);
     expectBackUnavailable();
     // Steps aren't routes of their own, and nothing was saved on the way.
     expect(router.state.location.pathname).toBe("/setup");
@@ -274,20 +276,21 @@ describe("R14.1 three steps with an indicator, Back and Next", () => {
 });
 
 describe("R14.2 the Alerts_Editor's parts", () => {
-  it("uses the court picker on the courts step, and the times editor, presets and meter on the times step", async () => {
+  it("uses the Court_Finder on the courts step, and the times editor, presets and meter on the times step", async () => {
     // Not the fixture's order, so the cards come from GET /courts and not from a copy.
     const reordered: CourtsResponse = { ...COURTS_RESPONSE, courts: [...COURTS_RESPONSE.courts].reverse() };
     const { user } = await openSetup({ courts: reordered });
-    const cards: HTMLElement[] = courtCards();
-    expect(cards).toHaveLength(3);
-    [TUFNELL, OUTDOOR, HIGHBURY].forEach((name: string, index: number) => expect(cards[index]).toHaveAccessibleName(name));
-    expect(within(courtPicker()).getAllByRole("checkbox")).toHaveLength(3);
+    const rows: HTMLElement[] = courtRows();
+    expect(rows).toHaveLength(3);
+    [TUFNELL, OUTDOOR, HIGHBURY].forEach((name: string, index: number) =>
+      expect(rows[index]).toHaveAccessibleName(new RegExp(`^${name}`)),
+    );
     expect(screen.queryByRole("group", { name: "Quick picks" })).not.toBeInTheDocument();
     expect(fromSelects()).toHaveLength(0);
 
     await clearCourts(user);
-    await user.click(courtCard(HIGHBURY));
-    await user.click(courtCard(TUFNELL));
+    await toggleCourt(user, HIGHBURY);
+    await toggleCourt(user, TUFNELL);
     await user.click(nextButton());
     expectStep("Times");
     expect(screen.getByRole("radio", { name: SAME_TIMES })).toBeInTheDocument();
@@ -308,17 +311,68 @@ describe("R14.2 the Alerts_Editor's parts", () => {
   });
 });
 
+describe("S17 R8.1 to R8.4 the Court_Finder in the courts step", () => {
+  it("R8.1 shows the finder, not the picker, with the cap from GET /courts' limits", async () => {
+    const capped: CourtsResponse = { ...COURTS_RESPONSE, limits: { maxCourts: 2, maxSubscriptionRows: 50 } };
+    const { user } = await openSetup({ courts: capped });
+    expect(finderBox()).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Courts" })).not.toBeInTheDocument();
+    await toggleCourt(user, HIGHBURY);
+    await toggleCourt(user, TUFNELL);
+    expect(screen.getByRole("heading", { name: "Your courts (2 of 2)" })).toBeInTheDocument();
+    await findCourt(user, OUTDOOR);
+    expect(courtRow(OUTDOOR)).toBeDisabled();
+    expect(screen.getByText("You can watch up to 2 courts. Remove one to add another.")).toBeInTheDocument();
+    await expectNoAxeViolations();
+  });
+
+  it("R8.3 doesn't let the Player continue with no court chosen, and says why beside the chips", async () => {
+    const { user } = await openSetup();
+    expect(chosenCourtNames()).toEqual([]);
+    await user.click(nextButton());
+    expectStep("Courts");
+    expectShown("Pick at least one court");
+
+    await toggleCourt(user, TUFNELL);
+    expect(chosenCourtNames()).toEqual([TUFNELL]);
+    await user.click(screen.getByRole("button", { name: `Remove ${TUFNELL}` }));
+    expect(chosenCourtNames()).toEqual([]);
+    await user.click(nextButton());
+    expectStep("Courts");
+    expectShown("Pick at least one court");
+  });
+
+  it("R8.2 keeps the Court_Hours_Meter and the saved body as they were", async () => {
+    const { api, router, user } = await openSetup();
+    await reachReview(user);
+    await user.click(finishButton());
+    await expectHome(router);
+    expectFirstSave(savedBodies(api)[0] as PreferencesBody);
+  });
+
+  it("R8.4 keeps the chosen courts as chips when going Back to the courts step", async () => {
+    const { user } = await openSetup();
+    await toggleCourt(user, HIGHBURY);
+    await user.click(nextButton());
+    expectStep("Times");
+    await user.click(backButton());
+    expectStep("Courts");
+    expect(finderBox()).toHaveValue("");
+    expect(chosenCourtNames()).toEqual([HIGHBURY]);
+  });
+});
+
 describe("R14.3 Next is blocked by that step's problems", () => {
   it("stays on the courts step with no court picked, and moves on once one is", async () => {
     const { user } = await openSetup();
     await clearCourts(user);
     await user.click(nextButton());
     expectStep("Courts");
-    expect(courtPicker()).toBeInTheDocument();
+    expect(finderBox()).toBeInTheDocument();
     expectShown("Pick at least one court");
     await expectNoAxeViolations();
 
-    await user.click(courtCard(OUTDOOR));
+    await toggleCourt(user, OUTDOOR);
     await user.click(nextButton());
     expectStep("Times");
   });
@@ -326,7 +380,7 @@ describe("R14.3 Next is blocked by that step's problems", () => {
   it("stays on the times step with no times or too many court-hours, and the courts step ignores the times' problems", async () => {
     const { user } = await openSetup();
     await clearCourts(user);
-    for (const name of [HIGHBURY, OUTDOOR, TUFNELL]) await user.click(courtCard(name));
+    for (const name of [HIGHBURY, OUTDOOR, TUFNELL]) await toggleCourt(user, name);
     await user.click(nextButton());
     expectStep("Times");
 
@@ -347,8 +401,8 @@ describe("R14.3 Next is blocked by that step's problems", () => {
     // No times is the times step's problem, not the courts step's.
     await user.click(backButton());
     expectStep("Courts");
-    for (const name of [HIGHBURY, OUTDOOR, TUFNELL]) expect(courtCard(name)).toBeChecked();
-    await user.click(courtCard(OUTDOOR));
+    for (const name of [HIGHBURY, OUTDOOR, TUFNELL]) expect(chosenCourtNames()).toContain(name);
+    await toggleCourt(user, OUTDOOR);
     await user.click(nextButton());
     expectStep("Times");
     await user.click(nextButton());
@@ -469,7 +523,7 @@ describe("R16.11 GET /courts fails on the courts step", () => {
     });
     const retry: HTMLElement = await screen.findByRole("button", { name: "Retry" }, { timeout: 3000 });
     expect(api.callsTo("listCourts")).toHaveLength(3);
-    expect(screen.queryByRole("group", { name: "Courts" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Find courts" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("alert").length).toBeGreaterThan(0);
     const next: HTMLElement | null = screen.queryByRole("button", { name: "Next" });
     if (next !== null) await user.click(next);
@@ -477,7 +531,7 @@ describe("R16.11 GET /courts fails on the courts step", () => {
     await expectNoAxeViolations();
 
     await user.click(retry);
-    expect(await screen.findByRole("group", { name: "Courts" })).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "Find courts" })).toBeInTheDocument();
     expect(api.callsTo("listCourts")).toHaveLength(4);
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });

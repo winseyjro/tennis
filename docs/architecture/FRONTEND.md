@@ -272,14 +272,48 @@ RootLayout                     React Aria ↔ router link-up, focus on <h1> afte
 | `/forgot-password`, `/reset-password` | `features/auth/…` | Same message whether or not the account exists; reset ends on `/sign-in` (R10). |
 | `/setup` | `features/setup/SetupScreen.tsx` (via `app/setupRoute.tsx`) | Courts, times, review; "Turn on alerts" saves with `active` true and lands on Home (R14). |
 | `/home` | `features/home/HomeScreen.tsx` (via `app/homeRoute.tsx`) | Status card and pause switch, week heatmap, latest alert, 30-day count, share card (a "Share CourtPing" row and, since S15, a "Buy me a coffee" row), `?pause=1` (R17). |
-| `/alerts` | `features/alerts/AlertsScreen.tsx` | Court cards, same-times or per-day times, presets, Court_Hours meter, Save bar, discard guard (R16). |
+| `/alerts` | `features/alerts/AlertsScreen.tsx` | The Court_Finder (§8.1), court cards, same-times or per-day times, presets, Court_Hours meter, Save bar, discard guard (R16). The Save bar's "Unsaved changes" text is a "Discard changes" button (S17): it appears only with unsaved changes, resets to the last saved preferences with no confirm, and moves focus to the `<h1>`. Setup is unchanged. |
 | `/history` | `features/history/HistoryScreen.tsx` | Notifications grouped by London day, booking links for slots still to come, bounce banner, "Load more" (R18). |
 | `/account` | `features/account/AccountScreen.tsx` | Token email, change password, sign out, sign out everywhere, the support address (R19). |
 | `*` | `app/NotFound.tsx` | Client-side Not Found; on a page load the routing function's 404 answers first (§12). |
 
+**Fixed chrome (S17).** The banner (`AppShell`, `PublicLayout`) is `sticky top-0 z-40`. The tablet top bar and the laptop
+side nav are sticky below it (the `top-chrome` utility in `base.css`), and `html` has `scroll-padding-top` so anchors
+clear the banner. The document still scrolls, so the tab bar and Save bar are unchanged.
+**Landing court list and hero (S17).** "Courts we watch" is a compact borderless list of court names (list items, not
+headings): 2 columns from `sm`, 3 from `lg`. Below `sm` it shows the first 3 courts and a native `<details>` "Show all
+N courts"; every court stays in the DOM, so the prerendered HTML names all ten. The hero's chalk court lines follow the
+screen: landscape below `sm` (tramlines horizontal, net vertical) and portrait from `sm` up, with Tailwind utilities only.
 The alerts editor's rules are pure functions in `features/alerts/model/` (state, `normalise`, `times`,
 `courtHours`, `validate`, `toBody`, `fromResponse`, presets), checked against the backend's `Preferences.create` by
 Property 3, so a save the editor allows is one the API accepts.
+
+### 8.1 Court_Finder (S17)
+`features/alerts/components/CourtFinder.tsx` (rows in `CourtFinderRow.tsx`) is the court picker on `/alerts` and in
+Setup. It is one search box with the chosen courts as removable chips above it, and the list below.
+- **Search.** The placeholder is "Postcode, park or court name". A postcode (`model/outcode.ts` reads its outward code)
+  sorts courts nearest first with distances in miles (`model/geo.ts`; "< 0.1 mi" under a tenth). Any other text
+  filters by name and area (`model/courtSearch.ts`: every word must match, accents and punctuation ignored). `GET
+  /courts` also returns each court's `lat`, `lng`, `area` and `courtCount`; with no query the list is in catalogue
+  order. The catalogue has 10 courts.
+- **Outcode_Table.** `model/outcodes.ts` maps each UK outward code to a point. It loads as its own lazy chunk
+  (`model/loadOutcodes.ts`, a dynamic `import()`) when the finder first mounts, so it is in neither the Landing_Page's
+  nor the Home route's initial JS, and the size budgets (§11) are unchanged. `scripts/build-outcodes.ts` (repo root)
+  generates it from postcodes.io; nothing calls that API at run time.
+- **Rows.** Each row is a toggle of at least 44 px. Below `sm` the list shows 3 rows and a "Show N more" button (N is the
+  true remainder, with no inner scroll, so it doesn't trap swipes). From `sm` up it is a scroll window about 3 rows
+  tall (`ui/useIsSmUp.ts` picks the layout). A chosen row stays in the list ticked and also shows as a chip. At the cap
+  of 10, unticked rows are disabled with a line saying so. The result count is announced politely.
+- **"Use my location" is temporarily disabled.** The button is shown disabled; its code is still in `CourtFinder.tsx`
+  (lines marked LOCATION), and re-enabling it is a hand-off.
+- **Privacy (R11).** The typed postcode and any device coordinates stay in component state. They are never written to
+  `localStorage`, `sessionStorage`, a cookie or the URL. The finder makes no network request of its own, apart from
+  loading the Outcode_Table chunk from the app's own origin. The CSP is unchanged, and no third-party script, font,
+  image or API call was added.
+- **Data credit (OGL v3.0).** The Outcode_Table's points come from the ONS Open Postcode Directory, fetched through
+  [postcodes.io](https://postcodes.io). Contains OS data © Crown copyright and database right, Royal Mail data © Royal
+  Mail copyright and database right, and National Statistics data © Crown copyright and database right. Used under the
+  [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
 
 ---
 
@@ -398,9 +432,9 @@ Design "Search and discovery" (D33 to D42) has the reasoning; this section is wh
 
 **One public page (D33).** `/` is the only indexable page. Its copy is in `src/content/landing.ts`, with a source and
 a checked date for every fact and no prices. `test/content/landing.drift.test.ts` fails if its court list differs from
-the backend catalogue (`backend/src/domain/courts/courts.ts`), which is eight courts: the three Better courts and
-the five ClubSpark courts. The five ClubSpark areas haven't been checked against the live venue pages. A privacy page
-and per-court pages are hand-offs.
+the backend catalogue (`backend/src/domain/courts/courts.ts`), which is ten courts since S17: all Better (the three
+Islington courts and seven more). The five ClubSpark courts are commented out in the catalogue until ClubSpark allows
+CourtPing's requests, so the page doesn't list them. A privacy page and per-court pages are hand-offs.
 
 **Prerendering (D35, R30.1).** `npm run build -w frontend` runs `vite build`, then `NODE_ENV=production tsx
 scripts/prerender.ts`, which reads Vite's `dist/index.html` as the template and:
