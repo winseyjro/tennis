@@ -37,6 +37,24 @@ Conventions:
   - Add an S16 entry to SPEC_IMPLEMENTATION_PLAN.md §3 and §4, status "in progress"
   - Run `npm run verify` and paste its summary as the baseline
   - _Requirements: 2.6, 8.4_
+  - **Task 1 record (2027-01-01):**
+    - Branch: `spec/16-support-inbox` at `fa5b87c` (merge-base with `main`). The spec files are commit `ccc3c9e`;
+      `tasks.meta.json` was not staged.
+    - USER-RUN SES checks: **pending**. The agent can't run `aws-vault`; paste the output of the three commands above.
+      Expect no active rule set, no rule sets listed and no `courtping.net` identity.
+    - R2.6 (SES Developer Guide, "Email receiving concepts"): in the receiving process SES matches the SMTP envelope
+      recipients (`RCPT TO`) against the active rule set's recipient conditions, and if none matches it blocks the
+      email. This happens before authentication and scanning, so no rule's actions run and nothing is stored or
+      forwarded. The guide doesn't name the SMTP reply code. Design's "SES refuses at SMTP time" holds in substance;
+      treat the exact code as unconfirmed until gate 5 step 5. R2.6 holds either way.
+    - Confirmed facts vs code and DNS (dig, 2027-01-01): `MX` and `A` for `courtping.net` empty; NS are Route 53's;
+      `_dmarc.courtping.net` empty; `_dmarc.mail.dev.courtping.net` is `v=DMARC1; p=none`. `AccountStack` holds only
+      `CostGuardrails`, in `prod.env` (eu-west-2); `EmailSending.ts:74` uses the `ses:FromAddress` `StringEquals`
+      condition; `aws-ses-actions` is in `aws-cdk-lib`. No `ReceiptRule` in `infrastructure/lib`, and
+      `@aws-sdk/client-s3` isn't a backend dependency yet (design says it becomes one). **No differences found.**
+    - Baseline `npm run verify`: all 9 steps passed. typecheck 9.5s, lint 11.8s, layer-rules 0.9s, unit 39.2s,
+      frontend-build 6.0s, integration 9.2s, infrastructure-tests 46.0s (23 suites, 2,388 tests, 7 snapshots), synth
+      8.2s, audit 1.9s (only the existing test-only `parse5` exception).
 
 - [ ] 2. Config and `AccountOptions`
   - [~] 2.1 Write failing tests

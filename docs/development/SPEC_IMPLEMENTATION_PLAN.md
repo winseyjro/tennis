@@ -324,6 +324,20 @@ Order the tasks test-first:
 | Deploy | Dev (gate 5): `TennisDev-App` (web content only). |
 | Scope changes | Added during the spec (design Q7, Q8):<br/>• **Public copy names no provider** (R7): Better, ClubSpark and GLL leave the Landing_Page copy and the footer's independence line; the affiliation FAQ item became "I can't see my court?" ("More courts are coming soon. Register your interest by emailing help@courtping.net.").<br/>• **Five ClubSpark courts removed from the landing list** (R8): "Courts we watch" matches the backend catalogue (three Better courts); the drift test no longer has a `withheld` list.<br/>• **Share row layout fix** on Home's card, found at dev review.<br/>• **Review:** `spec-reviewer` wasn't available in this environment, so it wasn't run. |
 
+### S16 · `16-support-inbox`
+
+| | |
+|---|---|
+| Status | **In progress** (started 2027-01-01, branch `spec/16-support-inbox` from `main` at `fa5b87c`). |
+| Order | Its own branch from `main`, done before S11 (design Q8). |
+| Implements | S10's hand-off: `help@courtping.net` shown in the app can't receive mail, because `courtping.net` has no MX record. |
+| Scope | In `TennisAccount`: an SES identity for the apex domain (DKIM, MAIL FROM `bounce.`, DMARC `p=none`), the apex MX record, a private S3 bucket for raw messages (30 days), one receipt rule for `help@` and a forwarding Lambda that sends each message to the owner's Gmail. Receive only; replying as `help@` is out of scope (design Q9). |
+| Must not change | `SendingDomain`, `EmailSending`, `CostGuardrails` and its logical IDs; every `TennisDev-*` and `TennisProd-*` stack; existing zone records; `frontend/`, `packages/`, `legacy/`. |
+| Key criteria | See `requirements.md` R1–R10 (R7 withdrawn). |
+| Verification | Unit and property tests for the header rewrite and use case, construct tests, snapshot and cdk-nag checks. Evidence: a test message to `help@` arrives as `<name> via CourtPing`, and mail to `nobody@` doesn't. |
+| Deploy | `TennisAccount` only (gate 5), run by you. |
+| Scope changes | None yet. |
+
 ### S17 · `17-court-finder`
 | | |
 |---|---|
@@ -365,6 +379,7 @@ protection on. S09 bootstrapped us-east-1 on 2026-12-29 with the default qualifi
 | S13 | 15 | Done in 15; includes SES production access, the budget from S08 and the Notifier controls that had to come first (design Q1 (c)) |
 | S14 | 13 | A welcome email with two forms, a new Notifier use case, one grant on the sync function, and the send interval (Q8) |
 | S15 | 8 | One link in two places; no backend or infrastructure change |
+| S16 | 12 | Receive-only support inbox in `TennisAccount`: a forwarding Lambda, a receipt rule and DNS; one deploy |
 | S17 | 16 | A finder with postcode search (first), then seven Better courts; two dev deploys |
 
 Each task should be a diff you can review in a few minutes. If a task's diff is larger than about 300 changed lines
