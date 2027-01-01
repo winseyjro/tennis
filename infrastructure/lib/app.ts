@@ -22,6 +22,12 @@ export interface BuiltApp {
 export interface AccountOptions {
   /** Where TennisAccount's budget notifications are emailed. */
   readonly budgetAlertEmail: string;
+  /** The address the app shows users and SES receives for (S16 R8.1). */
+  readonly supportAddress: string;
+  /** From address of every forwarded support message (S16 D3). */
+  readonly forwardingAddress: string;
+  /** Where forwarded support messages are sent (S16 Q2). */
+  readonly supportForwardTo: string;
 }
 
 const PREFIXES: Readonly<Record<StageName, string>> = { prod: "TennisProd", dev: "TennisDev" };
@@ -90,6 +96,10 @@ export function buildApp(app: App, stages: readonly StageConfig[], accountOption
     env: prod.env,
     tags: tagsFor("account"),
     budgetAlertEmail: accountOptions.budgetAlertEmail,
+    hostedZone: prod.hostedZone,
+    supportAddress: accountOptions.supportAddress,
+    forwardingAddress: accountOptions.forwardingAddress,
+    supportForwardTo: accountOptions.supportForwardTo,
   });
   requireRetention(account, true);
 
