@@ -6,14 +6,15 @@ import { CourtId } from "./CourtId";
  * venues S12 adds (S12 D10). The ClubSpark booking windows are the Guest role's `GetSettings` values recorded on
  * 2026-12-29, and each `bookingPageUrl` ends with the venue's `VenueID` (docs/reference/
  * CLUBSPARK_PROVIDER_INVESTIGATION.md, I15, I16, I19). Each ClubSpark court's daysAhead equals its window, so the
- * newest bookable day is checked (S12 D5); the Better courts keep the 7 dates they had before S12.
+ * newest bookable day is checked (S12 D5); the Better courts check 6 dates, and a 7th from the 22:00 run (S19).
  */
 export const COURTS: readonly Court[] = [
   {
     id: CourtId.of("highbury-tennis"),
     displayName: "Highbury Fields Tennis", // as in docs/reference/COURT_CONFIGURATION.md
     venue: { system: "better", venueSlug: "islington-tennis-centre", activitySlug: "highbury-tennis" },
-    daysAhead: 6,
+    daysAhead: 5,
+    extraDayFrom: "22:00", // a 6th day from the 22:00 run (S19)
     location: { lat: 51.5512, lng: -0.099 }, // centre of the 8 tennis pitches OSM maps at Highbury Fields (2026-12-31)
     area: "Islington",
     courtCount: 11,
@@ -24,7 +25,8 @@ export const COURTS: readonly Court[] = [
     id: CourtId.of("tennis-court-outdoor"),
     displayName: "Islington Outdoor Tennis", // as in docs/reference/COURT_CONFIGURATION.md
     venue: { system: "better", venueSlug: "islington-tennis-centre", activitySlug: "tennis-court-outdoor" },
-    daysAhead: 6,
+    daysAhead: 5,
+    extraDayFrom: "22:00", // a 6th day from the 22:00 run (S19)
     location: { lat: 51.54568, lng: -0.12249 }, // the 2 outdoor pitches OSM maps at Islington Tennis Centre; Better's venue point was 110 m away
     area: "Islington",
     courtCount: 2,
@@ -34,7 +36,8 @@ export const COURTS: readonly Court[] = [
     id: CourtId.of("tufnell-park-tennis"),
     displayName: "Tufnell Park Tennis", // as in docs/reference/COURT_CONFIGURATION.md
     venue: { system: "better", venueSlug: "islington-tennis-centre", activitySlug: "tufnell-park-tennis" },
-    daysAhead: 6,
+    daysAhead: 5,
+    extraDayFrom: "22:00", // a 6th day from the 22:00 run (S19)
     location: { lat: 51.55849, lng: -0.13291 }, // centre of the 2 tennis pitches OSM maps at Tufnell Park Playing Fields
     area: "Islington",
     courtCount: 2,
@@ -44,7 +47,8 @@ export const COURTS: readonly Court[] = [
     id: CourtId.of("islington-indoor-tennis"),
     displayName: "Islington Indoor Tennis",
     venue: { system: "better", venueSlug: "islington-tennis-centre", activitySlug: "tennis-court-indoor" },
-    daysAhead: 6,
+    daysAhead: 5,
+    extraDayFrom: "22:00", // a 6th day from the 22:00 run (S19)
     location: { lat: 51.54624, lng: -0.12111 }, // Better's venue point
     area: "Islington",
     courtCount: 6,
@@ -53,7 +57,8 @@ export const COURTS: readonly Court[] = [
     id: CourtId.of("lee-valley-indoor-tennis"),
     displayName: "Lee Valley Indoor Tennis",
     venue: { system: "better", venueSlug: "lee-valley-hockey-and-tennis-centre", activitySlug: "tennis-court-indoor" },
-    daysAhead: 6,
+    daysAhead: 5,
+    extraDayFrom: "22:00", // a 6th day from the 22:00 run (S19)
     location: { lat: 51.55325, lng: -0.01615 }, // Better's venue point
     area: "Waltham Forest",
     courtCount: 4,
@@ -62,7 +67,8 @@ export const COURTS: readonly Court[] = [
     id: CourtId.of("rosemary-gardens-tennis"),
     displayName: "Rosemary Gardens Tennis",
     venue: { system: "better", venueSlug: "islington-tennis-centre", activitySlug: "rosemary-gardens-tennis" },
-    daysAhead: 6,
+    daysAhead: 5,
+    extraDayFrom: "22:00", // a 6th day from the 22:00 run (S19)
     location: { lat: 51.53864, lng: -0.08846 }, // centre of the 2 OSM pitches; the first estimate was 150 m away
     area: "Islington",
     courtCount: 2,
@@ -71,7 +77,8 @@ export const COURTS: readonly Court[] = [
     id: CourtId.of("gunnersbury-park-tennis"),
     displayName: "Gunnersbury Park Tennis",
     venue: { system: "better", venueSlug: "gunnersbury-park-sports-hub", activitySlug: "tennis-court-outdoor" },
-    daysAhead: 6,
+    daysAhead: 5,
+    extraDayFrom: "22:00", // a 6th day from the 22:00 run (S19)
     location: { lat: 51.49967, lng: -0.29296 }, // centre of the 8 OSM pitches; Better's venue point was 250 m away
     area: "Hounslow",
     courtCount: 8,
@@ -80,7 +87,8 @@ export const COURTS: readonly Court[] = [
     id: CourtId.of("lee-valley-outdoor-tennis"),
     displayName: "Lee Valley Outdoor Tennis",
     venue: { system: "better", venueSlug: "lee-valley-hockey-and-tennis-centre", activitySlug: "tennis-court-outdoor" },
-    daysAhead: 6,
+    daysAhead: 5,
+    extraDayFrom: "22:00", // a 6th day from the 22:00 run (S19)
     location: { lat: 51.55325, lng: -0.01615 }, // same venue as the indoor courts
     area: "Waltham Forest",
     courtCount: 6,
@@ -89,7 +97,8 @@ export const COURTS: readonly Court[] = [
     id: CourtId.of("whitton-tennis"),
     displayName: "Whitton Tennis",
     venue: { system: "better", venueSlug: "whitton-sports-and-fitness-centre", activitySlug: "tennis-court-outdoor" },
-    daysAhead: 6,
+    daysAhead: 5,
+    extraDayFrom: "22:00", // a 6th day from the 22:00 run (S19)
     location: { lat: 51.44674, lng: -0.35016 }, // the one OSM pitch (access=customers); medium confidence, Better's point was 270 m away
     area: "Richmond upon Thames",
     courtCount: 3,
@@ -98,7 +107,8 @@ export const COURTS: readonly Court[] = [
     id: CourtId.of("haggerston-tennis"),
     displayName: "Haggerston Tennis",
     venue: { system: "better", venueSlug: "hackney-parks", activitySlug: "tennis-court-outdoor" },
-    daysAhead: 6,
+    daysAhead: 5,
+    extraDayFrom: "22:00", // a 6th day from the 22:00 run (S19)
     location: { lat: 51.53165, lng: -0.06857 }, // postcode E2 8NH; Better's own point (51.5524, -0.0228) looks wrong
     area: "Hackney",
     courtCount: 3,

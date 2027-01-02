@@ -23,6 +23,11 @@ import { RecordingEmailSender } from "../../../fakes/RecordingEmailSender";
 import { buildSlot, slotId } from "../../domain/slots/buildSlot";
 import { lambdaContext, loadEventFixture } from "../handlerFixtures";
 import type { SendWelcomeEmail } from "../../../../src/application/use-cases/SendWelcomeEmail";
+import type { SendSavedEmail, SavedSkipReason, SendSavedResult } from "../../../../src/application/use-cases/SendSavedEmail";
+// Not used by the S06 and S14 cases, which send no saved message (S19).
+const NO_SAVED: Pick<SendSavedEmail, "execute"> = {
+  execute: () => Promise.reject(new Error("unexpected saved message")),
+};
 // Not used by the S06 cases, which send no welcome message (S14 D5).
 const NO_WELCOME: Pick<SendWelcomeEmail, "execute"> = {
   execute: () => Promise.reject(new Error("unexpected welcome message")),
@@ -110,7 +115,7 @@ function harness(options: HarnessOptions = {}): Harness {
     new FixedClock(NOW),
     { allowedRecipients: null },
   );
-  return { journal, notifications, sender, logger, handler: createNotifierHandler({ notifyUser, sendWelcomeEmail: NO_WELCOME, logger }) };
+  return { journal, notifications, sender, logger, handler: createNotifierHandler({ notifyUser, sendWelcomeEmail: NO_WELCOME, sendSavedEmail: NO_SAVED, logger }) };
 }
 
 /** A record like the fixture's, with its own message ID and body, so a batch can mix messages. */
@@ -467,7 +472,7 @@ function s14Harness(outcome: WelcomeResult | Error): S14Harness {
     welcome,
     alert,
     logger,
-    handler: createNotifierHandler({ notifyUser: alert, sendWelcomeEmail: welcome, logger }),
+    handler: createNotifierHandler({ notifyUser: alert, sendWelcomeEmail: welcome, sendSavedEmail: NO_SAVED, logger }),
   };
 }
 
@@ -658,6 +663,158 @@ describe("S14 R3.7 a welcome that throws logs `notification failed` and fails it
 
     await expect(
       h.handler(sqsEvent(sqsRecord("w-1", welcomeBody(ALEX))), lambdaContext(CONTEXT_NAME)),
+    ).rejects.toThrow(FullBatchFailureError);
+  });
+});
+
+// S19 R3.1, R3.6: a `kind: "saved"` body runs the saved-email use case. Stand-ins answer with a chosen result, so each
+// log line can be checked on its own; their calls show which use case ran.
+class StubSaved {
+  readonly calls: string[] = [];
+  constructor(private readonly outcome: SendSavedResult | Error) {}
+  execute(userId: UserId): Promise<SendSavedResult> {
+    this.calls.push(userId.value);
+    return this.outcome instanceof Error ? Promise.reject(this.outcome) : Promise.resolve(this.outcome);
+  }
+}
+interface S19Harness {
+  readonly saved: StubSaved;
+  readonly welcome: StubWelcome;
+  readonly alert: StubAlert;
+  readonly logger: RecordingLogSink;
+  readonly handler: NotifierHandler;
+}
+function s19Harness(outcome: SendSavedResult | Error): S19Harness {
+  const saved: StubSaved = new StubSaved(outcome);
+  const welcome: StubWelcome = new StubWelcome({ userId: ALEX, outcome: "skipped", reason: "already-emailed" });
+  const alert: StubAlert = new StubAlert();
+  const logger: RecordingLogSink = new RecordingLogSink();
+  return {
+    saved,
+    welcome,
+    alert,
+    logger,
+    handler: createNotifierHandler({ notifyUser: alert, sendWelcomeEmail: welcome, sendSavedEmail: saved, logger }),
+  };
+}
+function savedBody(userId: string): string {
+  return JSON.stringify({ userId, kind: "saved" });
+}
+describe("S19 R3.1 a saved body runs the saved-email use case for its user", () => {
+  it("calls sendSavedEmail with the user, and neither NotifyUser nor the welcome use case", async () => {
+    const h: S19Harness = s19Harness({ userId: ALEX, outcome: "skipped", reason: "inactive" });
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("s-1", savedBody(ALEX))),
+      lambdaContext(CONTEXT_NAME),
+    );
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(h.saved.calls).toEqual([ALEX]);
+    expect(h.welcome.calls).toEqual([]);
+    expect(h.alert.calls).toEqual([]);
+  });
+  it("still sends a welcome body to the welcome use case and a kind-less body to NotifyUser", async () => {
+    const h: S19Harness = s19Harness({ userId: ALEX, outcome: "skipped", reason: "inactive" });
+    await h.handler(
+      sqsEvent(sqsRecord("w-1", welcomeBody(SAM)), sqsRecord("a-1", bodyFor(ALEX)), sqsRecord("s-1", savedBody(SAM))),
+      lambdaContext(CONTEXT_NAME),
+    );
+    expect(h.welcome.calls).toEqual([SAM]);
+    expect(h.alert.calls).toEqual([ALEX]);
+    expect(h.saved.calls).toEqual([SAM]);
+  });
+  it("fails only a record with an unknown kind, and runs no use case for it", async () => {
+    const h: S19Harness = s19Harness({ userId: SAM, outcome: "skipped", reason: "inactive" });
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("bad", JSON.stringify({ userId: ALEX, kind: "other" })), sqsRecord("s-1", savedBody(SAM))),
+      lambdaContext(CONTEXT_NAME),
+    );
+    expect(failedIds(response)).toEqual(["bad"]);
+    expect(h.saved.calls).toEqual([SAM]);
+    expect(h.alert.calls).toEqual([]);
+    expect(h.welcome.calls).toEqual([]);
+  });
+});
+describe("S19 R3.6 a sent saved email logs `saved email sent`", () => {
+  it("logs info with userId, slotCount and sesMessageId, and never `notification not recorded`", async () => {
+    const h: S19Harness = s19Harness({ userId: ALEX, outcome: "sent", slotCount: 2, messageId: "msg-7" });
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("s-1", savedBody(ALEX))),
+      lambdaContext(CONTEXT_NAME),
+    );
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(messages(h.logger)).toEqual(["saved email sent"]);
+    const line: LogEntry = onlyLine(h.logger, "saved email sent");
+    expect(line.level).toBe("info");
+    expect(line.attributes).toStrictEqual({ userId: ALEX, slotCount: 2, sesMessageId: "msg-7" });
+  });
+  it("logs the same line for a saved email with no courts", async () => {
+    const h: S19Harness = s19Harness({ userId: ALEX, outcome: "sent", slotCount: 0, messageId: "msg-8" });
+    await h.handler(sqsEvent(sqsRecord("s-1", savedBody(ALEX))), lambdaContext(CONTEXT_NAME));
+    expect(messages(h.logger)).toEqual(["saved email sent"]);
+  });
+});
+describe("S19 R3.6 a skipped saved email logs `saved email skipped`", () => {
+  it.each(["no-preferences", "inactive", "recipient-not-allowed"] as const)(
+    "logs info with userId and reason %s, and the record succeeds",
+    async (reason: SavedSkipReason) => {
+      const h: S19Harness = s19Harness({ userId: ALEX, outcome: "skipped", reason });
+      const response: SQSBatchResponse = await h.handler(
+        sqsEvent(sqsRecord("s-1", savedBody(ALEX))),
+        lambdaContext(CONTEXT_NAME),
+      );
+      expect(response).toStrictEqual({ batchItemFailures: [] });
+      expect(messages(h.logger)).toEqual(["saved email skipped"]);
+      const line: LogEntry = onlyLine(h.logger, "saved email skipped");
+      expect(line.level).toBe("info");
+      expect(line.attributes).toStrictEqual({ userId: ALEX, reason });
+    },
+  );
+});
+describe("S19 R3.6 a rejected saved email logs `saved email rejected` and the record succeeds", () => {
+  const REJECTION_ERROR: string = "MessageRejected: Email address is not verified.";
+  const REJECTION: SendSavedResult = {
+    userId: ALEX,
+    outcome: "failed",
+    reason: "rejected",
+    slotCount: 1,
+    error: REJECTION_ERROR,
+  };
+  it("logs warn with userId, slotCount and error, and reports no batch item failure", async () => {
+    const h: S19Harness = s19Harness(REJECTION);
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("s-1", savedBody(ALEX))),
+      lambdaContext(CONTEXT_NAME),
+    );
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(messages(h.logger)).toEqual(["saved email rejected"]);
+    const line: LogEntry = onlyLine(h.logger, "saved email rejected");
+    expect(line.level).toBe("warn");
+    expect(line.attributes).toStrictEqual({ userId: ALEX, slotCount: 1, error: REJECTION_ERROR });
+  });
+});
+describe("S19 R3.5 a saved email that throws logs `notification failed` and fails its record", () => {
+  it("reports only that record, with a plain { name, message } and no address in any line", async () => {
+    const thrown: Error = Object.assign(new Error("ses is down"), { name: "EmailSendError", recipient: EMAILS[ALEX] });
+    const h: S19Harness = s19Harness(thrown);
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("s-1", savedBody(ALEX)), sqsRecord("a-1", bodyFor(SAM))),
+      lambdaContext(CONTEXT_NAME),
+    );
+    expect(failedIds(response)).toEqual(["s-1"]);
+    expect(h.alert.calls).toEqual([SAM]);
+    const line: LogEntry = onlyLine(h.logger, "notification failed");
+    expect(line.level).toBe("error");
+    expect(line.attributes).toStrictEqual({
+      messageId: "s-1",
+      userId: ALEX,
+      error: { name: "EmailSendError", message: "ses is down" },
+    });
+    expect(JSON.stringify(h.logger.entries)).not.toContain(EMAILS[ALEX]);
+  });
+  it("a batch whose only record throws rejects with FullBatchFailureError", async () => {
+    const h: S19Harness = s19Harness(new Error("ses is down"));
+    await expect(
+      h.handler(sqsEvent(sqsRecord("s-1", savedBody(ALEX))), lambdaContext(CONTEXT_NAME)),
     ).rejects.toThrow(FullBatchFailureError);
   });
 });

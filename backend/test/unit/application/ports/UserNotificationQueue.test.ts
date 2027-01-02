@@ -23,6 +23,26 @@ describe("R16.2 UserNotificationMessage accepts only { userId } with a non-empty
   });
 });
 
+describe("S19 R2.1 UserNotificationMessage accepts kind \"saved\" and rejects every other kind and extra field", () => {
+  const USER_ID: string = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
+
+  it("accepts a Saved_Email message and returns it unchanged", () => {
+    const parsed = UserNotificationMessage.safeParse({ userId: USER_ID, kind: "saved" });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual({ userId: USER_ID, kind: "saved" });
+  });
+
+  it.each<[string, unknown]>([
+    ["kind \"Saved\"", { userId: USER_ID, kind: "Saved" }],
+    ["kind \"saved \"", { userId: USER_ID, kind: "saved " }],
+    ["kind \"welcome-back\"", { userId: USER_ID, kind: "welcome-back" }],
+    ["kind null", { userId: USER_ID, kind: null }],
+    ["an extra field alongside kind \"saved\"", { userId: USER_ID, kind: "saved", slotIds: [] }],
+  ])("rejects %s", (_label: string, body: unknown) => {
+    expect(UserNotificationMessage.safeParse(body).success).toBe(false);
+  });
+});
+
 describe("S14 R2.1 UserNotificationMessage accepts { userId } and { userId, kind: \"welcome\" } only", () => {
   const USER_ID: string = "1b4e28ba-2fa1-11d2-883f-0016d3cca427";
 

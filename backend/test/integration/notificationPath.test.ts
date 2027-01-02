@@ -24,6 +24,7 @@ import { UserNotificationMessage } from "../../src/application/ports/UserNotific
 import { EmailComposer } from "../../src/application/services/EmailComposer";
 import { FindSubscribersForOpenedSlots } from "../../src/application/use-cases/FindSubscribersForOpenedSlots";
 import { NotifyUser } from "../../src/application/use-cases/NotifyUser";
+import { SendSavedEmail } from "../../src/application/use-cases/SendSavedEmail";
 import { SendWelcomeEmail } from "../../src/application/use-cases/SendWelcomeEmail";
 import { CourtCatalogue } from "../../src/domain/courts/CourtCatalogue";
 import { COURTS } from "../../src/domain/courts/courts";
@@ -227,7 +228,13 @@ function notify(
   const sendWelcomeEmail: Pick<SendWelcomeEmail, "execute"> = {
     execute: () => Promise.reject(new Error("unexpected welcome message")),
   };
-  return createNotifierHandler({ notifyUser, sendWelcomeEmail, logger })(event, lambdaContext("TennisDev-App-Notifier"));
+  const sendSavedEmail: Pick<SendSavedEmail, "execute"> = {
+    execute: () => Promise.reject(new Error("unexpected saved message")),
+  };
+  return createNotifierHandler({ notifyUser, sendWelcomeEmail, sendSavedEmail, logger })(
+    event,
+    lambdaContext("TennisDev-App-Notifier"),
+  );
 }
 
 /** Every NotificationHistory item stored for `userId`, read with a raw Query rather than the repository. */
@@ -370,7 +377,13 @@ function notifyWelcome(
       body: JSON.stringify(UserNotificationMessage.parse({ userId, kind: "welcome" })),
     })),
   };
-  return createNotifierHandler({ notifyUser, sendWelcomeEmail, logger })(event, lambdaContext("TennisDev-App-Notifier"));
+  const sendSavedEmail: Pick<SendSavedEmail, "execute"> = {
+    execute: () => Promise.reject(new Error("unexpected saved message")),
+  };
+  return createNotifierHandler({ notifyUser, sendWelcomeEmail, sendSavedEmail, logger })(
+    event,
+    lambdaContext("TennisDev-App-Notifier"),
+  );
 }
 
 describe("S14 R3.1, R8.1 a first save's welcome message on DynamoDB Local", () => {
@@ -430,6 +443,89 @@ describe("S14 R3.1, R8.1 a first save's welcome message on DynamoDB Local", () =
   });
 });
 
+// S19 R3.1, R3.3, R5.2: a saved message on the same repositories. Rune has a free matching slot; Skye wants a court and
+// day with none. Neither has been emailed, and the saved email must leave NotificationHistory empty.
+const RUNE: string = randomUUID();
+const SKYE: string = randomUUID();
+const RUNE_PREFERENCES: Preferences = examplePreferences({
+  userId: RUNE,
+  email: "rune@example.com",
+  name: "Rune",
+  courts: ["highbury-tennis"],
+  windows: [{ day: 6, hourStart: 10, hourEnd: 12 }],
+});
+const SKYE_PREFERENCES: Preferences = examplePreferences({
+  userId: SKYE,
+  email: "skye@example.com",
+  name: "Skye",
+  courts: ["tennis-court-outdoor"],
+  windows: [{ day: 3, hourStart: 10, hourEnd: 12 }],
+});
+/** One notifier invocation over saved messages for `userIds`, with the saved use case on the Dynamo repositories. */
+function notifySaved(
+  emailSender: RecordingEmailSender,
+  logger: RecordingLogSink,
+  userIds: readonly string[],
+): Promise<SQSBatchResponse> {
+  const notifyUser: Pick<NotifyUser, "execute"> = {
+    execute: () => Promise.reject(new Error("unexpected alert message")),
+  };
+  const sendWelcomeEmail: Pick<SendWelcomeEmail, "execute"> = {
+    execute: () => Promise.reject(new Error("unexpected welcome message")),
+  };
+  const sendSavedEmail: SendSavedEmail = new SendSavedEmail(
+    preferencesRepository(),
+    slotRepository(),
+    emailSender,
+    COMPOSER,
+    new FixedClock(SENT_AT),
+    { allowedRecipients: null },
+  );
+  const template: SQSRecord = (loadEventFixture("sqs-user-notification") as SQSEvent).Records[0] as SQSRecord;
+  const event: SQSEvent = {
+    Records: userIds.map((userId: string, index: number) => ({
+      ...template,
+      messageId: `saved-${index}`,
+      body: JSON.stringify(UserNotificationMessage.parse({ userId, kind: "saved" })),
+    })),
+  };
+  return createNotifierHandler({ notifyUser, sendWelcomeEmail, sendSavedEmail, logger })(
+    event,
+    lambdaContext("TennisDev-App-Notifier"),
+  );
+}
+describe("S19 R3.1, R3.3, R5.2 a save's saved message on DynamoDB Local", () => {
+  beforeAll(async () => {
+    await preferencesRepository().save(RUNE_PREFERENCES, PREFERENCES_SAVED_AT);
+    await preferencesRepository().save(SKYE_PREFERENCES, PREFERENCES_SAVED_AT);
+  });
+  it("with a matching open slot sends one saved email that lists it, and leaves NotificationHistory empty", async () => {
+    const savedSender: RecordingEmailSender = new RecordingEmailSender();
+    const logger: RecordingLogSink = new RecordingLogSink();
+    expect(await notifySaved(savedSender, logger, [RUNE])).toStrictEqual({ batchItemFailures: [] });
+    expect(savedSender.sent).toStrictEqual([COMPOSER.composeSaved(RUNE_PREFERENCES, [HIGHBURY_SATURDAY])]);
+    expect(logger.withMessage("saved email sent").map((entry: LogEntry) => entry.attributes)).toEqual([
+      { userId: RUNE, slotCount: 1, sesMessageId: "msg-1" },
+    ]);
+    expect(await historyFor(RUNE)).toEqual([]);
+  });
+  it("sent again, sends again, because nothing was recorded to skip on", async () => {
+    const savedSender: RecordingEmailSender = new RecordingEmailSender();
+    expect(await notifySaved(savedSender, new RecordingLogSink(), [RUNE])).toStrictEqual({ batchItemFailures: [] });
+    expect(savedSender.sent).toHaveLength(1);
+    expect(await historyFor(RUNE)).toEqual([]);
+  });
+  it("with no matching open slot sends the no-courts form and leaves NotificationHistory empty", async () => {
+    const savedSender: RecordingEmailSender = new RecordingEmailSender();
+    const logger: RecordingLogSink = new RecordingLogSink();
+    expect(await notifySaved(savedSender, logger, [SKYE])).toStrictEqual({ batchItemFailures: [] });
+    expect(savedSender.sent).toStrictEqual([COMPOSER.composeSaved(SKYE_PREFERENCES, [])]);
+    expect(logger.withMessage("saved email sent").map((entry: LogEntry) => entry.attributes)).toEqual([
+      { userId: SKYE, slotCount: 0, sesMessageId: "msg-1" },
+    ]);
+    expect(await historyFor(SKYE)).toEqual([]);
+  });
+});
 // Last in the file: it runs the notifier a second time over the state the first pass left.
 describe("R6.10 / AP-07 the same bodies again, with the stored state unchanged", () => {
   it("send nothing and store nothing", async () => {

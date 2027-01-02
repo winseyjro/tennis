@@ -7,6 +7,7 @@ import { PacedEmailSender } from "../adapters/ses/PacedEmailSender";
 import { SesEmailSender } from "../adapters/ses/SesEmailSender";
 import { EmailComposer } from "../application/services/EmailComposer";
 import { NotifyUser } from "../application/use-cases/NotifyUser";
+import { SendSavedEmail } from "../application/use-cases/SendSavedEmail";
 import { SendWelcomeEmail } from "../application/use-cases/SendWelcomeEmail";
 import { loadEnv, NotifierEnv } from "../config/env";
 import { CourtCatalogue } from "../domain/courts/CourtCatalogue";
@@ -30,9 +31,10 @@ export const SENDER_NAME: string = "CourtPing";
 export interface Notifier {
   readonly notifyUser: NotifyUser;
   readonly sendWelcomeEmail: SendWelcomeEmail;
+  readonly sendSavedEmail: SendSavedEmail;
 }
 /**
- * The notifier's two use cases with their production adapters. Without an argument it parses process.env, so a
+ * The notifier's three use cases with their production adapters. Without an argument it parses process.env, so a
  * function deployed without one of its table names, SENDER_ADDRESS, SES_CONFIGURATION_SET or SITE_URL fails at cold
  * start naming the variable; tests pass an explicit env. The sender address comes only from SENDER_ADDRESS (R8.4).
  */
@@ -41,7 +43,7 @@ export function buildNotifier(env: NotifierEnv = loadEnv(NotifierEnv)): Notifier
   const preferences = new DynamoPreferencesRepository(new DynamoTable(client, env.USER_PREFERENCES_TABLE));
   const slots = new DynamoSlotRepository(new DynamoTable(client, env.COURT_AVAILABILITY_TABLE));
   const notifications = new DynamoNotificationRepository(new DynamoTable(client, env.NOTIFICATION_HISTORY_TABLE));
-  // One paced sender per cold start, shared by both use cases, so the spacing holds across alerts and welcomes and
+  // One paced sender per cold start, shared by all three use cases, so the spacing holds across alerts, welcomes and saved emails and
   // across warm invocations of the container (D7, S14 D12).
   const sender = new PacedEmailSender(
     new SesEmailSender(sesClient(), {
@@ -57,6 +59,8 @@ export function buildNotifier(env: NotifierEnv = loadEnv(NotifierEnv)): Notifier
   return {
     notifyUser: new NotifyUser(preferences, slots, notifications, sender, composer, systemClock, limits),
     sendWelcomeEmail: new SendWelcomeEmail(preferences, slots, notifications, sender, composer, systemClock, limits),
+    // No NotificationRepository: the saved email neither reads nor writes History (S19 Q2, Q3).
+    sendSavedEmail: new SendSavedEmail(preferences, slots, sender, composer, systemClock, limits),
   };
 }
 /** The alert use case alone, for callers that don't send welcomes. */

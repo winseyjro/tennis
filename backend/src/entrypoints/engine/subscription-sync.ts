@@ -3,7 +3,7 @@
 // SOFTWARE_ARCHITECTURE.md §8). Composition runs once per cold start, at import, and parses
 // COURT_SUBSCRIPTION_TABLE and USER_NOTIFICATION_QUEUE_URL then, so a missing variable fails the first invocation with its name.
 import { decodePreferencesChange } from "../../adapters/dynamodb/streams/decodePreferencesChange";
-import { buildQueueWelcome, buildSyncSubscriptions, subscriptionSyncClock } from "../../composition/syncSubscriptions";
+import { buildQueueSavedEmail, buildQueueWelcome, buildSyncSubscriptions, subscriptionSyncClock } from "../../composition/syncSubscriptions";
 import { logger } from "../shared/observability";
 import { createSubscriptionSyncHandler, type SubscriptionSyncHandler } from "./createSubscriptionSyncHandler";
 
@@ -11,6 +11,7 @@ export const handler: SubscriptionSyncHandler = createSubscriptionSyncHandler({
   decode: decodePreferencesChange,
   syncSubscriptions: buildSyncSubscriptions(),
   queueWelcome: buildQueueWelcome(),
+  queueSaved: buildQueueSavedEmail(),
   clock: subscriptionSyncClock,
   logger,
 });

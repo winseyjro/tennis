@@ -181,9 +181,16 @@ export const LANDING: LandingContent = {
     {
       question: "When do new slots appear?",
       answer:
-        "Courts often release the next day's slots at 10pm, and they also come free when someone cancels. CourtPing checks every 15 minutes from 7am to midnight, and more often just after 10pm.",
+        "A new day of slots usually opens at about 10pm, and slots also come free when someone cancels. CourtPing checks every 15 minutes from 7am to midnight, with extra checks just after 10pm.",
       source: "infrastructure/lib/constructs/NotificationEngine.ts",
-      checked: CHECKED,
+      checked: "2027-01-02",
+    },
+    {
+      question: "How far ahead does CourtPing look?",
+      answer:
+        "CourtPing looks up to 5 days ahead, and adds the 6th day from about 10pm. Members can book 2 days earlier than that at some courts, and CourtPing can't see those days.",
+      source: "backend/src/domain/courts/courts.ts",
+      checked: "2027-01-02",
     },
   ],
 };

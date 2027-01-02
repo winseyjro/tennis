@@ -7,10 +7,10 @@ import type { UserId } from "../../domain/shared/UserId";
  * application layer doesn't see.
  */
 export class QueueWelcome {
-  constructor(private readonly queue: Pick<UserNotificationQueue, "enqueueWelcome">) {}
+  constructor(private readonly queue: Pick<UserNotificationQueue, "enqueueKind">) {}
 
   /** Throws whatever the queue throws, so the caller decides whether a failure matters. */
   async execute(userId: UserId): Promise<void> {
-    await this.queue.enqueueWelcome(userId);
+    await this.queue.enqueueKind(userId, "welcome");
   }
 }

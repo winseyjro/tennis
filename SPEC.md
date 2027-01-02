@@ -8,7 +8,7 @@
 
 ## Problem Statement
 
-Booking tennis courts at Islington Tennis Centre (via Better.org.uk) is highly competitive. Popular time slots fill up within minutes of becoming available — especially the 10pm nightly release for the following day. Manually checking the booking site multiple times per day is tedious and unreliable.
+Booking tennis courts at Islington Tennis Centre (via Better.org.uk) is highly competitive. Popular time slots fill up within minutes of becoming available — especially when a new day opens for booking at about 10pm. Manually checking the booking site multiple times per day is tedious and unreliable.
 
 ---
 
@@ -62,9 +62,9 @@ Build a serverless notification system that:
   - Lee Valley Outdoor Tennis (`lee-valley-outdoor-tennis`)
   - Whitton Tennis (`whitton-tennis`)
   - Haggerston Tennis (`haggerston-tennis`)
-- Check up to 6 days ahead (Better's booking window)
+- Check the dates Better shows the public (no login): today and the next 5 days, plus a 6th day from the 22:00 run (S19). The release minute is not verified; the worker logs show new slots in the 22:00 run. Members may be able to book earlier, which is unverified and not visible to CourtPing
 - Run every 15 minutes
-- Extra poll at 22:00 and 22:05 (new slot release window)
+- Extra polls at 22:00 and 22:05 to catch the newest date (it opens at about 10pm)
 - **Court finder (S17):** users choose courts in one search box ("Postcode, park or court name"). A postcode lists the
   nearest courts first with distances in miles; other text filters by court name and area. Chosen courts show as
   removable chips, up to the limit of 10. The UK outward-code (outcode) table behind the postcode search loads as a
@@ -95,7 +95,8 @@ Build a serverless notification system that:
 - Account emails (sign-up, email-change and password-reset codes) come from `no-reply@mail.courtping.net` (S13)
 - Alert emails are capped at 20 per user in any 24 hours (S13)
 - A user's first save with alerts on sends one welcome email (S14), with the courts free now at their times, or saying
-  that none are free and they'll be emailed when one opens. Later saves, pauses and resumes send none
+  that none are free and they'll be emailed when one opens
+- A later save with alerts on and changed choices (courts, times or a resume) sends one "alerts saved" email (S19) with the courts free now, or saying none are. Pauses and saves that change nothing send none. It is not recorded in notification history and is not counted in the daily cap
 
 ### FR4: Infrastructure
 - Single AWS account deployment
@@ -111,7 +112,7 @@ Build a serverless notification system that:
 
 ### Performance
 - Lambda cold start: < 3 seconds
-- API polling (10 courts × 7 dates, up to 2 courts at a time): < 20 seconds total
+- API polling (10 courts × 6 dates (7 from the 22:00 run), up to 2 courts at a time): < 20 seconds total
 - Email delivery: < 5 seconds per user
 
 ### Cost
@@ -217,7 +218,7 @@ Phase 1 keeps it simple — notify every time matching slots exist. If spam beco
 | Better.org.uk changes API structure | High | Type-safe client catches breaking changes; monitor CloudWatch for errors |
 | Better.org.uk rate limits our polling | Medium | Add exponential backoff; reduce polling frequency if needed |
 | User email bounces (invalid address) | Low | Log bounce events; add email validation before adding users |
-| Lambda cold start misses 22:00 slot release | Medium | Pre-warm Lambda at 21:55 with CloudWatch event |
+| Lambda cold start misses the new day's slots (about 10pm) | Medium | Pre-warm Lambda at 21:55 with CloudWatch event |
 | DynamoDB costs spike with many users | Low | On-demand billing caps at predictable rate; alert if >£10/month |
 
 ---

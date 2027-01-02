@@ -125,3 +125,39 @@ describe("R20.6 no prices in the content", () => {
     expect(priced).toEqual([]);
   });
 });
+
+// S19 R9.1 to R9.3. The release time is known only from the worker's logs (tasks.md, task 1), so the copy says "about
+// 10pm" and never a minute, and never says it was tested live.
+describe("S19 R9.1 to R9.3 the booking-window FAQ entries", () => {
+  const entryFor = (question: string) => LANDING.faq.find((entry) => entry.question === question);
+  /** A clock time or a live-test claim: the evidence supports neither. */
+  const OVERCLAIM: RegExp = /\b\d{1,2}[:.]\d{2}\b|\b(exactly|precisely|sharp|on the dot)\b|\b(tested|verified|measured|live)\b/i;
+
+  it("S19 R9.1 says a new day opens at about 10pm, slots free on cancellations, and the check times", () => {
+    const answer: string = entryFor("When do new slots appear?")?.answer ?? "";
+    expect(answer).toMatch(/about 10pm/);
+    expect(answer).toMatch(/cancel/i);
+    expect(answer).toMatch(/every 15 minutes from 7am to midnight/);
+    expect(answer).toMatch(/extra checks just after 10pm/);
+    expect(answer).not.toMatch(/next day/i);
+    expect(answer).not.toMatch(OVERCLAIM);
+  });
+
+  it("S19 R9.2 answers how far ahead CourtPing looks, and that members' extra days are not seen", () => {
+    const answer: string = entryFor("How far ahead does CourtPing look?")?.answer ?? "";
+    expect(answer).toMatch(/up to 5 days ahead/);
+    expect(answer).toMatch(/6th day from about 10pm/);
+    expect(answer).toMatch(/members can book 2 days earlier/i);
+    expect(answer).toMatch(/can't see/);
+    expect(answer).not.toMatch(OVERCLAIM);
+  });
+
+  it("S19 R9.3 names a source file that holds each fact, and the date of the log evidence", () => {
+    const when = entryFor("When do new slots appear?");
+    const ahead = entryFor("How far ahead does CourtPing look?");
+    expect(when?.source).toBe("infrastructure/lib/constructs/NotificationEngine.ts");
+    expect(ahead?.source).toBe("backend/src/domain/courts/courts.ts");
+    expect(when?.checked).toBe("2027-01-02");
+    expect(ahead?.checked).toBe("2027-01-02");
+  });
+});

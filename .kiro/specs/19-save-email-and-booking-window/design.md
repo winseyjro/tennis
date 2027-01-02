@@ -153,7 +153,7 @@ London time      dates fetched                         why
 22:00–23:59      today … today + 6   (7 dates)         the new date opens at 22:00
 ```
 At midnight `today` moves on by one, so the date fetched as `today + 6` at 23:45 is `today + 5` at 00:00 and stays in
-the list. Nothing falls out of the fetched set, so no stored open slot is left unchecked.
+the list. No date other than the past day drops out of the fetched set, so no stored open slot for a future date is left unchecked.
 ## Components and Interfaces
 ### `Preferences.sameChoicesAs` (domain)
 ```ts
@@ -333,8 +333,8 @@ Test first, as in every spec. New tests are prefixed `S19` and name their requir
 - **Application:** `CheckCourtAvailability`: at 12:00 it asks the provider for 6 dates and never for `today + 6`; at
   22:00 for 7; the 422-as-empty rule still closes the stored slots of a fetched date (S05 R3.5 unchanged).
 - **Property 4:** for any instant and court, `datesToCheck(court, t)` is a prefix-closed run of consecutive London dates
-  starting at today, and every date in `datesToCheck(court, t)` for `t` in 22:00–23:59 is in
-  `datesToCheck(court, t + 1 minute past midnight)`. This is D3's argument as a test.
+  starting at today, and every date other than today in `datesToCheck(court, t)` for `t` in 22:00–23:59 is in
+  the list at the next London midnight. Today's date is legitimately dropped after midnight. This is D3's argument as a test.
 - **Frontend:** `landing` content tests for the new FAQ text, its `source` and `checked` fields. No other frontend test
   changes.
 - **Docs:** a grep check in task 9 that no document still says "next day's slots at 10pm", "up to 6 days ahead" or

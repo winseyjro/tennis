@@ -1,7 +1,5 @@
 import { Notification } from "../../domain/notifications/Notification";
 import type { Preferences } from "../../domain/preferences/Preferences";
-import { LondonDate } from "../../domain/shared/LondonDate";
-import { londonTimeOfDay } from "../../domain/shared/LondonTime";
 import type { UserId } from "../../domain/shared/UserId";
 import type { CourtSlot } from "../../domain/slots/CourtSlot";
 import type { SlotId } from "../../domain/slots/SlotId";
@@ -11,7 +9,7 @@ import type { NotificationRepository } from "../ports/NotificationRepository";
 import type { PreferencesRepository } from "../ports/PreferencesRepository";
 import type { SlotRepository } from "../ports/SlotRepository";
 import type { EmailComposer } from "../services/EmailComposer";
-import { wantedOpenSlots } from "../services/wantedOpenSlots";
+import { currentOpenSlots } from "../services/currentOpenSlots";
 import type { NotifyUserLimits } from "./NotifyUser";
 
 export type WelcomeSkipReason = "no-preferences" | "inactive" | "recipient-not-allowed" | "already-emailed";
@@ -79,14 +77,7 @@ export class SendWelcomeEmail {
       return skipped(userId, "already-emailed");
     }
     const now: Date = this.clock.now();
-    const wanted: readonly CourtSlot[] = await wantedOpenSlots(preferences, this.slots, now);
-    // D9: stored slots stay open after their start, and a welcome can go out at any hour, so drop slots that have
-    // begun. The London date and time are compared as strings, which is correct for fixed-width values.
-    const today: LondonDate = LondonDate.today(now);
-    const time: string = londonTimeOfDay(now);
-    const matching: readonly CourtSlot[] = wanted.filter(
-      (slot: CourtSlot) => !(slot.id.date.equals(today) && slot.id.startTime <= time),
-    );
+    const matching: readonly CourtSlot[] = await currentOpenSlots(preferences, this.slots, now);
     const slotIds: readonly SlotId[] = matching.map((slot: CourtSlot) => slot.id);
 
     // Send before record: a failed send leaves no history, so the retry sends again instead of skipping.

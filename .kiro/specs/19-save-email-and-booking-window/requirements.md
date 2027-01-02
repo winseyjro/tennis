@@ -103,8 +103,8 @@ rests on a measurement.
 5. WHEN London time is at or after `extraDayFrom`, THE worker SHALL request 7 dates.
 6. THE Better client's 422 rule (an Unreleased_Date is zero slots) SHALL be unchanged.
 7. THE worker SHALL NOT close or write any stored slot for a date it didn't request.
-8. FOR every instant and court, every date requested at 22:00 to 23:59 London SHALL also be requested at the next
-   00:00 London (design D3).
+8. FOR every instant and court, every date other than today requested at 22:00 to 23:59 London SHALL also be requested
+   at the next 00:00 London. Today's date is dropped after midnight, and that is correct (design D3).
 9. THE daytime request count SHALL fall from 70 to 60 per run (10 courts × 6 dates), shown by a test and by task 12's
    worker logs.
 ### Requirement 8: The schedules

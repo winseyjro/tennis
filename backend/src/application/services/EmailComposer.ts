@@ -30,6 +30,10 @@ const WELCOME_FROM_NOW_ON: string = "From now on, we'll email you when another c
 const WELCOME_NONE_FREE: string =
   "None of your courts are free at your times right now. We'll email you as soon as one opens up.";
 
+const SAVED_HEADING: string = "🎾 Alerts saved";
+const SAVED_INTRO: string = "Your CourtPing alerts are saved.";
+const SAVED_FOLLOW_UP: string = "We'll email you when another court opens up at one of your times.";
+
 interface CourtGroup {
   /** The catalogue display name, or the court ID for a court the catalogue no longer has. */
   readonly label: string;
@@ -118,6 +122,52 @@ export class EmailComposer {
         intro: `${htmlHead}        <p>${escapeHtml(summary)}</p>\n`,
         groups,
         afterSlots: `        <p>${escapeHtml(WELCOME_FROM_NOW_ON)}</p>\n`,
+        bookQuickly: true,
+        alertsUrl,
+      }),
+    };
+  }
+
+  /**
+   * The "alerts saved" email sent after a later save that changed the user's choices (S19 R4). Two forms, as the
+   * welcome's: with slots it lists them, with none it says nothing is free. The greeting, grouping, slot lines,
+   * styles, escaping and footer are the alert's. The subject has no user text.
+   */
+  composeSaved(recipient: Preferences, slots: readonly CourtSlot[]): OutgoingEmail {
+    const count: number = slots.length;
+    const groups: readonly CourtGroup[] = this.groupByCourt(slots);
+    const greeting: string = recipient.name === undefined ? "Hi," : `Hi ${recipient.name},`;
+    const htmlGreeting: string = recipient.name === undefined ? "Hi," : `Hi ${escapeHtml(recipient.name)},`;
+    const alertsUrl: string = `${this.siteUrl}/alerts`;
+    const head: string = `${greeting}\n\n${SAVED_INTRO}\n\n`;
+    const htmlHead: string = `<p>${htmlGreeting}</p>\n        <p>${escapeHtml(SAVED_INTRO)}</p>\n`;
+
+    if (count === 0) {
+      return {
+        to: recipient.email,
+        subject: SAVED_HEADING,
+        text: `${head}${WELCOME_NONE_FREE}\n\n${alertsLineText(alertsUrl)}\n\n${SIGN_OFF}`,
+        html: composeHtml({
+          heading: SAVED_HEADING,
+          intro: `${htmlHead}        <p>${escapeHtml(WELCOME_NONE_FREE)}</p>\n`,
+          groups,
+          afterSlots: "",
+          bookQuickly: false,
+          alertsUrl,
+        }),
+      };
+    }
+
+    const summary: string = `${count} tennis court ${plural(count, "slot matches", "slots match")} your choices and ${plural(count, "is", "are")} free now:`;
+    return {
+      to: recipient.email,
+      subject: `${SAVED_HEADING}: ${count} tennis ${plural(count, "court", "courts")} free now`,
+      text: `${head}${summary}\n\n${slotListText(groups)}${SAVED_FOLLOW_UP}\n\n${BOOK_QUICKLY}\n\n${alertsLineText(alertsUrl)}\n\n${SIGN_OFF}`,
+      html: composeHtml({
+        heading: SAVED_HEADING,
+        intro: `${htmlHead}        <p>${escapeHtml(summary)}</p>\n`,
+        groups,
+        afterSlots: `        <p>${escapeHtml(SAVED_FOLLOW_UP)}</p>\n`,
         bookQuickly: true,
         alertsUrl,
       }),

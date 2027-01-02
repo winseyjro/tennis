@@ -25,8 +25,15 @@ export interface Court {
   readonly id: CourtId;
   readonly displayName: string;
   readonly venue: BetterVenue | ClubSparkVenue;
-  /** The last date checked is today + daysAhead (S12 D5). */
+  /** The last date checked all day is today + daysAhead (S12 D5). For Better this is the public window, today to
+   *  today + 5. */
   readonly daysAhead: number;
+  /**
+   * HH:mm London. From this time on, one more date, today + daysAhead + 1, is checked. Better's worker logs show the
+   * new date's slots first written by the 22:00 run, so Better courts use "22:00". That is the run the date is first
+   * seen in, not a verified release minute (S19). Unset means no extra date.
+   */
+  readonly extraDayFrom?: string;
   /** WGS84, 5 decimal places. Used only to sort courts by distance in the finder (S17 D2). */
   readonly location: { readonly lat: number; readonly lng: number };
   /** London borough, e.g. "Islington". */

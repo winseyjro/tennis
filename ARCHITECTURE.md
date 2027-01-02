@@ -80,7 +80,7 @@ EventBridge Scheduler (every 15 min)
 | Service | Purpose | Notes |
 |---|---|---|
 | **Lambda** | Runs the checker + notifier | Node.js 22, ~128MB memory |
-| **EventBridge Scheduler** | Triggers Lambda every 15 minutes | Extra poll at 22:00 for new day release |
+| **EventBridge Scheduler** | Triggers Lambda every 15 minutes | Extra polls at 22:00 and 22:05 for the newest date (opens at about 10pm) |
 | **DynamoDB** | Stores user preferences | On-demand billing, single table |
 | **SES** | Sends personalised emails | Must verify sender domain/address |
 | **CloudWatch Logs** | Lambda execution logs | Auto-created by Lambda |
@@ -204,7 +204,7 @@ No authentication required. Required headers: `Accept: application/json`, `Origi
 
 | Endpoint | Description |
 |---|---|
-| `GET /activities/venue/{venue}/activity-category/{activity}/dates` | Available booking dates (up to 6 days) |
+| `GET /activities/venue/{venue}/activity-category/{activity}/dates` | Available booking dates (a guest sees 6: today to today + 5) |
 | `GET /activities/venue/{venue}/activity/{activity}/v2/times?date=YYYY-MM-DD` | All time slots for a date |
 | `GET /activities/venue/{venue}/categories/{activity}` | Individual court resources |
 
@@ -221,9 +221,14 @@ No authentication required. Required headers: `Accept: application/json`, `Origi
 ## Slot availability rules
 
 - Slots with `action_to_show.status === "BOOK"` and `spaces > 0` are bookable
-- Members can book 7 days ahead; non-members 5 days ahead
-- New slots for the following day are released at **22:00 London time**
-- The EventBridge schedule should include a run at 22:00 and 22:05 to catch fresh availability
+- CourtPing sends no login, so it sees the guest window: today to today + 5 (6 dates) during the day, and one more
+  date (today + 6, 7 dates) from the 22:00 run (S19, `extraDayFrom`). Better's FAQ gives members 7 days and
+  non-members 5, but whether members can book earlier at particular courts is unverified, and CourtPing can't see it
+- A new date opens at about 10pm. The worker logs show new slots in the 22:00 run and none in the 21:45 run; the exact
+  minute was not measured live. A date Better hasn't opened answers 422, which the client treats as zero slots
+- The EventBridge schedule includes runs at 22:00 and 22:05 to catch the newest date
+- A later save with changed choices sends one "alerts saved" email (S19): `SubscriptionSync` queues `kind: "saved"`,
+  and the Notifier's `SendSavedEmail` sends the courts free now. It is not recorded in NotificationHistory
 
 ---
 

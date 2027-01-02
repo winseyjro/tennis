@@ -158,12 +158,12 @@ describe("S14 R2.3 enqueue sends the same bodies and batches as before S14", () 
   });
 });
 
-describe("S14 R2.4 enqueueWelcome sends one request with one Welcome_Message entry", () => {
+describe("S14 R2.4 enqueueKind(welcome) sends one request with one Welcome_Message entry", () => {
   it("sends one SendMessageBatch to the queue URL with one entry whose body is the Welcome_Message", async () => {
     const { client, batches, commands } = recordingSqs();
     const [id] = userIds(1);
 
-    await new SqsUserNotificationQueue(client, QUEUE_URL).enqueueWelcome(id as UserId);
+    await new SqsUserNotificationQueue(client, QUEUE_URL).enqueueKind(id as UserId, "welcome");
 
     expect(commands).toEqual(["SendMessageBatchCommand"]);
     expect(batches).toHaveLength(1);
@@ -178,13 +178,13 @@ describe("S14 R2.4 enqueueWelcome sends one request with one Welcome_Message ent
   });
 });
 
-describe("S14 R2.5 enqueueWelcome throws UserNotificationQueueError when SQS fails the entry", () => {
+describe("S14 R2.5 enqueueKind throws UserNotificationQueueError when SQS fails the entry", () => {
   it("names the user, code and message", async () => {
     const [id] = userIds(1);
     const userId: string = (id as UserId).value;
     const { client } = recordingSqs([failUsers([userId], "InternalError", "We encountered an internal error")]);
 
-    const error: unknown = await new SqsUserNotificationQueue(client, QUEUE_URL).enqueueWelcome(id as UserId).then(
+    const error: unknown = await new SqsUserNotificationQueue(client, QUEUE_URL).enqueueKind(id as UserId, "welcome").then(
       () => undefined,
       (e: unknown) => e,
     );
@@ -225,5 +225,54 @@ describe("R5.2 SqsUserNotificationQueue sends every batch, then throws UserNotif
     const { client } = recordingSqs([() => failure]);
 
     await expect(new SqsUserNotificationQueue(client, QUEUE_URL).enqueue(userIds(2))).rejects.toBe(failure);
+  });
+});
+
+describe("S19 R2.2 enqueueKind sends the welcome's body byte for byte as before", () => {
+  it("sends exactly {\"userId\":\"<id>\",\"kind\":\"welcome\"} in one entry with Id \"0\"", async () => {
+    const { client, batches } = recordingSqs();
+    const [id] = userIds(1);
+    await new SqsUserNotificationQueue(client, QUEUE_URL).enqueueKind(id as UserId, "welcome");
+    expect(batches).toHaveLength(1);
+    expect(batches[0]?.Entries).toEqual([{ Id: "0", MessageBody: `{"userId":"${(id as UserId).value}","kind":"welcome"}` }]);
+  });
+});
+
+describe("S19 R2.1 enqueueKind sends one Saved_Email message", () => {
+  it("sends one SendMessageBatch to the queue URL with one entry whose body is {\"userId\":\"<id>\",\"kind\":\"saved\"}", async () => {
+    const { client, batches, commands } = recordingSqs();
+    const [id] = userIds(1);
+    await new SqsUserNotificationQueue(client, QUEUE_URL).enqueueKind(id as UserId, "saved");
+    expect(commands).toEqual(["SendMessageBatchCommand"]);
+    expect(batches).toHaveLength(1);
+    expect(batches[0]?.QueueUrl).toBe(QUEUE_URL);
+    expect(batches[0]?.Entries).toEqual([{ Id: "0", MessageBody: `{"userId":"${(id as UserId).value}","kind":"saved"}` }]);
+    expect(UserNotificationMessage.parse(JSON.parse(batches[0]?.Entries?.[0]?.MessageBody ?? ""))).toEqual({
+      userId: (id as UserId).value,
+      kind: "saved",
+    });
+  });
+});
+
+describe("S19 R2.3 enqueueKind(saved) throws UserNotificationQueueError when SQS fails the entry", () => {
+  it("names the user, code and message, as for the welcome", async () => {
+    const [id] = userIds(1);
+    const userId: string = (id as UserId).value;
+    const { client } = recordingSqs([failUsers([userId], "InternalError", "We encountered an internal error")]);
+    const error: unknown = await new SqsUserNotificationQueue(client, QUEUE_URL).enqueueKind(id as UserId, "saved").then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(UserNotificationQueueError);
+    expect((error as UserNotificationQueueError).failures).toEqual([
+      { userId, code: "InternalError", message: "We encountered an internal error" },
+    ]);
+  });
+
+  it("rethrows a rejected send unchanged", async () => {
+    const failure: Error = Object.assign(new Error("Access to the resource is denied"), { name: "AccessDenied" });
+    const { client } = recordingSqs([() => failure]);
+    const [id] = userIds(1);
+    await expect(new SqsUserNotificationQueue(client, QUEUE_URL).enqueueKind(id as UserId, "saved")).rejects.toBe(failure);
   });
 });

@@ -2,11 +2,11 @@ import { z } from "zod";
 import type { UserId } from "../../domain/shared/UserId";
 
 /**
- * What a message asks the notifier to send (S14 D5). "welcome" is the first-save email. A message with no `kind` is a
+ * What a message asks the notifier to send (S14 D5). "welcome" is the first-save email and "saved" (S19) is the email after a later save that changed the user's choices. A message with no `kind` is a
  * slot-opened alert, so bodies the stream handler already sends, and any message in the queue during a deploy, keep
  * their bytes and meaning.
  */
-export const NotificationKind: z.ZodEnum<{ welcome: "welcome" }> = z.enum(["welcome"]);
+export const NotificationKind: z.ZodEnum<{ welcome: "welcome"; saved: "saved" }> = z.enum(["welcome", "saved"]);
 export type NotificationKind = z.infer<typeof NotificationKind>;
 
 /**
@@ -23,6 +23,6 @@ export type UserNotificationMessage = z.infer<typeof UserNotificationMessage>;
 export interface UserNotificationQueue {
   /** One message per user. Throws if any message isn't accepted. */
   enqueue(userIds: readonly UserId[]): Promise<void>;
-  /** S14 D5: one `kind: "welcome"` message for one user. Throws if it isn't accepted. */
-  enqueueWelcome(userId: UserId): Promise<void>;
+  /** S14 D5, S19 D6: one message with `kind` for one user. Throws if it isn't accepted. */
+  enqueueKind(userId: UserId, kind: NotificationKind): Promise<void>;
 }

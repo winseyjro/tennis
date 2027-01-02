@@ -300,6 +300,7 @@ Order the tasks test-first:
 | | |
 |---|---|
 | Status | **Done, with one known gap** (2026-12-31). `npm run verify` passes all 9 steps (typecheck, lint, layer-rules, unit 3,593 tests in 222 suites with coverage `100 \| 99.19 \| 100 \| 100`, `frontend-build` 43 tests, integration 129 tests, then infrastructure tests, synth and audit). Dev evidence recorded in `tasks.md` task 12. Q8 was answered (a), 150 ms. |
+| Amendment (S19) | S14's "emails on later saves" out-of-scope line is superseded by S19 Q1: a later save with alerts on and changed choices sends an "alerts saved" email. The welcome itself is unchanged. |
 | Order | After S13 is merged, on its own branch (design Q7, taken as the recommended option). It uses S13's dev allow-list, permanent-rejection rule, alerts link and sign-off. |
 | Implements | SPEC.md Story 1 for a new user: today a first save sends nothing, so courts already free are never emailed. |
 | Scope | After syncing a fresh (under 15 minutes) INSERT with alerts on, `SubscriptionSync` queues `{ userId, kind: "welcome" }` on `UserNotificationQueue`, best effort. The Notifier runs a new `SendWelcomeEmail` use case: AP-05, the dev allow-list, skip if the user has any notification (AP-07), then the matching slots free now (AP-06) minus those already started. The welcome lists them, or says none are free. A welcome with courts is recorded (AP-08); one without isn't. With Q8 (a), the Notifier's `SEND_INTERVAL_MS` drops from the sandbox's 1,000 ms to 150 ms (2 containers × about 6.7 a second, under the 14 a second quota), amending S06 R6.12. |
@@ -367,7 +368,7 @@ Order the tasks test-first:
 ### S19 · `19-save-email-and-booking-window`
 | | |
 |---|---|
-| Status | **In progress** (2027-01-02): task 1 started; the live booking-window captures are still to do (they need 21:30 to 22:30 London). |
+| Status | **In progress** (2027-01-02): task 1 started; the live booking-window captures were waived by the user; H2 rests on the dev worker's logs, and the release minute is unverified. Tasks 2 to 9 are done. |
 | Order | Its own branch, `spec/19-save-email-and-booking-window`, from `main`. Independent of S11. |
 | Implements | Part A: an "alerts saved" email after a later save with alerts on and changed choices. Part B: the worker asks Better only for dates a guest can book (5 days ahead, a 6th from 22:00), and the copy that says otherwise is corrected. |
 | Scope | Part A: `sameChoicesAs`, `previous` in the stream decoder, `kind: "saved"`, `SendSavedEmail`, `composeSaved`. Part B: `extraDayFrom` and `datesToCheck`, catalogue values, landing FAQ, docs. |

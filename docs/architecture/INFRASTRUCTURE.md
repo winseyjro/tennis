@@ -53,7 +53,7 @@ when the code is written.
 | Stateful protection | Termination protection on `StatefulStack`. `deletionProtection: true` and `RETAIN` on every table and the user pool. Tests lock their logical IDs. |
 | Lambda | `NodejsFunction`, one shared `TennisFunction` construct: ARM64, Node.js 26, ESM + minify + source maps, AWS SDK bundled, JSON logs, explicit log group (1 month), X-Ray active |
 | DynamoDB | `TableV2`, on-demand, AWS-owned key, PITR on UserPreferences only |
-| Scheduling | **EventBridge Scheduler** (not an EventBridge Rule) in `Europe/London`, so the polling window and the 22:00 release follow British Summer Time |
+| Scheduling | **EventBridge Scheduler** (not an EventBridge Rule) in `Europe/London`, so the polling window and the about-10pm new-date polls follow British Summer Time |
 | Queues | SSE-SQS, `enforceSSL`, visibility at least 6× the function timeout, `maxReceiveCount: 5`, DLQs watched by one alarm (§6.7) |
 | Stream consumers | Source filter, bounded retries and record age, bisect on error, partial batch responses, SQS on-failure destination (watched by the §6.7 alarm) |
 | Auth | Cognito user pool on the Essentials plan (10,000 monthly active users free), email sign-in, an SPA client with no secret using SRP, token rotation and revocation, no `ALLOW_REFRESH_TOKEN_AUTH`. Dev's client also allows admin password auth, so the CLI can get a token (§6.2). |
@@ -820,7 +820,7 @@ new Schedule(this, "Every15Minutes", {
   target,
 });
 new Schedule(this, "ReleaseWindow", {
-  // 22:00 London is when Better releases the next day's slots, so poll again at 22:05.
+  // The newest date opens at about 10pm London (the worker logs show new slots in the 22:00 run), so poll again at 22:05.
   schedule: ScheduleExpression.cron({ minute: "0,5,15,30,45", hour: "22", timeZone: TimeZone.EUROPE_LONDON }),
   target,
 });
@@ -912,11 +912,12 @@ The worker row is built (S02) and unchanged in S05. The notifier row is built (S
 larger than 1 would still check courts one after another. Since S05 each check sends its 7 Better requests at once, so
 `maxConcurrency: 2` allows up to 14 requests in flight against Better, where S02 had at most 2.
 
-**Better load and unreleased dates (S02 design D32).** The worker fetches today plus the next 6 London dates. Before
-Better's 22:00 release, the 7th date isn't bookable yet, and Better answers it with HTTP 422 and a non-empty
-`errors.date` list (checked live on 2026-12-26). The Better client treats exactly that response as zero slots, so the
-check carries on. Every other non-2xx, including a 422 without that shape, still fails the message. Without this
-rule, every daytime run (07:00–21:45) would fail on date 7, and SQS would redeliver the message about 4 times, each
+**Better load and unreleased dates (S02 design D32).** Since S19 the worker fetches today to today + 5 (6 London dates) and
+adds today + 6 from the 22:00 run (`extraDayFrom`); the release minute is not verified, and the worker logs show new
+slots in the 22:00 run. Before S19 it fetched 7 dates all day, and the 7th, not bookable yet, drew HTTP 422 with a
+non-empty `errors.date` list (checked live on 2026-12-26). The Better client treats exactly that response as zero slots, so the
+check carries on. Every other non-2xx, including a 422 without that shape, still fails the message. After S19 the 422 is an edge case, for a date that opens later than expected. Without this
+rule, such a run would fail, and SQS would redeliver the message about 4 times, each
 redelivery refetching all 7 dates from Better and multiplying the load.
 
 **Better load per run (S05).** The catalogue holds three courts: `highbury-tennis`, `tennis-court-outdoor` and
@@ -1139,7 +1140,7 @@ tier is per account, so the legacy stack's functions use it too.
 timeout. Without any free tier, 46,600 GB-seconds at the us-east-1 Arm list price (about $0.0000133 per GB-second;
 eu-west-2's wasn't checked separately, §11) is about $0.62 a month, and the 6,200 invocations cost under $0.01.
 **S17: 10 courts (R12.2, R12.3).** S17 added seven Better courts, so the catalogue holds 10, all Better, each with
-`daysAhead` 6 (7 dates, today to today + 6). The orchestrator, worker, schedules and queues are unchanged: every
+`daysAhead` 6 (7 dates, today to today + 6). Since S19 it is `daysAhead` 5 with `extraDayFrom` "22:00" (6 dates, 7 from the 22:00 run). The orchestrator, worker, schedules and queues are unchanged: every
 catalogue court is queued on every run. The five ClubSpark courts stay commented out in `courts.ts` (Cloudflare
 challenges requests from AWS IPs), so ClubSpark receives no requests. Assumptions: 256 MB, 69 runs a day
 (`Every15Minutes` 07:00 to 21:45 and 23:00 to 23:45 is 64, `ReleaseWindow` adds 5), 30 days, one worker invocation per
@@ -1154,8 +1155,7 @@ row is about $2.07 a month at $0.0000133 per GB-second (us-east-1 Arm list price
 invocations cost about $0.004. The extra SQS messages, log lines and DynamoDB writes stay inside their free tiers.
 `maxConcurrency` 2 means 10 checks take about 25 s of wall-clock time at 5 s each, and 150 s at 30 s each, well inside
 the 15-minute cadence (and inside the 180 s visibility timeout per message, which counts each message separately).
-**Request rate to Better:** 10 courts × 7 dates × 69 runs = 4,830 requests a day, about 145,000 a month, up from 1,449
-a day at 3 courts. A run sends 70 requests, at most 14 at once (2 workers × 7 parallel dates). Each worker run spreads
+**Request rate to Better (since S19):** 60 runs × 10 courts × 6 dates + 9 runs × 10 courts × 7 dates = 4,230 requests a day, about 127,000 a month. S17 had 10 courts × 7 dates × 69 runs = 4,830 a day, and 3 courts had 1,449. A run sends 60 requests (70 from the 22:00 run), at most 12 at once (2 workers × 6 parallel dates; 14 from 22:00). Each worker run spreads
 over a few seconds, so the average is about one request every 18 seconds. Better's `v2/times` endpoint has no
 published limit, and the worker's handling of a throttled response is unchanged. **ClubSpark receives no requests** while its
 courts are withheld.

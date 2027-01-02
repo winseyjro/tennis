@@ -7,6 +7,7 @@ import { SesEmailSender } from "../../../src/adapters/ses/SesEmailSender";
 import type { OutgoingEmail } from "../../../src/application/ports/EmailSender";
 import { EmailComposer } from "../../../src/application/services/EmailComposer";
 import { NotifyUser } from "../../../src/application/use-cases/NotifyUser";
+import { SendSavedEmail } from "../../../src/application/use-cases/SendSavedEmail";
 import { SendWelcomeEmail } from "../../../src/application/use-cases/SendWelcomeEmail";
 import { sesClient } from "../../../src/composition/clients";
 import { buildNotifier, buildNotifyUser, SEND_INTERVAL_MS } from "../../../src/composition/notifyUser";
@@ -190,5 +191,32 @@ describe("S14 R8.1 buildNotifier", () => {
     expect(process.env[name]).toBeUndefined();
     expect(() => buildNotifier()).toThrow(ValidationError);
     expect(() => buildNotifier()).toThrow(new RegExp(name));
+  });
+});
+
+// S19 R3.1: the Notifier's third use case comes from the same build, so the saved email waits behind the same pacing.
+describe("S19 R3.1 buildNotifier's saved-email use case", () => {
+  it("builds a SendSavedEmail", () => {
+    expect(buildNotifier(ENV).sendSavedEmail).toBeInstanceOf(SendSavedEmail);
+  });
+  it("shares the alert's PacedEmailSender, EmailComposer, clock and limits", () => {
+    const allowed: ReadonlySet<string> = new Set(["alex@example.com"]);
+    const { notifyUser, sendSavedEmail } = buildNotifier({ ...ENV, ALLOWED_RECIPIENTS: allowed });
+    expect(sendSavedEmail["sender"]).toBe(notifyUser["sender"]);
+    expect(sendSavedEmail["sender"]).toBeInstanceOf(PacedEmailSender);
+    expect(sendSavedEmail["composer"]).toBeInstanceOf(EmailComposer);
+    expect(sendSavedEmail["clock"]).toBe(systemClock);
+    expect(sendSavedEmail["limits"]).toStrictEqual({ allowedRecipients: allowed });
+  });
+  it.each([
+    ["preferences", DynamoPreferencesRepository, ENV.USER_PREFERENCES_TABLE],
+    ["slots", DynamoSlotRepository, ENV.COURT_AVAILABILITY_TABLE],
+  ] as const)("passes it the %s repository on its own table", (field, type, tableName: string) => {
+    const repository: unknown = buildNotifier(ENV).sendSavedEmail[field];
+    expect(repository).toBeInstanceOf(type);
+    expect((repository as { table: { tableName: string } }).table.tableName).toBe(tableName);
+  });
+  it("holds no NotificationHistory repository (Q2, Q3)", () => {
+    expect(buildNotifier(ENV).sendSavedEmail).not.toHaveProperty("notifications");
   });
 });

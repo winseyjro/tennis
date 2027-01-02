@@ -1276,10 +1276,10 @@ throttled send is retried inside the invocation before SQS retries the record (S
   invocations, and the notifier never calls it concurrently. Two containers (`maxConcurrency` 2) can still send in
   the same second; SES then throttles one, and the SDK retry or SQS absorbs it (S06 D7).
 
-**Better entries that can't be booked yet (S06).** Better can list an entry with `action_to_show.status` `null`.
+**Better entries that can't be booked yet (S06).** *(S19 amendment: the worker now fetches today + 6 only from the 22:00 run, so these `null` entries are rarely seen.)* Better can list an entry with `action_to_show.status` `null`.
 S02's schema required a string, so such a response failed its date and with it the court check: on 27 December 2026
 the dev worker logged 60 `CourtCheckError`s between 21:00 and 21:57 London, each failing on London today + 6 with
-`data.N.action_to_show.status: Invalid input: expected string, received null`, and none after the 22:00 release
+`data.N.action_to_show.status: Invalid input: expected string, received null`, and none after the 22:00 run
 (S06 D11). The working explanation is that the newest date's entries carry a `null` status in the hour before they
 are released; a recorded response to confirm it is still to be captured (S06 task 2). The rule since S06:
 - `betterApi.ts` reads the status as `z.string().nullable().default(null)`, so `BetterSlot.action_to_show.status` is

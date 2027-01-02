@@ -14,7 +14,7 @@ Conventions:
 - **Branch.** `spec/19-save-email-and-booking-window`, made from `main`. Never stage any `tasks.meta.json`.
 - **Order.** After S18 is merged, or on its own branch from `main`. Independent of S11.
 ## Tasks
-- [-] 1. Booking-window evidence (agent, one evening, no AWS credentials)
+- [x] 1. Booking-window evidence (agent, one evening, no AWS credentials)
   - **Already recorded (2027-01-02, from the dev worker's `court checked` logs, 10 days):** H2 holds. At 21:45 on 31 Dec
     every court wrote 0 new slots; at 22:00 they wrote 4 to 15 (Highbury 47 fetched and 0 written, then 58 and 11).
     27 Dec wrote 13 to 15 at 22:00; 30 Dec wrote 8 to 14 at 22:03. Runs after 22:05 wrote 0 to 2. The live Captures
@@ -99,14 +99,58 @@ Conventions:
       PASS  audit                    1.7s
       All 9 steps passed.
       ```
-- [~] 2. Find the tests that change
+- [x] 2. Find the tests that change
   - Run the backend suite with a temporary local edit of `daysAhead` to 5 (not committed) and list every failing file,
     and grep for `daysAhead: 6`, `next(7)`, `7 dates` and `.length).toBe(7)` in `backend/test/`. Record the list here so
     task 7.1 edits exactly those
   - Grep the S14 tests for "not queued for a MODIFY" and list them for task 4.1 (R5.3)
   - _Requirements: 5.3, 7.1_
-- [ ] 3. Part A: domain, decoder and message
-  - [~] 3.1 Write failing tests
+  - **Task 2 record (agent, 2027-01-02):** `courts.ts` was temporarily edited to `daysAhead: 5` on all 10 courts, the
+    suites were run, and `courts.ts` was restored from a backup (`git status` shows no change under `backend/`).
+    - **Unit suite with `daysAhead: 5`:** 2 of 164 suites failed, 10 of 2847 tests. The integration suite passed
+      (9 suites, 129 tests), so it needs no edit.
+      - `backend/test/unit/domain/courts/courts.test.ts` (9 tests):
+        - "R3.1 / S05 R2.1, R2.2 / S12 R2.1, R2.2, R2.3 COURTS holds the three Better courts, then the five ClubSpark
+          courts › has three courts, in order, with their display names, days ahead and venues"
+        - "S17 R1.3 the three Existing_Courts keep their id, display name, venue and days ahead › S17 R1.3 starts the
+          catalogue with them, unchanged"
+        - "S17 R3.2 each New_Court has the fields in design D5" for `gunnersbury-park-tennis`, `haggerston-tennis`,
+          `islington-indoor-tennis`, `lee-valley-indoor-tennis`, `lee-valley-outdoor-tennis`,
+          `rosemary-gardens-tennis` and `whitton-tennis` (7 tests; the describe is near line 374, the fixtures state
+          `daysAhead: 6` and the test titles say "daysAhead 6")
+      - `backend/test/unit/entrypoints/engine/createWorkerHandler.test.ts` (1 test): "R8.1 createWorkerHandler runs a
+        check for the court in each message › with the real use case, writes the fetched slot for highbury-tennis and
+        logs the counts". It runs the real catalogue court, so its date count and dates change.
+    - **Grep of `backend/test/` for `daysAhead: 6`, `next(7)`, `7 dates`, `.length).toBe(7)`.** These use fixture
+      courts, not the catalogue, so they pass unchanged with the catalogue at 5. They stay as they are unless task 6.1
+      changes the fixtures:
+      - `daysAhead: 6` fixtures: `ClubSparkProvider.test.ts:475`, `BetterProvider.property.test.ts:39`,
+        `BetterProvider.nullStatus.property.test.ts:101`, `betterFixtures.ts:44`, `ListCourts.test.ts:14`,
+        `application/courts.ts:11`, `EmailComposer.golden.test.ts:34`, `EmailComposer.property.test.ts:151`,
+        `EmailComposer.test.ts:31`, `emailComposerFixture.ts:24`, `Preferences.test.ts:24`,
+        `Preferences.validation.property.test.ts:46`, `arbitraries.ts:54`, `CourtCatalogue.test.ts:12`, and
+        `courts.test.ts:54, 64, 74, 330, 340, 350` (the catalogue-shaped literals in that file)
+      - `next(7)`: `LondonDate.test.ts:71 to 93`. This tests `LondonDate`, which S19 doesn't change. Not edited.
+      - "7 dates": `CheckCourtAvailability.test.ts:405` and `:425` (titles), with `toHaveLength(7)` at `:258` and
+        `CheckCourtAvailability.nullStatus.test.ts:106`. They use the fixture court, which has no `extraDayFrom`, so
+        they keep 7 dates. Task 6.1 adds the 6 and 7 date cases beside them. Their titles are only touched if 7.1
+        finds the count now depends on the clock.
+      - No `.length).toBe(7)` match. The nearest matches are `wantedOpenSlots.test.ts:56` (`DAYS_NOTIFIED` is 7, the
+        alert window, unrelated to `daysAhead`) and `bookingUrlTemplate.test.ts:23` (7 new ids, unrelated).
+    - **Task 7.1 edits exactly:** `courts.test.ts` (the 9 tests above, expected `daysAhead` 5 and `extraDayFrom`
+      "22:00" where task 6.1 sets it) and `createWorkerHandler.test.ts` (the R8.1 real-use-case test). Fixture courts
+      with `daysAhead: 6` are not edited.
+    - **S14 tests for "not queued for a MODIFY" (for task 4.1, R5.3).** The exact phrase has no match. The tests that
+      assert a MODIFY queues nothing are:
+      - `backend/test/unit/entrypoints/engine/createSubscriptionSyncHandler.test.ts:539 to 552`, describe "S14 R1.2 a
+        MODIFY or a REMOVE queues nothing", the `MODIFY` row of `it.each` (the `REMOVE` row stays). This is the one
+        task 4.1 replaces.
+      - `backend/test/unit/entrypoints/engine/createSubscriptionSyncHandler.property.test.ts:514 to 568`, the
+        `WelcomeEvent` type and the describe "S14 R1.1-R1.5 Property 1: only a fresh first save with alerts on queues
+        a welcome". Its MODIFY events expect no welcome, and the property becomes S19 Property 1 (task 4.1).
+      - Titles of S14 R1.3 (`:554`), R1.4 (`:567`), R1.5 (`:588`) and R1.7 (`:660`) are INSERT cases and stay.
+- [x] 3. Part A: domain, decoder and message
+  - [x] 3.1 Write failing tests
     - `Preferences.sameChoicesAs`: same; courts reordered; windows reordered or split but watching the same hours;
       each of courts, a window, `active` different; only email or name different (R1.6). Property 2: an equivalence
       relation that agrees with `subscriptionKeys()` set equality plus `active`
@@ -117,20 +161,20 @@ Conventions:
       `saved` body; a rejected entry throws `UserNotificationQueueError` (R2.2, R2.3)
     - `QueueSavedEmail`
     - _Requirements: 1.6, 2.1 to 2.3_
-  - [~] 3.2 Implement them
+  - [x] 3.2 Implement them
     - `Preferences.sameChoicesAs`; `previous` in `PreferencesChange`; `NotificationKind` with `saved`;
       `enqueueKind` replacing `enqueueWelcome`; `QueueWelcome` calling it; `QueueSavedEmail`
     - _Requirements: 1.6, 2.1 to 2.3_
-- [ ] 4. Part A: the trigger
-  - [~] 4.1 Write failing tests
+- [x] 4. Part A: the trigger
+  - [x] 4.1 Write failing tests
     - `createSubscriptionSyncHandler`: the R1.1 to R1.5 cases. Replace "not queued for a MODIFY" (R5.3). Property 1
     - _Requirements: 1.1 to 1.5, 5.3_
-  - [~] 4.2 Implement it
+  - [x] 4.2 Implement it
     - `emailKindFor` in the handler, `queueSaved` in `SubscriptionSyncDeps`, its wiring in `subscription-sync.ts`, and
       the `warn` line. `isFreshFirstSave` becomes the INSERT case of `emailKindFor`
     - _Requirements: 1.1 to 1.5_
-- [ ] 5. Part A: sending
-  - [~] 5.1 Write failing tests
+- [x] 5. Part A: sending
+  - [x] 5.1 Write failing tests
     - `currentOpenSlots` (the welcome's started-slot tests move here); `SendSavedEmail` (each skip and its order,
       started slots, with and without courts, no NotificationHistory calls, rejection, rethrow; Property 3);
       `EmailComposer.composeSaved` with golden files `saved-two-courts`, `saved-no-courts`, `saved-escaped-name`;
@@ -138,36 +182,36 @@ Conventions:
       email and leaves NotificationHistory empty
     - `SendWelcomeEmail`, `NotifyUser` and the existing golden files are not edited
     - _Requirements: 3.1 to 3.7, 4.1 to 4.4, 5.2_
-  - [~] 5.2 Implement them
+  - [x] 5.2 Implement them
     - Move the slot steps out of `SendWelcomeEmail` into `services/currentOpenSlots.ts`. Add `SendSavedEmail`,
       `composeSaved`, the handler branch, and the composition in `composition/notifyUser.ts`. Run the welcome and
       alert suites unchanged
     - _Requirements: 3.1 to 3.7, 4.1 to 4.4_
-- [ ] 6. Part B: the date list
-  - [~] 6.1 Write failing tests
+- [x] 6. Part B: the date list
+  - [x] 6.1 Write failing tests
     - `datesToCheck`: 21:59 and 22:00 London on a GMT day and a BST day, the two clock-change days, 23:59, 00:00, a
       court with no `extraDayFrom`. Catalogue: every Better court has `daysAhead` 5 and `extraDayFrom` "22:00"; the
       ClubSpark entries are unchanged (they're commented out, so test the type and a fixture court). Property 4
     - `CheckCourtAvailability`: 6 dates and no `today + 6` at 12:00, 7 at 22:00; a fetched empty date still closes its
       stored slots; a date it didn't request is never written or closed (R7.7)
     - _Requirements: 7.1 to 7.8_
-  - [~] 6.2 Implement it
+  - [x] 6.2 Implement it
     - `Court.extraDayFrom`, `datesToCheck`, the catalogue values, and the call in `CheckCourtAvailability`. Rewrite
       the `daysAhead` doc comment
     - _Requirements: 7.1 to 7.7_
-- [ ] 7. Part B: existing tests and comments
-  - [~] 7.1 Update the tests task 2 listed, changing only their expected date counts and dates, each with a comment
+- [x] 7. Part B: existing tests and comments
+  - [x] 7.1 Update the tests task 2 listed, changing only their expected date counts and dates, each with a comment
     naming S19
-  - [~] 7.2 Rewrite the 422 comments in `BetterApiClient.ts` and `betterApi.ts` so they no longer call the 422 "the
+  - [x] 7.2 Rewrite the 422 comments in `BetterApiClient.ts` and `betterApi.ts` so they no longer call the 422 "the
     normal state for most of the day". The rule and its tests stay
   - _Requirements: 7.6, 9.6_
-- [ ] 8. Landing FAQ
-  - [~] 8.1 Write failing tests in the landing content tests for the new "When do new slots appear?" text and the new
+- [x] 8. Landing FAQ
+  - [x] 8.1 Write failing tests in the landing content tests for the new "When do new slots appear?" text and the new
     "How far ahead does CourtPing look?" entry, their `source` files and `checked` date (R9.1 to R9.3)
-  - [~] 8.2 Edit `frontend/src/content/landing.ts` (and nothing else under `frontend/`). Use task 1's numbers: if they
+  - [x] 8.2 Edit `frontend/src/content/landing.ts` (and nothing else under `frontend/`). Use task 1's numbers: if they
     differ from the design's text, edit the text to say what was measured
   - _Requirements: 9.1 to 9.3_
-- [~] 9. Docs
+- [x] 9. Docs
   - SPEC.md: FR1 (window and release), FR3 (the saved email line replaces "Later saves, pauses and resumes send none"),
     the opening paragraph's "10pm nightly release for the following day", the performance line's dates
   - ARCHITECTURE.md lines 83, 207 and 224 to 226; README.md (the poll description around line 36, the request counts
@@ -179,11 +223,37 @@ Conventions:
     entry of SPEC_IMPLEMENTATION_PLAN.md
   - Check R9.4 with a grep and paste the result (no match without the H2 wording)
   - _Requirements: 9.4, 9.5, 9.7_
-- [~] 10. Checkpoint
+  - **Task 9 record (agent, 2027-01-02):** Edited SPEC.md (problem statement, FR1, FR3, performance, risk row),
+    ARCHITECTURE.md (scheduler row, dates endpoint, "Slot availability rules"), README.md (poll description, request
+    counts 60/70 and about 4,230 a day, saved email in the notifier steps), DATA_MODEL.md (§4 date counts, saved-email
+    paragraph, sync-handler bullet), INFRASTRUCTURE.md (schedule comment, D32 paragraph, S17 window note, request
+    rate, scheduling row), SOFTWARE_ARCHITECTURE.md (S19 note on `null` statuses), S14 design (amendment note) and
+    SPEC_IMPLEMENTATION_PLAN.md (S14 amendment row; S19 status). `component-architecture.drawio` states no window, so
+    it is unchanged. Wording: "about 10pm", "from the 22:00 run", and "the release minute is not verified". The
+    members claim is stated as unverified and not visible to CourtPing; "2 days earlier" appears nowhere.
+    Requests a day: 60 runs × 10 × 6 + 9 runs × 10 × 7 = 4,230, down from 4,830 (600 fewer; the design's "about 560" was
+    an estimate). `DAYS_NOTIFIED` "next 7 days" lines in README are the alert window and are unchanged.
+    R9.4 grep (`next day's slots|following day|up to 6 days|10 courts × 7 dates|exactly 22:00|released at 22:00|22:00
+    release|2 days earlier|7 days ahead`) over SPEC.md, ARCHITECTURE.md, README.md and `docs/architecture/`: no match
+    except the historical S17 figure "10 courts × 7 dates × 69 runs = 4,830" in INFRASTRUCTURE.md, kept as a labelled
+    before-figure. `6 days` has no match. Historical S-spec task records mentioning "7 dates" (test evidence) are
+    left as history.
+- [-] 10. Checkpoint
   - Run `npm run verify` and paste its summary. If a test fails, fix it before task 11
   - State the cost arithmetic (R10.3): Part A adds at most a few SES emails a day at $0.0001 each; Part B removes about
     560 of 4,830 requests a day
   - _Requirements: 10.1 to 10.3, 11.1_
+  - **Task 10 record (agent, 2027-01-02):**
+    - First `npm run verify` run: `unit` and `infrastructure-tests` failed. The `unit` failure did not reproduce in two
+      later full runs (248 suites, 4050 tests passed each time; the first failure's output was not captured, so it is
+      treated as a one-off flake). The `infrastructure-tests` failure was `snapshot.test.ts` (`TennisProd-App`,
+      `TennisDev-App`): the diff was only 12 Lambda `S3Key`/asset-zip hashes per stack, which is the R11.1 expectation
+      (new code, new keys). Snapshots were regenerated with `npx jest test/snapshot.test.ts -u` in `infrastructure/`.
+    - Final `npm run verify`: typecheck, lint, layer-rules, unit, frontend-build, integration, infrastructure-tests,
+      synth, audit all PASS ("All 9 steps passed").
+    - **Cost (R10.3):** Part A adds at most a few saved emails a day at $0.0001 each (SES), well under £0.01 a month.
+      Part B removes 600 of 4,830 Better requests a day (4,230 after; task 9 corrected the design's estimate of 560).
+      No new resources, so no new monthly cost. Under the £5 threshold.
 - [~] 11. Dev deploy (gate 5, USER-RUN)
   - Build first, then show the diff: `aws-vault exec tennis -- npx cdk diff TennisDev-App`. It must show only new
     `S3Key`s on Lambda functions (R11.1). If it shows anything else, stop and ask

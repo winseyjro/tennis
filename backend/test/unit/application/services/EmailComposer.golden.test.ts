@@ -164,6 +164,31 @@ describe("S14 R6, R7 each welcome part matches its golden file byte for byte", (
   });
 });
 
+// S19 R4.1, R4.4: the saved-email cases. The files are written with the implementation (UPDATE_GOLDEN=1) and reviewed
+// against the wording pinned in EmailComposer.saved.test.ts; the existing files above don't change.
+const SAVED_CASES: readonly GoldenCase[] = [
+  {
+    name: "saved-two-courts",
+    recipient: recipient("Alice"),
+    // Out of order on purpose, as in two-courts.
+    slots: [
+      slot("tennis-court-outdoor", "2027-01-06", "19:00", 940, 2),
+      slot("highbury-tennis", "2027-01-05", "20:00", 1100, 3),
+      slot("tennis-court-outdoor", "2027-01-05", "18:00", 1285, 1),
+    ],
+  },
+  { name: "saved-no-courts", recipient: recipient("Alice"), slots: [] },
+  { name: "saved-escaped-name", recipient: recipient(`<b>"Tom" & 'Jerry'</b>`), slots: [ONE_SLOT] },
+];
+describe("S19 R4.1, R4.4 each saved part matches its golden file byte for byte", () => {
+  describe.each(SAVED_CASES)("$name", (goldenCase: GoldenCase) => {
+    it.each(PARTS)("$suffix", (part: Part) => {
+      const composer: EmailComposer = new EmailComposer(CATALOGUE, "https://dev.courtping.net");
+      const email: ComposedEmail = composer.composeSaved(goldenCase.recipient, goldenCase.slots);
+      expectGolden(join(GOLDEN_DIR, `${goldenCase.name}.${part.suffix}`), part.of(email), UPDATE);
+    });
+  });
+});
 describe("R9.2 golden files are written only with UPDATE_GOLDEN=1", () => {
   let dir: string;
 

@@ -14,6 +14,11 @@ export interface PreferencesChange {
   readonly userId: UserId;
   /** The preferences now stored, or null when the item was deleted. */
   readonly current: Preferences | null;
+  /**
+   * S19: the OldImage of a MODIFY, so the sync can tell whether a save changed the user's choices. Null for INSERT and
+   * REMOVE, and for a MODIFY whose OldImage is missing or unreadable, so a problem there can't fail the sync.
+   */
+  readonly previous: Preferences | null;
 }
 
 /**
@@ -21,6 +26,7 @@ export interface PreferencesChange {
  * decoded with the repository's item schema and mapper, so the sync and AP-05 read one stored shape.
  *
  * - INSERT, MODIFY → `current` from NewImage.
+ * - MODIFY also decodes OldImage into `previous`, or null when it can't be read (S19).
  * - REMOVE → `current` null, without reading any image. Unlike a slot REMOVE, this one matters: deleting the
  *   account must clear the user's subscription rows (DATA_MODEL.md §8 Q4), so it is decoded rather than dropped.
  *
@@ -51,12 +57,24 @@ export function decodePreferencesChange(record: DynamoDBRecord): PreferencesChan
       if (!current.userId.equals(userId)) {
         throw new ValidationError(`Stream record ${key} has a NewImage for another user: userId=${JSON.stringify(current.userId.value)}`);
       }
-      return { userId, current };
+      return { userId, current, previous: eventName === "MODIFY" ? previousFrom(stream.OldImage, key) : null };
     }
     case "REMOVE":
-      return { userId, current: null };
+      return { userId, current: null, previous: null };
     default:
       throw new ValidationError(`Stream record ${key} has unsupported eventName ${JSON.stringify(eventName)}`);
+  }
+}
+
+function previousFrom(image: StreamRecord["OldImage"], key: string): Preferences | null {
+  try {
+    return decodeImage(image, "OldImage", key, toDomain);
+  } catch (error: unknown) {
+    // Only a missing or unreadable OldImage means "nothing to compare with"; anything else is a real fault.
+    if (error instanceof ValidationError) {
+      return null;
+    }
+    throw error;
   }
 }
 

@@ -79,10 +79,12 @@ export class BetterApiClient {
     try {
       response = await this.fetchImpl(url, { method: "GET", headers: HEADERS, signal });
       if (response.status === 422) {
-        // Before the 22:00 London release, today + 6 is outside Better's window and Better answers 422 with a date
-        // error. That is the normal state for most of the day, so it means "no slots yet", not a failure: failing
-        // would make SQS redeliver the whole court (about 4 more times, refetching every date from Better) on every
-        // daytime run (D32). Any other 422 body still fails, so an unexpected validation error isn't hidden.
+        // Better answers 422 with a date error for a date outside its bookable window. CheckCourtAvailability only
+        // asks for today + 7 from the 22:00 run (S19), so this is now the exception, not the daily state: it happens
+        // if Better moves its window, or when a run asks for today + 7 before Better shows it (about 10pm; the exact
+        // minute isn't verified). It means "no slots yet", not a failure: failing would make SQS redeliver the whole
+        // court (about 4 more times, refetching every date from Better) on each run that hits it (D32). Any other
+        // 422 body still fails, so an unexpected validation error isn't hidden.
         if (isDateNotViewable(await response.text())) return [];
         throw new BetterApiError(`${label}: HTTP 422 without a date error`, day, 422);
       }

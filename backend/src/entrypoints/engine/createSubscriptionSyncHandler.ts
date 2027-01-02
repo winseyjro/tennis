@@ -1,6 +1,8 @@
 import { BatchProcessor, EventType, processPartialResponse } from "@aws-lambda-powertools/batch";
 import type { Context, DynamoDBBatchResponse, DynamoDBRecord, DynamoDBStreamEvent } from "aws-lambda";
 import type { Clock } from "../../application/ports/Clock";
+import type { NotificationKind } from "../../application/ports/UserNotificationQueue";
+import type { QueueSavedEmail } from "../../application/use-cases/QueueSavedEmail";
 import type { QueueWelcome } from "../../application/use-cases/QueueWelcome";
 import type { SyncSubscriptions, SyncSubscriptionsResult } from "../../application/use-cases/SyncSubscriptions";
 import type { Preferences } from "../../domain/preferences/Preferences";
@@ -12,6 +14,8 @@ export interface DecodedPreferencesChange {
   readonly userId: UserId;
   /** The preferences now stored, or null when the item was deleted. */
   readonly current: Preferences | null;
+  /** S19: the OldImage of a MODIFY, or null (INSERT, REMOVE, or an OldImage that is missing or unreadable). */
+  readonly previous: Preferences | null;
 }
 
 export interface SubscriptionSyncDeps {
@@ -20,6 +24,8 @@ export interface SubscriptionSyncDeps {
   readonly syncSubscriptions: Pick<SyncSubscriptions, "execute">;
   /** S14: queues the welcome email for a fresh first save. */
   readonly queueWelcome: Pick<QueueWelcome, "execute">;
+  /** S19: queues the "alerts saved" email for a later save that changed the user's choices. */
+  readonly queueSaved: Pick<QueueSavedEmail, "execute">;
   /** S14: the age of a stream record is measured against this clock. */
   readonly clock: Clock;
   readonly logger: LogSink;
@@ -33,16 +39,21 @@ export interface SubscriptionSyncDeps {
 export const WELCOME_MAX_RECORD_AGE_MS: number = 15 * 60 * 1000;
 
 /**
- * S14 D1, D4: a first save is the INSERT record (every later save is a MODIFY), and the welcome is only for a user
- * with alerts on. A record without ApproximateCreationDateTime has no known age, so it isn't fresh.
+ * Which email a record earns, or null. Both kinds need alerts on and a record under 15 minutes old (S14 D4); a record
+ * without ApproximateCreationDateTime has no known age, so it earns none.
+ * - INSERT is a first save (S14 D1): the welcome.
+ * - MODIFY whose OldImage decoded and whose choices differ is a later save (S19 D5): the saved email. A pause isn't one
+ *   (active is false), an unchanged save isn't one, and a missing OldImage fails closed rather than emailing blind.
  */
-function isFreshFirstSave(record: DynamoDBRecord, change: DecodedPreferencesChange, now: Date): boolean {
-  if (record.eventName !== "INSERT" || change.current?.active !== true) return false;
+function emailKindFor(record: DynamoDBRecord, change: DecodedPreferencesChange, now: Date): NotificationKind | null {
+  const current: Preferences | null = change.current;
+  if (current === null || !current.active) return null;
   const createdSeconds: number | undefined = record.dynamodb?.ApproximateCreationDateTime;
-  if (createdSeconds === undefined) return false;
-  return now.getTime() - createdSeconds * 1000 < WELCOME_MAX_RECORD_AGE_MS;
+  if (createdSeconds === undefined || now.getTime() - createdSeconds * 1000 >= WELCOME_MAX_RECORD_AGE_MS) return null;
+  if (record.eventName === "INSERT") return "welcome";
+  if (record.eventName === "MODIFY" && change.previous !== null && !current.sameChoicesAs(change.previous)) return "saved";
+  return null;
 }
-
 export type SubscriptionSyncHandler = (event: DynamoDBStreamEvent, context: Context) => Promise<DynamoDBBatchResponse>;
 
 /**
@@ -61,6 +72,14 @@ export function createSubscriptionSyncHandler(deps: SubscriptionSyncDeps): Subsc
     }
   };
 
+  const queueSaved = async (userId: UserId): Promise<void> => {
+    try {
+      await deps.queueSaved.execute(userId);
+    } catch (error: unknown) {
+      // Warn only: no success line, because the S19 R11.7 test counts log lines.
+      deps.logger.warn("saved email not queued", { userId: userId.value, error: describeError(error) });
+    }
+  };
   const handleRecord = async (record: DynamoDBRecord): Promise<void> => {
     try {
       const change: DecodedPreferencesChange = deps.decode(record);
@@ -72,7 +91,10 @@ export function createSubscriptionSyncHandler(deps: SubscriptionSyncDeps): Subsc
         added: result.added,
         removed: result.removed,
       });
-      if (isFreshFirstSave(record, change, deps.clock.now())) {
+      const kind: NotificationKind | null = emailKindFor(record, change, deps.clock.now());
+      if (kind === "saved") {
+        await queueSaved(change.userId);
+      } else if (kind === "welcome") {
         // Best effort (D3): the rows are synced, and failing the record would retry an idempotent sync and then
         // send it to SyncFailures, all for one optional email. Only records under 15 minutes old get here (D4).
         // Logged apart from the try below so a failed enqueue isn't reported as "subscription sync failed".
