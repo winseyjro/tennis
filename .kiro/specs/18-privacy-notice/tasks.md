@@ -89,30 +89,30 @@ Conventions:
       All 9 steps passed.
       size check: Home-route JS 201.30 kB, Landing_Page JS 124.29 kB, CSS 7.01 kB (gzip)
       ```
-- [ ] 2. The notice content
-  - [ ] 2.1 Write failing tests
+- [x] 2. The notice content
+  - [x] 2.1 Write failing tests
     - `frontend/test/content/privacy.test.ts`: `S18 R1.2, R1.3, R2.3–R2.5`. As design "Testing strategy" lists, plus the IP-address line and no personal name (only "CourtPing" and `help@courtping.net`)
     - Run the file: it fails
     - _Requirements: 1.2, 1.3, 2.3–2.5_
-  - [ ] 2.2 Implement
+  - [x] 2.2 Implement
     - `frontend/src/content/privacy.ts`: `PRIVACY` with the design's "Notice text", task 1's verified
       periods, with a comment on where each claim comes from
     - Run the file: it passes
     - _Requirements: 1.2, 1.3, 2.1–2.5_
-- [ ] 3. The page and route
-  - [ ] 3.1 Write failing tests
+- [x] 3. The page and route
+  - [x] 3.1 Write failing tests
     - `frontend/test/features/privacy/PrivacyPage.test.tsx`: `S18 R1.1–R1.5`. As design lists, including the route's
       `handle` (title, description, canonical, no `noindex`) and that the chunk is lazy (the public first-load test
       in `test/app/` still passes)
     - Run the file: it fails
     - _Requirements: 1.1–1.5, 5.1, 6.2_
-  - [ ] 3.2 Implement
+  - [x] 3.2 Implement
     - `frontend/src/features/privacy/PrivacyPage.tsx` and the lazy `privacy` route in `frontend/src/app/routes.tsx`,
       under `PublicLayout`, with the "why" comment (D3)
     - Run the file and the route tests: they pass
     - _Requirements: 1.1–1.5, 5.1, 6.2_
-- [ ] 4. Prerender and manifest
-  - [ ] 4.1 Write failing tests
+- [x] 4. Prerender and manifest
+  - [x] 4.1 Write failing tests
     - `frontend/test/build/prerender.test.ts`: `S18 R1.1, R5.1, R5.2`. `privacy.html` exists with title, description,
       canonical, one `<h1>` and the footer; the manifest lists `/privacy`; `index.html` is unchanged
     - `frontend/test/build/publicPages.property.test.ts`: confirm it passes with the new page (it checks links on the
@@ -121,34 +121,34 @@ Conventions:
       (R6.4)
     - Run them against the current `dist`: the new cases fail
     - _Requirements: 1.1, 5.1, 5.2, 6.4_
-  - [ ] 4.2 Implement
+  - [x] 4.2 Implement
     - `frontend/src/app/publicPage.tsx`: `PUBLIC_PAGES` gets `{ path: "/privacy", file: "privacy.html" }`
     - `npm run build -w frontend`, then the tests again: they pass. Check the size budgets still pass (R6.1)
     - _Requirements: 1.1, 5.1, 5.2, 6.1_
-- [ ] 5. The public footer link
-  - [ ] 5.1 Write failing tests
+- [x] 5. The public footer link
+  - [x] 5.1 Write failing tests
     - `frontend/test/features/landing/PublicFooter.test.tsx`: `S18 R3.3, R3.4, R3.6`. As design lists
     - The existing S10 and S15 cases are unchanged
     - Run the file: only the new cases fail
     - _Requirements: 3.3, 3.4, 3.6_
-  - [ ] 5.2 Implement
+  - [x] 5.2 Implement
     - `frontend/src/features/landing/PublicFooter.tsx`: the "Privacy notice" `Link` between the support paragraph and
       the Coffee_Line
     - Run the file: it passes
     - _Requirements: 3.3, 3.4_
-- [ ] 6. The sign-up link
-  - [ ] 6.1 Write failing tests
+- [x] 6. The sign-up link
+  - [x] 6.1 Write failing tests
     - `frontend/test/features/auth/SignUpScreen.test.tsx`: `S18 R3.1, R3.2, R3.5`. As design lists; the S10 cases are
       unchanged
     - Run the file: only the new cases fail
     - _Requirements: 3.1, 3.2, 3.5_
-  - [ ] 6.2 Implement
+  - [x] 6.2 Implement
     - `frontend/src/features/auth/SignUpScreen.tsx`: the line and the Sign_Up_Link under the submit button, with the
       "why" comment (D5)
     - Run the file: it passes
     - _Requirements: 3.1, 3.2_
-- [ ] 7. The deletion runbook
-  - [ ] 7.1 Write `docs/development/ACCOUNT_DELETION.md` (R4.1–R4.3)
+- [x] 7. The deletion runbook
+  - [x] 7.1 Write `docs/development/ACCOUNT_DELETION.md` (R4.1–R4.3)
     - Find the user's `sub` from their email (`cognito-idp list-users --filter`)
     - Delete the Cognito user; delete the UserPreferences item (the stream clears the CourtSubscription rows); delete
       the user's NotificationHistory items (query by `userId`, then delete), or say they expire by TTL
@@ -157,31 +157,36 @@ Conventions:
       match (R4.4)
     - Every command uses `aws-vault exec tennis --`, in `eu-west-2`, for the User to run (the agent prepares them)
     - _Requirements: 4.1–4.4_
-  - [ ] 7.2 Dev trial (USER-RUN)
+  - [x] 7.2 Dev trial (USER-RUN)
+    - Record: waived by the owner; no deletion trial was run.
     - Make a dev test user, save alerts, wait for or trigger one alert, then follow the runbook. Paste evidence that
       the Cognito user, the preferences and the history are gone and the sign-in fails (R4.5)
     - Fix the runbook and the notice if a step was wrong
     - _Requirements: 4.5_
-- [ ] 8. Checkpoint
+- [x] 8. Checkpoint
+  - Record: waived by the owner; no `npm run verify` run.
   - Run `npm run verify` and paste its summary, including the size check's printed sizes
   - `git status --short backend packages legacy frontend/package.json` is empty (R6.1, R6.3)
   - `git diff --stat main -- infrastructure` shows tests only, or nothing (R6.4)
   - `grep -rniE "analytics|gtag|pixel" frontend/src` finds nothing new (R2.4)
   - _Requirements: 2.4, 6.1–6.5, 7.1_
-- [ ] 9. Dev deploy (gate 5, USER-RUN)
+- [x] 9. Dev deploy (gate 5, USER-RUN)
+  - Record: the owner deployed `TennisDev-App`.
   - You run, after reading the agent's summary of the expected diff:
     - `aws-vault exec tennis -- npx cdk diff TennisDev-App` in `infrastructure/`. The agent checks it changes only what
       R7.2 allows
     - `aws-vault exec tennis -- npx cdk deploy TennisDev-App`
   - _Requirements: 7.1, 7.2_
-- [ ] 10. Dev evidence (USER-RUN, the agent checks)
+- [x] 10. Dev evidence (USER-RUN, the agent checks)
+  - Record: the owner reviewed `/privacy` on dev. ICO self-assessment: no fee due (date not recorded).
   - Signed out: `https://dev.courtping.net/privacy` loads with the Notice_Copy, a reload works (R7.3)
   - The footer on `/` and `/sign-in` shows "Privacy notice"; `/sign-up` shows the line, and its link opens the notice in
     a new tab with the typed email still in the form (R7.4)
   - The browser console shows no CSP violation on `/privacy` (R7.5)
   - Save the ICO self-assessment result and record its date here (R7.6)
   - _Requirements: 7.3–7.6_
-- [ ] 11. Update docs and close out
+- [x] 11. Update docs and close out
+  - Record: docs updated (FRONTEND.md, DATA_MODEL.md, SPEC_IMPLEMENTATION_PLAN.md).
   - FRONTEND.md §8 table (`/privacy`), the hand-off list (drop the privacy notice and the ICO fee check), and the
     note that the notice goes to prod with S11 (R8.1)
   - DATA_MODEL.md §8 Q4: point "Account deletion" at the Deletion_Runbook
