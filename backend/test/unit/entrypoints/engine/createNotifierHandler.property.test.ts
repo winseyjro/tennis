@@ -48,11 +48,16 @@ import {
 } from "../../domain/preferences/arbitraries";
 import { lambdaContext, loadEventFixture } from "../handlerFixtures";
 import type { SendWelcomeEmail } from "../../../../src/application/use-cases/SendWelcomeEmail";
+import type { SendSavedEmail } from "../../../../src/application/use-cases/SendSavedEmail";
 // Not used by the S06 cases, which send no welcome message (S14 D5).
 const NO_WELCOME: Pick<SendWelcomeEmail, "execute"> = {
   execute: () => Promise.reject(new Error("unexpected welcome message")),
 };
 
+// Not used by these cases, which send no saved message (S19).
+const NO_SAVED: Pick<SendSavedEmail, "execute"> = {
+  execute: () => Promise.reject(new Error("unexpected saved message")),
+};
 const RUNS = 100;
 const CONTEXT_NAME: string = "TennisDev-App-Notifier";
 const MAX_BATCH: number = 10;
@@ -534,7 +539,7 @@ function harnessFor(state: StoredState, failingSends: ReadonlySet<number> = new 
     sender,
     notifications,
     logger,
-    handler: createNotifierHandler({ notifyUser, sendWelcomeEmail: NO_WELCOME, logger }),
+    handler: createNotifierHandler({ notifyUser, sendWelcomeEmail: NO_WELCOME, sendSavedEmail: NO_SAVED, logger }),
     preferences,
     seededLatest,
     slotsById: new Map(slots.map((slot: CourtSlot) => [slot.id.toString(), slot])),

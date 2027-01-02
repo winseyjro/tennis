@@ -55,6 +55,8 @@ const FAQ_QUESTIONS: readonly string[] = [
   "Does it book for me?",
   "I can't see my court?",
   "When do new slots appear?",
+  // S19 R9.2: the booking window, after the release question.
+  "How far ahead does CourtPing look?",
 ];
 
 /** Anything that reads as a price (R20.6): a pound sign, a currency code or an amount in pence. */
@@ -210,7 +212,7 @@ describe("R20.1 the Landing_Page's sections", () => {
     await expectNoAxeViolations();
   });
 
-  it("answers R20.1's four questions, in order", async () => {
+  it("answers R20.1's questions and S19's booking-window question, in order", async () => {
     await openLanding();
 
     expect(LANDING.faq.map((entry) => entry.question)).toEqual(FAQ_QUESTIONS);

@@ -300,6 +300,7 @@ Order the tasks test-first:
 | | |
 |---|---|
 | Status | **Done, with one known gap** (2026-12-31). `npm run verify` passes all 9 steps (typecheck, lint, layer-rules, unit 3,593 tests in 222 suites with coverage `100 \| 99.19 \| 100 \| 100`, `frontend-build` 43 tests, integration 129 tests, then infrastructure tests, synth and audit). Dev evidence recorded in `tasks.md` task 12. Q8 was answered (a), 150 ms. |
+| Amendment (S19) | S14's "emails on later saves" out-of-scope line is superseded by S19 Q1: a later save with alerts on and changed choices sends an "alerts saved" email. The welcome itself is unchanged. |
 | Order | After S13 is merged, on its own branch (design Q7, taken as the recommended option). It uses S13's dev allow-list, permanent-rejection rule, alerts link and sign-off. |
 | Implements | SPEC.md Story 1 for a new user: today a first save sends nothing, so courts already free are never emailed. |
 | Scope | After syncing a fresh (under 15 minutes) INSERT with alerts on, `SubscriptionSync` queues `{ userId, kind: "welcome" }` on `UserNotificationQueue`, best effort. The Notifier runs a new `SendWelcomeEmail` use case: AP-05, the dev allow-list, skip if the user has any notification (AP-07), then the matching slots free now (AP-06) minus those already started. The welcome lists them, or says none are free. A welcome with courts is recorded (AP-08); one without isn't. With Q8 (a), the Notifier's `SEND_INTERVAL_MS` drops from the sandbox's 1,000 ms to 150 ms (2 containers × about 6.7 a second, under the 14 a second quota), amending S06 R6.12. |
@@ -364,6 +365,19 @@ Order the tasks test-first:
 | Deploy | Dev (gate 5): `TennisDev-App` (web content, and the routing function if it embeds the manifest). Prod comes with S11. |
 | Scope changes | • The notice names no person.<br/>• After the dev review the owner removed "Who else holds it", the AWS service names, the lawful-basis wording, the ICO complaint line, the backups line and "Changes" (a hobby app). This is an accepted UK GDPR Art. 13 gap, to revisit.<br/>• The password line says only a hash is stored.<br/>• An IP address line was added.<br/>• `loadLazyMatches.ts` resolves the lazy route for prerender and hydration.<br/>• The owner waived the dev deletion trial (task 7.2) and the `npm run verify` checkpoint (task 8). |
 
+### S19 · `19-save-email-and-booking-window`
+| | |
+|---|---|
+| Status | **Done (dev); prod deploy pending** (2027-01-02): built and deployed to dev (`TennisDev-App`). Prod comes with the next prod deploy. |
+| Order | Its own branch, `spec/19-save-email-and-booking-window`, from `main`. Independent of S11. |
+| Implements | Part A: an "alerts saved" email after a later save with alerts on and changed choices. Part B: the worker asks Better only for dates a guest can book (5 days ahead, a 6th from 22:00), and the copy that says otherwise is corrected. |
+| Scope | Part A: `sameChoicesAs`, `previous` in the stream decoder, `kind: "saved"`, `SendSavedEmail`, `composeSaved`. Part B: `extraDayFrom` and `datesToCheck`, catalogue values, landing FAQ, docs. |
+| Must not change | Alerts, the welcome and its golden files, the Better 422 rule, the schedules (under H2), IAM and resource IDs. |
+| Key criteria | See `requirements.md`. |
+| Verification | Tests first; dev evidence in task 12. |
+| Deploy | Dev (gate 5): `TennisDev-App`. Prod not deployed. |
+| Scope changes | • **Live Captures waived** (task 1, user decision): H2 rests on the dev worker's `court checked` logs (27, 30 and 31 Dec) only. The release minute, whether `today + 7` stays closed and the `dates` endpoint length are unverified, so copy says "about 10pm" and "from the 22:00 run".<br/>• **Task 14, saved emails are recorded:** a saved email that lists slots is written to NotificationHistory as a `sent` item (a rejected one as `failed`) and counts towards the daily cap. It is not blocked by the cap (no AP-11 read). The no-courts form records nothing. The duplicate check (AP-07) can therefore skip a later alert for the same slot set. This supersedes "Must not change: NotificationHistory" and R4.4/R5.2.<br/>• **R7.8 wording fix** in requirements.md.<br/>• **Shortened FAQ answer** (user decision, 2027-01-02): "How far ahead does CourtPing look?" is exactly `CourtPing looks up to 5 days ahead.` (no 6th-day or members wording); R9.2, the design text and the drift test follow.<br/>• **R7.4 and R7.5 moved to a post-prod-deploy check:** both dev schedules are disabled, so the worker's date counts (6 before 22:00 London, 7 from the 22:00 run) can only be read from the prod worker's `court checked` line.<br/>• **Dev evidence gaps:** task 12 steps 2, 3 and 5 (unchanged save, pause/resume, second user) and the pasted `From`/`Subject` weren't evidenced in dev. Unit, property and integration tests cover them.<br/>• **Snapshots:** Lambda `S3Key` changes only, regenerated.<br/>• **S18 privacy notice:** no change needed. It lists no email types, and its record line ("alerts we emailed you") still fits. |
+
 **Region (confirmed in S01).** The old stack, `TennisNotifierStack`, is deployed in eu-west-2 (London), account
 `711801599713`, with the aws-vault profile `tennis`. Everything new goes there too, with two exceptions that AWS
 requires in us-east-1 for CloudFront: the web ACL and the site's ACM certificate. S09 puts both in a per-stage Edge
@@ -396,6 +410,7 @@ protection on. S09 bootstrapped us-east-1 on 2026-12-29 with the default qualifi
 | S16 | 12 | Done in 12; receive-only support inbox in `TennisAccount`: a forwarding Lambda, a receipt rule and DNS; one deploy, plus a redeploy for the `ses:SendRawEmail` fix |
 | S17 | 16 | A finder with postcode search (first), then seven Better courts; two dev deploys |
 | S18 | 11 | Done in 11; a static `/privacy` page, two links and a manual deletion runbook; one dev deploy |
+| S19 | 14 | Done (dev); prod deploy pending; an "alerts saved" email and a corrected booking window; one dev deploy |
 
 Each task should be a diff you can review in a few minutes. If a task's diff is larger than about 300 changed lines
 (not counting generated files and fixtures), split it.

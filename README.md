@@ -34,7 +34,8 @@ The repository is being rebuilt to a new design, one Kiro spec at a time
   `victoria-park-tennis`, `wimbledon-park-tennis`) are built but withheld from the catalogue, because ClubSpark's
   Cloudflare rule blocks requests from AWS. The `Every15Minutes` schedule runs every 15 minutes from 07:00 to 21:45 and
   from 23:00 to 23:45, and the `ReleaseWindow` schedule at 22:00, 22:05, 22:15, 22:30 and 22:45 (London time). Each
-  run makes 70 Better requests (10 courts × 7 dates). Since S07 `TennisDev-Stateful` also holds a Cognito user pool
+  run makes 60 Better requests (10 courts × 6 dates: today to today + 5), or 70 (7 dates) from the 22:00 run, when
+  the newest date opens (S19). Since S07 `TennisDev-Stateful` also holds a Cognito user pool
   with self sign-up, and `TennisDev-App` an HTTP API where a signed-in user reads and saves their preferences and
   lists their notifications, plus a subscription sync that keeps the CourtSubscription table in step with saved
   preferences (see [Preferences API](#preferences-api-dev-user-run)). Since S06 dev sends notifications: the stream
@@ -407,8 +408,8 @@ notifier. A skip doesn't fail the run. The summary ends with `Result: OK (exit 0
 
 A warning means the number of worker lines (skipped lines included) differs from `courtsQueued`, which is 10: fewer
 means the workers hadn't finished (try a longer `--wait`), more means a scheduled run fell inside the window. Avoid
-the minute around a scheduled run (each quarter-hour, and 22:05). Each run makes 70 Better requests (10 courts × 7
-dates), so run it when needed rather than in a loop. It needs credentials, so it isn't a `verify` step.
+the minute around a scheduled run (each quarter-hour, and 22:05). Each run makes 60 Better requests (10 courts × 6
+dates; 70 from the 22:00 run), so run it when needed rather than in a loop. It needs credentials, so it isn't a `verify` step.
 
 ### Preferences API (dev, user-run)
 
@@ -551,6 +552,9 @@ The notification path in dev:
    A user's first save also queues one welcome email (S14): `subscription-sync` queues it, and the notifier sends it
    with the courts free now at the user's times, or says none are free. It is skipped if the user has been emailed
    before (`already-emailed`).
+   A later save with alerts on and changed choices (courts, times or a resume) queues one "alerts saved" email (S19,
+   `kind: "saved"`), sent by `SendSavedEmail` with the courts free now, or saying none are. When it lists courts it is recorded in
+   NotificationHistory like the welcome (the no-courts form is not) and counts towards the daily cap, but the cap never blocks it. A pause or an unchanged save sends nothing.
 4. If SES refuses the email for good (`MessageRejected`), the notifier records a `failed` item, logs
    `notification rejected` and doesn't retry. Any other failure is received again after 180 s and moves to
    `UserNotificationDlq` after 5 receives (`notification failed` each time). Bounces and complaints go to the ops
@@ -803,8 +807,9 @@ aws-vault exec tennis -- aws dynamodb scan \
 
 The new dev stacks (S02) add about $0–$0.30 a month. Lambda, Scheduler, DynamoDB, CloudWatch Logs and X-Ray stay
 inside the free tier; the uncertain part is SQS, because the event source mapping long-polls the court-check queue
-even when idle and shares the account's 1 million free requests with the legacy queues. Dev also adds 70 Better
-requests per run (10 courts × 7 dates since S17), 69 runs a day: about 4,830 a day (INFRASTRUCTURE.md §6.4).
+even when idle and shares the account's 1 million free requests with the legacy queues. Dev also adds 60 Better
+requests per run (10 courts × 6 dates since S19), 70 from the 22:00 run (9 runs a day), 69 runs a day: about 4,230 a day
+(INFRASTRUCTURE.md §6.4).
 
 S07's auth and API add about $0.01 a month in normal use. Cognito Essentials is free under 10,000 monthly active
 users. It breaks the £5 budget under abuse, though: sign-up is open, so anyone can get a token, and sustained use at

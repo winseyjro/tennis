@@ -42,7 +42,7 @@ export const BetterTimesResponse: z.ZodType<BetterTimesResponse> = z.object({
 
 /**
  * The part of Better's 422 body that marks a date outside the bookable window, recorded live on 2026-12-26 for
- * today + 6 before the 22:00 release (task 13.1): `{ "message": …, "data": "", "errors": { "date": [ "The date
+ * today + 6 when that was still outside the window (task 13.1): `{ "message": …, "data": "", "errors": { "date": [ "The date
  * should be within the valid days you are able to view." ] }, "status": 422 }`. Only a non-empty `errors.date` list
  * of strings counts (D32); the message text isn't matched, so a reworded message still counts.
  */

@@ -65,7 +65,7 @@ After S14:
 
 ## Out of scope
 
-- **Emails on later saves**, a pause or a resume (Q1).
+- **Emails on later saves**, a pause or a resume (Q1). *(Amended by S19 Q1: a later save with alerts on and changed choices, including a resume, now sends an "alerts saved" email. A pause still sends none.)*
 - **A welcome for a user whose first save has alerts paused.** If they turn alerts on later, that's a MODIFY and
   sends nothing. The Setup screen always saves with alerts on, so this only happens through a hand-written API call.
 - **A summary of the user's courts and times** in the welcome.

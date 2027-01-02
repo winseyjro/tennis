@@ -1,0 +1,17 @@
+Hi <b>"Tom" & 'Jerry'</b>,
+
+Your CourtPing alerts are saved.
+
+1 tennis court slot matches your choices and is free now:
+
+Islington Outdoor Tennis:
+  Tue 2027-01-05 at 18:00 - £12.85 (1 space)
+  Book: https://bookings.better.org.uk/location/islington-tennis-centre/tennis-court-outdoor/2027-01-05/by-time?ref=a&b
+
+We'll email you when another court opens up at one of your times.
+
+Book quickly before they're gone!
+
+Change or pause these alerts: https://dev.courtping.net/alerts
+
+The CourtPing team

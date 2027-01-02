@@ -202,12 +202,32 @@ export class Preferences {
     );
   }
 
+  /**
+   * True when `other` watches the same courts (as a set), the same (day, hour) pairs and has the same active flag.
+   * Email and name aren't choices. Windows compare by their distinct pairs, so a reordered or split list that covers
+   * the same hours is the same choice (S19 R1.6).
+   */
+  sameChoicesAs(other: Preferences): boolean {
+    if (this.active !== other.active) {
+      return false;
+    }
+    const courts: ReadonlySet<string> = new Set<string>(this.courts.map((courtId: CourtId) => courtId.value));
+    const otherCourts: ReadonlySet<string> = new Set<string>(other.courts.map((courtId: CourtId) => courtId.value));
+    return sameMembers(courts, otherCourts) && sameMembers(dayHourTexts(this.windows), dayHourTexts(other.windows));
+  }
+
   /** The same preferences with active false: how a user stops emails without losing their choices. */
   pause(): Preferences {
     return new Preferences({ ...this, active: false });
   }
 }
 
+function dayHourTexts(windows: readonly DayTimeWindow[]): ReadonlySet<string> {
+  return new Set<string>(distinctDayHours(windows).map((pair: DayHour) => `${pair.day}#${pair.hour}`));
+}
+function sameMembers(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  return a.size === b.size && [...a].every((member: string) => b.has(member));
+}
 interface IndexedWindow {
   readonly index: number;
   readonly window: DayTimeWindow;

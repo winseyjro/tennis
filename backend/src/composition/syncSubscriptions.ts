@@ -3,6 +3,7 @@ import type { Clock } from "../application/ports/Clock";
 import { DynamoSubscriptionRepository } from "../adapters/dynamodb/court-subscription/DynamoSubscriptionRepository";
 import { DynamoTable } from "../adapters/dynamodb/DynamoTable";
 import { SqsUserNotificationQueue } from "../adapters/sqs/SqsUserNotificationQueue";
+import { QueueSavedEmail } from "../application/use-cases/QueueSavedEmail";
 import { QueueWelcome } from "../application/use-cases/QueueWelcome";
 import { SyncSubscriptions } from "../application/use-cases/SyncSubscriptions";
 import { loadEnv, SubscriptionSyncEnv } from "../config/env";
@@ -32,6 +33,12 @@ export function buildQueueWelcome(
   return new QueueWelcome(new SqsUserNotificationQueue(sqsClient(), env.USER_NOTIFICATION_QUEUE_URL));
 }
 
+/** S19: the "alerts saved" email's use case, on the same queue and with the same environment as the welcome. */
+export function buildQueueSavedEmail(
+  env: Pick<SubscriptionSyncEnv, "USER_NOTIFICATION_QUEUE_URL"> = loadEnv(SubscriptionSyncEnv),
+): QueueSavedEmail {
+  return new QueueSavedEmail(new SqsUserNotificationQueue(sqsClient(), env.USER_NOTIFICATION_QUEUE_URL));
+}
 /**
  * S14: the clock the handler measures a stream record's age against. Exported from composition because entrypoints
  * may import only a stream decoder from the adapters (R10.6).

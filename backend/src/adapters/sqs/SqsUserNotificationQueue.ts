@@ -63,11 +63,11 @@ export class SqsUserNotificationQueue implements UserNotificationQueue {
   }
 
   /**
-   * Sends one Welcome_Message (S14 D5) as a one-entry SendMessageBatch, so a rejected entry goes through the same
-   * failure handling as `enqueue` and the grant stays `sqs:SendMessage`.
+   * Sends one message with `kind` (S14 D5 welcome, S19 saved) as a one-entry SendMessageBatch, so a rejected entry
+   * goes through the same failure handling as `enqueue` and the grant stays `sqs:SendMessage`.
    */
-  async enqueueWelcome(userId: UserId): Promise<void> {
-    const failures: FailedUserNotification[] = await this.sendBatch([userId], "welcome");
+  async enqueueKind(userId: UserId, kind: NotificationKind): Promise<void> {
+    const failures: FailedUserNotification[] = await this.sendBatch([userId], kind);
     if (failures.length > 0) throw new UserNotificationQueueError(failures);
   }
 

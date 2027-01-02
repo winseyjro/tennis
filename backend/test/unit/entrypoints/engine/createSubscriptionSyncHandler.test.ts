@@ -10,6 +10,8 @@ import {
   decodePreferencesChange,
   type PreferencesChange,
 } from "../../../../src/adapters/dynamodb/streams/decodePreferencesChange";
+import { QueueSavedEmail } from "../../../../src/application/use-cases/QueueSavedEmail";
+import { QueueWelcome } from "../../../../src/application/use-cases/QueueWelcome";
 import { SyncSubscriptions } from "../../../../src/application/use-cases/SyncSubscriptions";
 import { CourtDayHour } from "../../../../src/domain/preferences/CourtDayHour";
 import { UserId } from "../../../../src/domain/shared/UserId";
@@ -17,6 +19,7 @@ import { createSubscriptionSyncHandler } from "../../../../src/entrypoints/engin
 import { type AppliedSubscription, InMemorySubscriptionRepository } from "../../../fakes/InMemorySubscriptionRepository";
 import { FixedClock } from "../../../fakes/FixedClock";
 import { type LogEntry, RecordingLogSink } from "../../../fakes/RecordingLogSink";
+import type { NotificationKind } from "../../../../src/application/ports/UserNotificationQueue";
 import { RecordingUserNotificationQueue } from "../../../fakes/RecordingUserNotificationQueue";
 import { EXAMPLE_USER_ID } from "../../adapters/dynamodb/user-preferences/exampleItem";
 import { loadStreamEvent, loadStreamRecord, type StreamFixture } from "../../adapters/dynamodb/streams/streamFixtures";
@@ -49,6 +52,8 @@ const IMAGE_KEYS: readonly string[] = ((): string[] => {
 
 interface Harness {
   readonly welcomeQueue: RecordingUserNotificationQueue;
+  /** The same queue: welcomes land in `welcomeCalls` and saved emails in `savedCalls` (S19). */
+  readonly queue: RecordingUserNotificationQueue;
   readonly journal: string[];
   readonly subscriptions: InMemorySubscriptionRepository;
   readonly logger: RecordingLogSink;
@@ -89,17 +94,17 @@ async function harness(rows: readonly SeedRows[] = [], options: HarnessOptions =
   const logger: RecordingLogSink = options.logger ?? new RecordingLogSink();
   const welcomeQueue: RecordingUserNotificationQueue =
     options.welcomeQueue ?? new RecordingUserNotificationQueue();
-  // A variable, not an object literal in the call, so the S14 dependencies type-check before the handler declares
-  // them. QueueWelcome is a one-method wrapper, so a structural stand-in over the recording queue is enough here.
+  // A variable, not an object literal in the call, so the S19 dependency type-checks before the handler declares it.
   const deps = {
     decode: options.decode ?? decodePreferencesChange,
     syncSubscriptions: new SyncSubscriptions(subscriptions),
     logger,
-    queueWelcome: { execute: (userId: UserId): Promise<void> => welcomeQueue.enqueueWelcome(userId) },
+    queueWelcome: new QueueWelcome(welcomeQueue),
+    queueSaved: new QueueSavedEmail(welcomeQueue),
     clock: new FixedClock(NOW),
   };
   const handler: SyncHandler = createSubscriptionSyncHandler(deps);
-  return { journal, subscriptions, logger, handler, welcomeQueue };
+  return { journal, subscriptions, logger, handler, welcomeQueue, queue: welcomeQueue };
 }
 
 /** The fixture's INSERT record, `ageMs` old at NOW, or with no creation time when `ageMs` is undefined. */
@@ -536,9 +541,9 @@ describe("S14 R1.1 a fresh first save queues one welcome", () => {
   });
 });
 
-describe("S14 R1.2 a MODIFY or a REMOVE queues nothing", () => {
+// S19 R5.3: the MODIFY row moved to the S19 R1.1 and R1.3 cases below, where a MODIFY can queue a saved email.
+describe("S14 R1.2 a REMOVE queues no welcome", () => {
   it.each<[string, () => DynamoDBRecord]>([
-    ["MODIFY", () => loadStreamRecord("preferences-modify")],
     ["REMOVE", () => loadStreamRecord("preferences-remove")],
   ])("%s: no welcome and no `welcome queued` line", async (_label, record) => {
     const { welcomeQueue, logger, handler } = await harness([{ userId: ALICE, keys: ["highbury-tennis#3#18"] }]);
@@ -629,7 +634,7 @@ describe("S14 R1.5 a decode or sync failure queues nothing", () => {
 
 describe("S14 R1.6 an enqueue failure is logged and isn't a batch item failure", () => {
   class RejectingWelcomeQueue extends RecordingUserNotificationQueue {
-    override enqueueWelcome(): Promise<void> {
+    override enqueueKind(): Promise<void> {
       const failure: Error = new Error("Rate exceeded");
       failure.name = "ThrottlingException";
       return Promise.reject(failure);
@@ -696,7 +701,7 @@ describe("S14 R1.7 the welcome is queued after the unchanged `subscriptions sync
 describe("S14 R1.8 no log line holds the email or name", () => {
   it("the queued, not-queued and sync lines carry neither the image's email nor its name", async () => {
     class RejectingWelcomeQueue extends RecordingUserNotificationQueue {
-      override enqueueWelcome(userId: UserId): Promise<void> {
+      override enqueueKind(userId: UserId): Promise<void> {
         return userId.equals(BOB) ? Promise.reject(new Error("Rate exceeded")) : Promise.resolve();
       }
     }
@@ -712,5 +717,281 @@ describe("S14 R1.8 no log line holds the email or name", () => {
     const text: string = logText(logger);
     expect(text).not.toContain(IMAGE_EMAIL);
     expect(text).not.toContain(IMAGE_NAME);
+  });
+});
+
+// S19. The MODIFY fixture's NewImage is active with two courts, and its OldImage is paused with one, so each case below
+// rewrites the OldImage (or the NewImage) to say what it is about. The fixture's own creation time is in the future of
+// NOW, so every case sets the age.
+
+/** The MODIFY fixture, `ageMs` old at NOW (or with no creation time when undefined), its images rewritten by `edit`. */
+function modifyRecord(
+  ageMs: number | undefined,
+  edit: (images: { readonly newImage: Record<string, AttributeValue>; oldImage: Record<string, AttributeValue> | undefined }) => void = () => undefined,
+): DynamoDBRecord {
+  const record: DynamoDBRecord = loadStreamRecord("preferences-modify");
+  const stream: StreamRecord = record.dynamodb ?? {};
+  if (ageMs === undefined) delete stream.ApproximateCreationDateTime;
+  else stream.ApproximateCreationDateTime = (NOW.getTime() - ageMs) / 1000;
+  const newImage: Record<string, AttributeValue> | undefined = stream.NewImage;
+  if (newImage === undefined) throw new Error("preferences-modify has no NewImage");
+  const images: { newImage: Record<string, AttributeValue>; oldImage: Record<string, AttributeValue> | undefined } = {
+    newImage,
+    oldImage: stream.OldImage,
+  };
+  edit(images);
+  if (images.oldImage === undefined) delete stream.OldImage;
+  else stream.OldImage = images.oldImage;
+  return record;
+}
+
+/** An OldImage that is the NewImage as it was saved earlier: the same choices, an older updatedAt. */
+function sameChoicesOld(newImage: Record<string, AttributeValue>): Record<string, AttributeValue> {
+  return { ...newImage, updatedAt: { S: "2026-12-24T10:00:00.000Z" } };
+}
+
+/** A MODIFY that changed the choices: the user was watching one court and now watches two, with alerts on before and after. */
+function changedModify(ageMs: number | undefined = 60_000): DynamoDBRecord {
+  return changedModifyAged(ageMs);
+}
+
+/** As changedModify, but an explicit undefined stays undefined (no creation time); a default parameter would replace it. */
+function changedModifyAged(ageMs: number | undefined): DynamoDBRecord {
+  return modifyRecord(ageMs, (images) => {
+    images.oldImage = { ...sameChoicesOld(images.newImage), courts: { L: [{ S: "highbury-tennis" }] } };
+  });
+}
+
+function savedUsers(queue: RecordingUserNotificationQueue): string[] {
+  return queue.savedCalls.map((userId: UserId) => userId.value);
+}
+
+describe("S19 R1.1 a MODIFY with changed choices and alerts on queues one saved email", () => {
+  it("a changed court list queues once for its user, and queues no welcome and no alert", async () => {
+    const { queue, handler } = await harness();
+
+    const response: DynamoDBBatchResponse = await handler(batchOf(changedModify()), lambdaContext(CONTEXT_NAME));
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(savedUsers(queue)).toEqual([ALICE.value]);
+    expect(welcomeUsers(queue)).toEqual([]);
+    expect(queue.calls).toEqual([]);
+  });
+
+  it("a resume (active false to true with the same choices) queues one saved email", async () => {
+    const { queue, handler } = await harness();
+    const resume: DynamoDBRecord = modifyRecord(60_000, (images) => {
+      images.oldImage = { ...sameChoicesOld(images.newImage), active: { BOOL: false } };
+    });
+
+    await handler(batchOf(resume), lambdaContext(CONTEXT_NAME));
+
+    expect(savedUsers(queue)).toEqual([ALICE.value]);
+  });
+
+  it("a changed window queues one saved email", async () => {
+    const { queue, handler } = await harness();
+    const moved: DynamoDBRecord = modifyRecord(60_000, (images) => {
+      images.oldImage = {
+        ...sameChoicesOld(images.newImage),
+        dayTimeWindows: {
+          L: [
+            { M: { day: { N: "0" }, hourStart: { N: "10" }, hourEnd: { N: "14" } } },
+            { M: { day: { N: "6" }, hourStart: { N: "10" }, hourEnd: { N: "12" } } },
+          ],
+        },
+      };
+    });
+
+    await handler(batchOf(moved), lambdaContext(CONTEXT_NAME));
+
+    expect(savedUsers(queue)).toEqual([ALICE.value]);
+  });
+
+  it("a record one second under 15 minutes old still queues", async () => {
+    const { queue, handler } = await harness();
+
+    await handler(batchOf(changedModify(FIFTEEN_MINUTES_MS - 1000)), lambdaContext(CONTEXT_NAME));
+
+    expect(savedUsers(queue)).toEqual([ALICE.value]);
+  });
+
+  it("the sync still runs first: rows are synced and the `subscriptions synced` line is queued before the enqueue", async () => {
+    const order: string[] = [];
+    const queue: RecordingUserNotificationQueue = new RecordingUserNotificationQueue({ journal: order });
+    class OrderedLogSink extends RecordingLogSink {
+      override info(...args: Parameters<RecordingLogSink["info"]>): void {
+        const [input] = args;
+        order.push(`log ${typeof input === "string" ? input : String(input.message)}`);
+        super.info(...args);
+      }
+    }
+    const { handler, subscriptions } = await harness([], { logger: new OrderedLogSink(), welcomeQueue: queue });
+
+    await handler(batchOf(changedModify()), lambdaContext(CONTEXT_NAME));
+
+    expect(order.slice(0, 2)).toEqual(["log subscriptions synced", `enqueue saved ${ALICE.value}`]);
+    expect(await storedKeys(subscriptions, ALICE)).toEqual([...IMAGE_KEYS]);
+  });
+});
+
+describe("S19 R1.2 an INSERT queues the welcome and no saved email", () => {
+  it("an active INSERT under 15 minutes old queues one welcome and no saved email", async () => {
+    const { queue, handler } = await harness();
+
+    await handler(batchOf(insertRecordAged(60_000)), lambdaContext(CONTEXT_NAME));
+
+    expect(welcomeUsers(queue)).toEqual([ALICE.value]);
+    expect(savedUsers(queue)).toEqual([]);
+  });
+});
+
+describe("S19 R1.3, R1.6 a record that isn't a changed, fresh, active MODIFY queues no saved email", () => {
+  const cases: [string, () => DynamoDBRecord][] = [
+    [
+      "a MODIFY with the same choices",
+      () => modifyRecord(60_000, (images) => void (images.oldImage = sameChoicesOld(images.newImage))),
+    ],
+    [
+      "a MODIFY whose courts are the same set in another order",
+      () =>
+        modifyRecord(
+          60_000,
+          (images) =>
+            void (images.oldImage = {
+              ...sameChoicesOld(images.newImage),
+              courts: { L: [{ S: "tufnell-park-tennis" }, { S: "highbury-tennis" }] },
+            }),
+        ),
+    ],
+    [
+      "a MODIFY that changes only the email and name (R1.6)",
+      () =>
+        modifyRecord(
+          60_000,
+          (images) =>
+            void (images.oldImage = {
+              ...sameChoicesOld(images.newImage),
+              email: { S: "old-address@example.com" },
+              name: { S: "Old Name" },
+            }),
+        ),
+    ],
+    [
+      "a MODIFY that pauses alerts (NewImage active false)",
+      () =>
+        modifyRecord(60_000, (images) => {
+          images.oldImage = sameChoicesOld(images.newImage);
+          images.newImage["active"] = { BOOL: false };
+        }),
+    ],
+    [
+      "a MODIFY with no OldImage",
+      () => modifyRecord(60_000, (images) => void (images.oldImage = undefined)),
+    ],
+    [
+      "a MODIFY whose OldImage can't be read",
+      () =>
+        modifyRecord(
+          60_000,
+          (images) => void (images.oldImage = { ...sameChoicesOld(images.newImage), courts: { S: "not-a-list" } }),
+        ),
+    ],
+    ["a changed MODIFY exactly 15 minutes old", () => changedModify(FIFTEEN_MINUTES_MS)],
+    ["a changed MODIFY 15 minutes and one second old", () => changedModify(FIFTEEN_MINUTES_MS + 1000)],
+    ["a changed MODIFY a day old", () => changedModify(86_400_000)],
+    ["a changed MODIFY without ApproximateCreationDateTime", () => changedModifyAged(undefined)],
+    ["a REMOVE", () => loadStreamRecord("preferences-remove")],
+  ];
+
+  it.each(cases)("%s: synced, nothing queued, no batch failure", async (_label, record) => {
+    const { queue, logger, handler } = await harness([{ userId: ALICE, keys: ["highbury-tennis#3#18"] }]);
+
+    const response: DynamoDBBatchResponse = await handler(batchOf(record()), lambdaContext(CONTEXT_NAME));
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(logger.withMessage("subscriptions synced")).toHaveLength(1);
+    expect(savedUsers(queue)).toEqual([]);
+    expect(queue.calls).toEqual([]);
+    expect(logger.withMessage("saved email not queued")).toEqual([]);
+  });
+
+  it("an undecodable NewImage on a fresh MODIFY queues nothing and is a batch item failure; the next record still queues", async () => {
+    const { queue, handler } = await harness();
+    const broken: DynamoDBRecord = changedModify();
+    (broken.dynamodb ?? {}).SequenceNumber = "800000000000000000001";
+    const newImage: Record<string, AttributeValue> | undefined = broken.dynamodb?.NewImage;
+    if (newImage === undefined) throw new Error("preferences-modify has no NewImage");
+    newImage["courts"] = { S: "not-a-list" };
+    const next: DynamoDBRecord = recordFor("preferences-modify", BOB, "800000000000000000002", "bob-event");
+    const nextStream: StreamRecord = next.dynamodb ?? {};
+    nextStream.ApproximateCreationDateTime = (NOW.getTime() - 60_000) / 1000;
+    nextStream.OldImage = { ...sameChoicesOld(nextStream.NewImage ?? {}), courts: { L: [{ S: "highbury-tennis" }] } };
+
+    const response: DynamoDBBatchResponse = await handler(batchOf(broken, next), lambdaContext(CONTEXT_NAME));
+
+    expect(response).toStrictEqual({ batchItemFailures: [{ itemIdentifier: "800000000000000000001" }] });
+    expect(savedUsers(queue)).toEqual([BOB.value]);
+  });
+
+  it("a sync that rejects queues nothing for that record and reports it", async () => {
+    class FailingForAlice extends InMemorySubscriptionRepository {
+      override keysFor(userId: UserId): Promise<readonly CourtDayHour[]> {
+        return userId.equals(ALICE) ? Promise.reject(new Error("DynamoDB throttled")) : super.keysFor(userId);
+      }
+    }
+    const { queue, handler } = await harness([], { subscriptions: new FailingForAlice() });
+    const changed: DynamoDBRecord = changedModify();
+    (changed.dynamodb ?? {}).SequenceNumber = "800000000000000000003";
+    // A second, healthy record so the batch isn't a full failure, which Powertools throws instead of reporting.
+    const healthy: DynamoDBRecord = recordFor("preferences-remove", BOB, "800000000000000000004", "bob-remove");
+
+    const response: DynamoDBBatchResponse = await handler(batchOf(changed, healthy), lambdaContext(CONTEXT_NAME));
+
+    expect(response).toStrictEqual({ batchItemFailures: [{ itemIdentifier: "800000000000000000003" }] });
+    expect(savedUsers(queue)).toEqual([]);
+  });
+});
+
+describe("S19 R1.4 a failed saved-email enqueue is logged and isn't a batch item failure", () => {
+  class RejectingSavedQueue extends RecordingUserNotificationQueue {
+    override enqueueKind(userId: UserId, kind: NotificationKind): Promise<void> {
+      if (kind !== "saved") return super.enqueueKind(userId, kind);
+      const failure: Error = new Error("Rate exceeded");
+      failure.name = "ThrottlingException";
+      return Promise.reject(failure);
+    }
+  }
+
+  it("logs `saved email not queued` at warn with userId and the error's name and message, and reports no failure", async () => {
+    const { logger, subscriptions, handler } = await harness([], { welcomeQueue: new RejectingSavedQueue() });
+
+    const response: DynamoDBBatchResponse = await handler(batchOf(changedModify()), lambdaContext(CONTEXT_NAME));
+
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(await storedKeys(subscriptions, ALICE)).toEqual([...IMAGE_KEYS]);
+    expect(logger.withMessage("subscriptions synced")).toHaveLength(1);
+    expect(logger.withMessage("subscription sync failed")).toEqual([]);
+    const lines: LogEntry[] = logger.withMessage("saved email not queued");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.level).toBe("warn");
+    expect(lines[0]?.attributes["userId"]).toBe(ALICE.value);
+    expect(loggedError(lines[0])).toStrictEqual({ name: "ThrottlingException", message: "Rate exceeded" });
+    const text: string = logText(logger);
+    expect(text).not.toContain(IMAGE_EMAIL);
+    expect(text).not.toContain(IMAGE_NAME);
+  });
+});
+
+describe("S19 R1.5 the `subscriptions synced` line is unchanged for a MODIFY that queues a saved email", () => {
+  it("one info line with exactly userId, eventName, added and removed", async () => {
+    const { logger, handler } = await harness([{ userId: ALICE, keys: ["highbury-tennis#0#10", "highbury-tennis#3#18"] }]);
+
+    await handler(batchOf(changedModify()), lambdaContext(CONTEXT_NAME));
+
+    const lines: LogEntry[] = logger.withMessage("subscriptions synced");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.level).toBe("info");
+    expect(lines[0]?.attributes).toEqual({ userId: ALICE.value, eventName: "MODIFY", added: 15, removed: 1 });
   });
 });

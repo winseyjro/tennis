@@ -370,13 +370,16 @@ describe("R11.1, R11.2, R11.3, R11.6, R11.8, R9.4 Property 8: after a batch, eac
           await repository.seed(UserId.of(user), c.seeds[index] ?? []);
         }
         const logger: RecordingLogSink = new RecordingLogSink();
-        const handler: SyncHandler = createSubscriptionSyncHandler({
+        // A variable, so the S19 dependency type-checks before the handler declares it.
+        const deps = {
           decode: decodePreferencesChange,
           syncSubscriptions: new SyncSubscriptions(repository),
           logger,
           queueWelcome: { execute: (): Promise<void> => Promise.resolve() },
+          queueSaved: { execute: (): Promise<void> => Promise.resolve() },
           clock: new FixedClock(WELCOME_NOW),
-        });
+        };
+        const handler: SyncHandler = createSubscriptionSyncHandler(deps);
         const event: DynamoDBStreamEvent = {
           Records: c.records.map((plan: RecordPlan, index: number) => streamRecordFor(c, plan, index)),
         };
@@ -464,13 +467,15 @@ describe("R11.4, R11.9 Property 9: processing a batch again changes nothing", ()
         for (const [index, user] of c.users.entries()) {
           await repository.seed(UserId.of(user), c.seeds[index] ?? []);
         }
-        const handler: SyncHandler = createSubscriptionSyncHandler({
+        const deps = {
           decode: decodePreferencesChange,
           syncSubscriptions: new SyncSubscriptions(repository),
           logger: new RecordingLogSink(),
           queueWelcome: { execute: (): Promise<void> => Promise.resolve() },
+          queueSaved: { execute: (): Promise<void> => Promise.resolve() },
           clock: new FixedClock(WELCOME_NOW),
-        });
+        };
+        const handler: SyncHandler = createSubscriptionSyncHandler(deps);
         const event: DynamoDBStreamEvent = {
           Records: c.records.map((plan: RecordPlan, index: number) => streamRecordFor(c, plan, index)),
         };
@@ -505,7 +510,8 @@ describe("R11.4, R11.9 Property 9: processing a batch again changes nothing", ()
   });
 });
 
-// S14 Property 1. The handler's other dependencies are the real decoder and SyncSubscriptions, as above.
+// S19 Property 1 (it replaces S14's Property 1, which had no MODIFY case). The handler's other dependencies are the
+// real decoder and SyncSubscriptions, as above.
 /** The clock's instant, whole seconds, so record ages in whole seconds are exact. */
 const WELCOME_NOW: Date = new Date(1_798_200_000_000);
 /** S14 D4's limit, written out again here so the oracle doesn't import the handler's constant. */
@@ -513,9 +519,17 @@ const FIFTEEN_MINUTES_MS: number = 15 * 60 * 1000;
 
 type WelcomeEvent = "INSERT" | "MODIFY" | "REMOVE";
 
+/**
+ * What a MODIFY's OldImage is, relative to its NewImage. `same` differs only in updatedAt; `courts` and `flipped`
+ * change the choices; `email` changes only the address and name; `missing` and `invalid` give no usable previous.
+ */
+type OldImageKind = "same" | "courts" | "flipped" | "email" | "missing" | "invalid";
+
 interface WelcomePlan {
   readonly event: WelcomeEvent;
   readonly active: boolean;
+  /** Only read for a MODIFY. */
+  readonly old: OldImageKind;
   /** How old the record is at WELCOME_NOW in ms, or undefined for a record with no ApproximateCreationDateTime. */
   readonly ageMs: number | undefined;
   /** Whether the record's sync is made to fail (its keysFor rejects). */
@@ -531,6 +545,7 @@ const ageArb: fc.Arbitrary<number | undefined> = fc.oneof(
 const welcomePlanArb: fc.Arbitrary<WelcomePlan> = fc.record({
   event: fc.constantFrom<WelcomeEvent>("INSERT", "MODIFY", "REMOVE"),
   active: fc.boolean(),
+  old: fc.constantFrom<OldImageKind>("same", "courts", "flipped", "email", "missing", "invalid"),
   ageMs: ageArb,
   syncFails: fc.oneof({ arbitrary: fc.constant(false), weight: 3 }, { arbitrary: fc.constant(true), weight: 1 }),
 });
@@ -546,6 +561,26 @@ class FailingSyncFor extends InMemorySubscriptionRepository {
   }
 }
 
+/** The MODIFY fixture's OldImage for `kind`, built from the NewImage the plan gave the record. */
+function oldImageFor(kind: OldImageKind, newImage: Record<string, AttributeValue>): Record<string, AttributeValue> | undefined {
+  const base: Record<string, AttributeValue> = { ...newImage, updatedAt: { S: "2026-12-24T10:00:00.000Z" } };
+  switch (kind) {
+    case "same":
+      return base;
+    case "courts":
+      // The fixture's NewImage lists two courts; one court is a different set.
+      return { ...base, courts: { L: [{ S: "highbury-tennis" }] } };
+    case "flipped":
+      return { ...base, active: { BOOL: newImage["active"]?.BOOL !== true } };
+    case "email":
+      return { ...base, email: { S: "someone-else@example.com" }, name: { S: "Someone Else" } };
+    case "missing":
+      return undefined;
+    case "invalid":
+      return { ...base, courts: { S: "not-a-list" } };
+  }
+}
+
 /** The fixture of the plan's event, for `user`, with the plan's active flag, age and sequence number. */
 function welcomeRecordFor(plan: WelcomePlan, user: string, index: number): DynamoDBRecord {
   const template: DynamoDBRecord =
@@ -555,21 +590,28 @@ function welcomeRecordFor(plan: WelcomePlan, user: string, index: number): Dynam
   const withUser = (image: Record<string, AttributeValue> | undefined): Record<string, AttributeValue> | undefined =>
     image === undefined ? undefined : { ...image, userId: userKey, active: { BOOL: plan.active } };
   const newImage: Record<string, AttributeValue> | undefined = withUser(template.dynamodb?.NewImage);
-  const oldImage: Record<string, AttributeValue> | undefined = withUser(template.dynamodb?.OldImage);
+  const oldImage: Record<string, AttributeValue> | undefined =
+    plan.event === "MODIFY" && newImage !== undefined
+      ? oldImageFor(plan.old, newImage)
+      : withUser(template.dynamodb?.OldImage);
   if (newImage !== undefined) dynamodb.NewImage = newImage;
   if (oldImage !== undefined) dynamodb.OldImage = oldImage;
+  else delete dynamodb.OldImage;
   if (plan.ageMs === undefined) delete dynamodb.ApproximateCreationDateTime;
   else dynamodb.ApproximateCreationDateTime = (WELCOME_NOW.getTime() - plan.ageMs) / 1000;
   return { ...template, eventID: `event-${index}`, dynamodb };
 }
 
-// Feature: 14-welcome-email, Property 1: Only a fresh first save with alerts on queues a welcome
-// **Validates: Requirements 1.1, 1.2, 1.3, 1.4, 1.5**
-describe("S14 R1.1-R1.5 Property 1: only a fresh first save with alerts on queues a welcome", () => {
-  it("queues exactly for the records that are INSERT, active, synced and under 15 minutes old, in stream order", async () => {
-    // Both outcomes must come up often, or the property says less than it seems.
-    let queuedRecords: number = 0;
+// Feature: 19-save-email-and-booking-window, Property 1: the handler queues a kind exactly when the record is an
+// active INSERT (welcome) or an active MODIFY with changed choices (saved), and is fresh and synced
+// **Validates: Requirements 1.1, 1.2, 1.3, 1.4, 1.5, 1.6**
+describe("S19 R1.1-R1.6 Property 1: a fresh, synced save queues the welcome or the saved email, or nothing", () => {
+  it("queues exactly for the records that are fresh, synced and active, as an INSERT or a MODIFY with changed choices, in stream order", async () => {
+    // Every outcome must come up often, or the property says less than it seems.
+    let welcomes: number = 0;
+    let saveds: number = 0;
     let skippedRecords: number = 0;
+    let unchangedModifies: number = 0;
     await fc.assert(
       fc.asyncProperty(
         fc.uniqueArray(uuidArb, { minLength: 1, maxLength: 5 }).chain((users: string[]) =>
@@ -579,7 +621,8 @@ describe("S14 R1.1-R1.5 Property 1: only a fresh first save with alerts on queue
         ),
         async ({ users, plans }: { users: string[]; plans: WelcomePlan[] }) => {
           const failing: Set<string> = new Set<string>();
-          const expectedQueued: string[] = [];
+          const expectedWelcome: string[] = [];
+          const expectedSaved: string[] = [];
           const failedSequences: string[] = [];
           plans.forEach((plan: WelcomePlan, index: number) => {
             const user: string = users[index] ?? "";
@@ -588,24 +631,29 @@ describe("S14 R1.1-R1.5 Property 1: only a fresh first save with alerts on queue
               failedSequences.push(sequenceNumber(index));
               return;
             }
-            // Plain comparisons, not the handler's helper: INSERT, active, a creation time, and under the limit.
-            if (
-              plan.event === "INSERT" &&
-              plan.active &&
-              plan.ageMs !== undefined &&
-              plan.ageMs < FIFTEEN_MINUTES_MS
-            ) {
-              expectedQueued.push(user);
+            // Plain comparisons, not the handler's helper: a creation time, under the limit, and alerts on.
+            const fresh: boolean = plan.ageMs !== undefined && plan.ageMs < FIFTEEN_MINUTES_MS;
+            if (plan.event === "INSERT" && plan.active && fresh) {
+              expectedWelcome.push(user);
+            }
+            // A changed MODIFY: the old image is readable and differs in courts or active (email and name don't count).
+            const changed: boolean = plan.old === "courts" || plan.old === "flipped";
+            if (plan.event === "MODIFY" && plan.active && fresh && changed) {
+              expectedSaved.push(user);
+            }
+            if (plan.event === "MODIFY" && plan.active && fresh && (plan.old === "same" || plan.old === "email")) {
+              unchangedModifies += 1;
             }
           });
           const queue: RecordingUserNotificationQueue = new RecordingUserNotificationQueue();
           const logger: RecordingLogSink = new RecordingLogSink();
-          // A variable, so the S14 dependencies type-check before the handler declares them.
+          // A variable, so the S19 dependency type-checks before the handler declares it.
           const deps = {
             decode: decodePreferencesChange,
             syncSubscriptions: new SyncSubscriptions(new FailingSyncFor(failing)),
             logger,
-            queueWelcome: { execute: (userId: UserId): Promise<void> => queue.enqueueWelcome(userId) },
+            queueWelcome: { execute: (userId: UserId): Promise<void> => queue.enqueueKind(userId, "welcome") },
+            queueSaved: { execute: (userId: UserId): Promise<void> => queue.enqueueKind(userId, "saved") },
             clock: new FixedClock(WELCOME_NOW),
           };
           const handler: SyncHandler = createSubscriptionSyncHandler(deps);
@@ -623,18 +671,22 @@ describe("S14 R1.1-R1.5 Property 1: only a fresh first save with alerts on queue
             });
           }
 
-          expect(queue.welcomeCalls.map((userId: UserId) => userId.value)).toEqual(expectedQueued);
+          expect(queue.welcomeCalls.map((userId: UserId) => userId.value)).toEqual(expectedWelcome);
+          expect(queue.savedCalls.map((userId: UserId) => userId.value)).toEqual(expectedSaved);
           expect(logger.withMessage("welcome queued").map((line: LogEntry) => line.attributes["userId"])).toEqual(
-            expectedQueued,
+            expectedWelcome,
           );
           expect(queue.calls).toEqual([]);
-          queuedRecords += expectedQueued.length;
-          skippedRecords += plans.length - expectedQueued.length;
+          welcomes += expectedWelcome.length;
+          saveds += expectedSaved.length;
+          skippedRecords += plans.length - expectedWelcome.length - expectedSaved.length;
         },
       ),
       { numRuns: RUNS },
     );
-    expect(queuedRecords).toBeGreaterThan(0);
+    expect(welcomes).toBeGreaterThan(0);
+    expect(saveds).toBeGreaterThan(0);
     expect(skippedRecords).toBeGreaterThan(0);
+    expect(unchangedModifies).toBeGreaterThan(0);
   });
 });

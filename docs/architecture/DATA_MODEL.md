@@ -358,7 +358,7 @@ throws `CourtCheckError`, which names each failed date with its first error and 
 succeeded. The SQS record then fails and is retried, and after its 5th failed receive it moves to the court-check DLQ.
 Retrying the whole court is safe: AP-02 rewrites the same state, and AP-03's guard turns a repeated close into a no-op.
 When every date succeeds, the worker logs `court checked` with `slotsFetched`, `slotsWritten` and `slotsClosed`, summed
-over the 7 dates.
+over the dates checked (6 before the 22:00 run, 7 from it, S19).
 
 #### AP-01 Get stored slot state for a court and date
 
@@ -376,8 +376,8 @@ sequenceDiagram
     participant API as Better API
     participant CA as CourtAvailability
     Q->>W: message { courtId }
-    Note over W: skip if sent more than 15 min ago<br/>dates = today … today + 6, from one clock read
-    par each of the 7 dates (all fetches start together)
+    Note over W: skip if sent more than 15 min ago<br/>dates = today … today + 5, plus today + 6 from the 22:00 run (S19), from one clock read
+    par each date checked (6, or 7 from 22:00; all fetches start together)
         W->>API: GET slots for court and date
         API-->>W: open slots (422 date error → none)
         W->>CA: Query courtDate = highbury-tennis#2026-12-27 (AP-01)
@@ -547,6 +547,12 @@ notification, so it shows in History and AP-07 won't email the same set again. A
 **not** recorded (`Notification` needs at least one slot, and History lists slots), so a rare repeat is possible
 (S14 D11). A permanent rejection records a `failed` notification only when courts were listed. Log lines:
 `welcome sent` (`userId`, `slotCount`, `sesMessageId`), `welcome skipped` (`reason`), `welcome rejected`.
+**The saved email (S19).** A message with `kind: "saved"` runs `SendSavedEmail`: AP-05 (skip `no-preferences` or `inactive`), the
+recipient guard (`recipient-not-allowed`), then AP-06 per court and date through the same `currentOpenSlots` step as the
+welcome, and sends the courts free now or a "none free" form. It reads no NotificationHistory item (no AP-07, no AP-11 daily cap), and like the welcome it writes one (AP-08) after the send when
+it lists courts: `sent`, or `failed` after a permanent rejection. The no-courts form writes none. So a saved email with courts shows in History and Home's
+alert count and counts towards the cap, and AP-07 then skips an alert for the same slot set. Log lines: `saved email sent`
+(`userId`, `slotCount`, `sesMessageId`), `saved email skipped` (`reason`), `saved email rejected`, and `notification not recorded` (warn) when a saved email with courts wasn't stored.
 As built in S06 (`createNotifierHandler`, `NotifyUser`). The notifier reads the user-notification queue in batches
 of up to 10, with at most 2 invocations at once. Within a batch it handles the records one after another (S06 D16),
 so a second message for the same user sees the first one's AP-08 write. It parses each body with
@@ -588,7 +594,7 @@ user costs one read and no slot query.
 #### AP-06 Get available slots on a court for one date
 
 ```
-Query  CourtAvailability                                  (one per court × next 7 dates, in parallel)
+Query  CourtAvailability                                  (one per court × next 7 dates, in parallel; alerts read 7 days of stored slots)
   KeyConditionExpression  courtDate = :courtDate
   FilterExpression        available = :true
 ```
@@ -920,6 +926,9 @@ match makes no AP-13 call, so it writes nothing.
 - **Permissions.** `Query` on `index/SubscriptionsByUser` and `BatchWriteItem` on the CourtSubscription table, and
   nothing on the UserPreferences table itself, so the sync can't write a record back onto the stream it reads. Since
   S14 it also has `sqs:SendMessage` on `UserNotificationQueue`, for the welcome below.
+- **The saved email (S19).** The same handler also queues `{ userId, kind: "saved" }` for a MODIFY record with alerts on,
+  a readable OldImage, changed courts, windows or `active`, and age under 15 minutes. It adds no resource, grant or
+  environment variable. A failure logs `saved email not queued` at warn and the record still succeeds.
 - **The welcome (S14).** After a record is synced, the handler queues `{ userId, kind: "welcome" }` when the record is
   an INSERT (the user's first save: every later save writes `updatedAt`, so it's a MODIFY), the decoded preferences are
   active, and the record's `ApproximateCreationDateTime` is under 15 minutes old. A MODIFY, a REMOVE, an inactive

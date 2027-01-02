@@ -54,6 +54,9 @@ const WEEK: readonly string[] = [
   "2027-01-02",
 ];
 
+// S19: the real catalogue court checks 6 dates before the 22:00 run (today to today + 5), and a 7th from the 22:00 run.
+// The R8.1 test's clock is 10:00 London, so it gets these 6. WEEK stays for the tests whose fake check returns 7.
+const SIX_DATES: readonly string[] = WEEK.slice(0, 6);
 /** A record like the fixture's, with its own message ID and body, so a batch can mix good and bad messages. */
 function sqsRecord(messageId: string, body: string): SQSRecord {
   return { ...FIXTURE_RECORD, messageId, body };
@@ -175,7 +178,7 @@ describe("R8.1 createWorkerHandler runs a check for the court in each message", 
     expect(repository.saves.map((saved) => saved.slot.id.toString())).toEqual(["highbury-tennis#2026-12-27#10:00"]);
     expect(logger.withMessage("court checked")[0]?.attributes).toMatchObject({
       courtId: "highbury-tennis",
-      dates: WEEK,
+      dates: SIX_DATES, // S19: 6 dates at 10:00 London, before the 22:00 run
       slotsFetched: 1,
       slotsWritten: 1,
     });

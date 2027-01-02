@@ -71,6 +71,7 @@ function sync(...records: DynamoDBRecord[]): Promise<DynamoDBBatchResponse> {
     ),
     logger: new RecordingLogSink(),
     queueWelcome: { execute: (): Promise<void> => Promise.resolve() },
+    queueSaved: { execute: (): Promise<void> => Promise.resolve() },
     clock: new FixedClock(new Date()),
   });
   return handler({ Records: records }, lambdaContext("TennisDev-App-SubscriptionSync"));

@@ -51,7 +51,7 @@ describe("R3.1 / S05 R2.1, R2.2 / S12 R2.1, R2.2, R2.3 COURTS holds the three Be
       {
         id: "highbury-tennis",
         displayName: "Highbury Fields Tennis",
-        daysAhead: 6,
+        daysAhead: 5, // S19: 5 days, plus a 6th from the 22:00 run (extraDayFrom)
         venue: {
           system: "better",
           venueSlug: "islington-tennis-centre",
@@ -61,7 +61,7 @@ describe("R3.1 / S05 R2.1, R2.2 / S12 R2.1, R2.2, R2.3 COURTS holds the three Be
       {
         id: "tennis-court-outdoor",
         displayName: "Islington Outdoor Tennis",
-        daysAhead: 6,
+        daysAhead: 5, // S19: 5 days, plus a 6th from the 22:00 run (extraDayFrom)
         venue: {
           system: "better",
           venueSlug: "islington-tennis-centre",
@@ -71,7 +71,7 @@ describe("R3.1 / S05 R2.1, R2.2 / S12 R2.1, R2.2, R2.3 COURTS holds the three Be
       {
         id: "tufnell-park-tennis",
         displayName: "Tufnell Park Tennis",
-        daysAhead: 6,
+        daysAhead: 5, // S19: 5 days, plus a 6th from the 22:00 run (extraDayFrom)
         venue: {
           system: "better",
           venueSlug: "islington-tennis-centre",
@@ -327,7 +327,7 @@ describe("S17 R1.3 the three Existing_Courts keep their id, display name, venue 
           venueSlug: "islington-tennis-centre",
           activitySlug: "highbury-tennis",
         },
-        daysAhead: 6,
+        daysAhead: 5, // S19: 5 days, plus a 6th from the 22:00 run (extraDayFrom)
       },
       {
         id: "tennis-court-outdoor",
@@ -337,7 +337,7 @@ describe("S17 R1.3 the three Existing_Courts keep their id, display name, venue 
           venueSlug: "islington-tennis-centre",
           activitySlug: "tennis-court-outdoor",
         },
-        daysAhead: 6,
+        daysAhead: 5, // S19: 5 days, plus a 6th from the 22:00 run (extraDayFrom)
       },
       {
         id: "tufnell-park-tennis",
@@ -347,7 +347,7 @@ describe("S17 R1.3 the three Existing_Courts keep their id, display name, venue 
           venueSlug: "islington-tennis-centre",
           activitySlug: "tufnell-park-tennis",
         },
-        daysAhead: 6,
+        daysAhead: 5, // S19: 5 days, plus a 6th from the 22:00 run (extraDayFrom)
       },
     ]);
   });
@@ -493,7 +493,7 @@ describe("S17 R3.1 the Catalogue holds the 3 Existing_Courts, then the 7 New_Cou
 
 describe("S17 R3.2 each New_Court has the fields in design D5", () => {
   for (const expected of NEW_COURTS) {
-    it(`S17 R3.2 ${expected.id}: Better venue, daysAhead 6, area, courtCount and checked position`, () => {
+    it(`S17 R3.2 ${expected.id}: Better venue, daysAhead 5, area, courtCount and checked position`, () => {
       const court: Court | undefined = COURTS.find(
         (c: Court) => c.id.value === expected.id,
       );
@@ -505,7 +505,8 @@ describe("S17 R3.2 each New_Court has the fields in design D5", () => {
         venueSlug: expected.venueSlug,
         activitySlug: expected.activitySlug,
       });
-      expect(court.daysAhead).toBe(6);
+      // S19: the catalogue checks today + 5, and one more day from the 22:00 run (extraDayFrom), not a fixed 6.
+      expect(court.daysAhead).toBe(5);
       expect(geo(court).area).toBe(expected.area);
       expect(geo(court).courtCount).toBe(expected.courtCount);
       expect(geo(court).location).toEqual({

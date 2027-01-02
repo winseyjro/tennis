@@ -3,6 +3,7 @@ import type { Context, SQSBatchResponse, SQSEvent, SQSRecord } from "aws-lambda"
 import type { z } from "zod";
 import { type NotificationKind, UserNotificationMessage } from "../../application/ports/UserNotificationQueue";
 import type { NotifyUser, NotifyUserResult } from "../../application/use-cases/NotifyUser";
+import type { SendSavedEmail, SendSavedResult } from "../../application/use-cases/SendSavedEmail";
 import type { SendWelcomeEmail, SendWelcomeResult } from "../../application/use-cases/SendWelcomeEmail";
 import { ValidationError } from "../../domain/shared/errors";
 import { UserId } from "../../domain/shared/UserId";
@@ -13,6 +14,8 @@ export interface NotifierHandlerDeps {
   readonly notifyUser: Pick<NotifyUser, "execute">;
   /** The first-save welcome (S14), structural for the same reason. */
   readonly sendWelcomeEmail: Pick<SendWelcomeEmail, "execute">;
+  /** The "alerts saved" email (S19), structural for the same reason. */
+  readonly sendSavedEmail: Pick<SendSavedEmail, "execute">;
   readonly logger: LogSink;
 }
 
@@ -34,6 +37,8 @@ export function createNotifierHandler(deps: NotifierHandlerDeps): NotifierHandle
       // S14 D5: a message with no kind is a slot-opened alert, so bodies already in the queue keep their meaning.
       if (message.kind === "welcome") {
         logWelcomeResult(deps.logger, await deps.sendWelcomeEmail.execute(userId));
+      } else if (message.kind === "saved") {
+        logSavedResult(deps.logger, await deps.sendSavedEmail.execute(userId));
       } else {
         logResult(deps.logger, await deps.notifyUser.execute(userId));
       }
@@ -69,6 +74,22 @@ function logWelcomeResult(logger: LogSink, result: SendWelcomeResult): void {
   }
   logger.info("welcome sent", { userId: result.userId, slotCount: result.slotCount, sesMessageId: result.messageId });
   // A welcome with no slots records nothing by design (S14 D8), so only a welcome with slots can be unrecorded.
+  if (result.slotCount > 0 && !result.recorded) {
+    logger.warn("notification not recorded", { userId: result.userId, sesMessageId: result.messageId });
+  }
+}
+function logSavedResult(logger: LogSink, result: SendSavedResult): void {
+  if (result.outcome === "skipped") {
+    logger.info("saved email skipped", { userId: result.userId, reason: result.reason });
+    return;
+  }
+  if (result.outcome === "failed") {
+    // warn and a successful record: a retry can't change the provider's answer (S13 D12).
+    logger.warn("saved email rejected", { userId: result.userId, slotCount: result.slotCount, error: result.error });
+    return;
+  }
+  logger.info("saved email sent", { userId: result.userId, slotCount: result.slotCount, sesMessageId: result.messageId });
+  // Like the welcome, a saved email with no slots records nothing by design, so only one with slots can be unrecorded.
   if (result.slotCount > 0 && !result.recorded) {
     logger.warn("notification not recorded", { userId: result.userId, sesMessageId: result.messageId });
   }

@@ -1,6 +1,7 @@
 import type { Court } from "../../domain/courts/Court";
 import type { CourtCatalogue } from "../../domain/courts/CourtCatalogue";
 import type { CourtId } from "../../domain/courts/CourtId";
+import { datesToCheck } from "../../domain/courts/datesToCheck";
 import { LondonDate } from "../../domain/shared/LondonDate";
 import type { CourtSlot } from "../../domain/slots/CourtSlot";
 import { SlotChangeDetector, type SlotDiff } from "../../domain/slots/SlotChangeDetector";
@@ -9,7 +10,7 @@ import type { BookingProviders } from "../ports/BookingProviders";
 import type { Clock } from "../ports/Clock";
 import type { SlotRepository } from "../ports/SlotRepository";
 
-/** The work that succeeded, summed over the 7 dates. */
+/** The work that succeeded, summed over the dates checked. */
 export interface CourtCheckCounts {
   readonly slotsFetched: number; // open slots returned by every fetch that succeeded
   readonly slotsWritten: number; // AP-02 calls that resolved
@@ -18,7 +19,7 @@ export interface CourtCheckCounts {
 
 export interface CheckCourtAvailabilityResult extends CourtCheckCounts {
   readonly courtId: string;
-  readonly dates: readonly string[]; // the 7 London dates checked, YYYY-MM-DD, in date order
+  readonly dates: readonly string[]; // the London dates checked (6 or 7), YYYY-MM-DD, in date order
 }
 
 export interface FailedDate {
@@ -71,11 +72,12 @@ export class CheckCourtAvailability {
     const court: Court = this.catalogue.get(courtId);
     const provider: BookingProvider = this.providers.forCourt(court);
     // One clock read for the week, so a check that runs across midnight still covers one consistent week (R3.1).
-    // Each court covers its own booking window, today to today + daysAhead, so a venue's newest day is seen (S12 D5).
-    const dates: readonly LondonDate[] = LondonDate.today(this.clock.now()).next(court.daysAhead + 1);
+    // Each court covers its own booking window, so a venue's newest day is seen (S12 D5); a court's extra day joins it
+    // from the 22:00 run (S19).
+    const dates: readonly LondonDate[] = datesToCheck(court, this.clock.now());
 
     // map() calls checkDate for every date before anything is awaited, and each call starts its fetch before its
-    // own first await, so all 7 fetches are in flight before any completes (R3.1). A check then takes about as long
+    // own first await, so all the fetches are in flight before any completes (R3.1). A check then takes about as long
     // as its slowest date. outcomes[i] belongs to dates[i] whatever order they finish in (R3.4).
     const outcomes: readonly DateOutcome[] = await Promise.all(
       dates.map((date: LondonDate) => this.checkDate(provider, court, date)),
