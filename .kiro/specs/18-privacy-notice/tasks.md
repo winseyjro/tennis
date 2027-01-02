@@ -23,10 +23,10 @@ Conventions:
     - what browser storage `amazon-cognito-identity-js` uses in this app (`grep -rn "storage" frontend/src/lib/auth`)
     - that S16 is deployed and the bucket keeps messages 30 days (S16's evidence)
     - that `prerender.ts`'s manifest reaches the routing function with no other edit (`infrastructure/lib/constructs/webContent.ts`)
-  - If a fact differs from the design, or the design lacks one, stop and ask before task 2 (R2.6)
+  - If a fact differs from the design, or the design lacks one, stop and ask before task 2 (R2.7)
   - Add an S18 entry to SPEC_IMPLEMENTATION_PLAN.md §3 and §4, status "in progress"
   - Run `npm run verify` and paste its summary as the baseline
-  - _Requirements: 2.1, 2.2, 2.6_
+  - _Requirements: 2.1, 2.2, 2.7_
   - **Task 1 record (agent, 2027-01-01). Complete. The open items were answered by the owner: see "Decisions".**
     - **Gate 1 answers.** Q1: no personal name in the notice (see Decisions). Q2 to Q5: the
       design's recommended answers (Q2 new tab; Q3 no Account_Page link; Q4 "within one month"; Q5 contract for
@@ -46,7 +46,7 @@ Conventions:
       | Browser storage | `amazon-cognito-identity-js` 10.1.0 README: default token storage is `localStorage` when `window.localStorage` exists, else memory; the app passes no `tokenStorage` (`cognitoAuthConfig.ts`); an abandoned challenge sits in `sessionStorage` for 3 minutes (`CognitoAuthService.ts:113`). No `grep storage` hit in `lib/auth` beyond that comment | **Confirmed: `localStorage`, no cookies.** The notice's "a sign-in token" is true. "Cookies and storage" heading is fine. |
       | S16 deployed, 30-day bucket | `SupportInbox.ts:63,124` `INBOUND_RETENTION_DAYS = 30`, lifecycle `expiration`; S16 `tasks.md` task 11 record and the plan's S16 row: deployed and evidenced 2027-01-01 (after the `ses:SendRawEmail` fix) | **Confirmed.** The design's "S16 not yet deployed" is out of date. |
       | Manifest reaches the routing function | `AppStack.ts:39-44,105` reads `dist/route-manifest.json` into `routeManifest`; `webContent.ts:148-151` builds the `ROUTES` map from `publicPages` into the function source; `WebHosting.ts:180` uploads every top-level `.html` in `dist`. `parseRouteManifest` requires a lower-case `.html` file name | **Confirmed: no other edit.** Adding `/privacy` to `PUBLIC_PAGES` changes the function code, so `cdk diff` will show the routing function as well (R7.2 allows this). |
-    - **Open items (need the owner's answer before task 2, R2.6).**
+    - **Open items (need the owner's answer before task 2, R2.7).**
       1. **Q1, no name in the notice.** UK GDPR Art. 13(1)(a) requires the notice to identify the controller and give
          contact details, and the design's "Who runs CourtPing" says a trading name alone isn't enough for a sole
          trader. The owner wants to stay unnamed. This changes the notice text, R1.2, and the content test. Options:
