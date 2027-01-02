@@ -353,3 +353,32 @@ describe("S14 R9.3 SubscriptionSyncEnv", () => {
     expect((error as ValidationError).message).toContain("COURT_SUBSCRIPTION_TABLE");
   });
 });
+
+// S16 R6.2: the Forwarder's variables. Looked up by name with s07Schema, so before the schema exists only these fail.
+describe("S16 R6.2 SupportForwarderEnv", () => {
+  const OWN: Readonly<Record<string, string>> = {
+    INBOUND_BUCKET: "tennisaccount-supportinbox-inbound-abc123",
+    FORWARD_TO: "owner@example.com",
+    FORWARDING_ADDRESS: "forwarding@example.com",
+  };
+
+  it("returns only its three variables, ignoring the other variables Lambda sets", () => {
+    expect(loadEnv(s07Schema("SupportForwarderEnv"), { ...OWN, AWS_REGION: "eu-west-2", TZ: ":UTC" })).toEqual(OWN);
+  });
+
+  it.each(Object.keys(OWN))("throws a ValidationError naming %s, and no value, when it is missing", (name: string) => {
+    const env: NodeJS.ProcessEnv = { ...OWN };
+    delete env[name];
+    const error: unknown = thrownBy(() => loadEnv(s07Schema("SupportForwarderEnv"), env));
+    expect(error).toBeInstanceOf(ValidationError);
+    const message: string = (error as ValidationError).message;
+    expect(message).toContain(name);
+    for (const value of Object.values(env)) if (value !== undefined) expect(message).not.toContain(value);
+  });
+
+  it.each(Object.keys(OWN))("throws a ValidationError naming %s when it is empty", (name: string) => {
+    const error: unknown = thrownBy(() => loadEnv(s07Schema("SupportForwarderEnv"), { ...OWN, [name]: "" }));
+    expect(error).toBeInstanceOf(ValidationError);
+    expect((error as ValidationError).message).toContain(name);
+  });
+});

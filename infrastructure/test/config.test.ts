@@ -8,11 +8,14 @@ import path from "node:path";
 import {
   ACCOUNT_ID,
   BUDGET_ALERT_EMAIL,
+  FORWARDING_ADDRESS,
   HOSTED_ZONE,
   REGION,
   stages,
   type StageConfig,
   type StageName,
+  SUPPORT_ADDRESS,
+  SUPPORT_FORWARD_TO,
 } from "../lib/config";
 
 interface ExpectedStage {
@@ -659,5 +662,23 @@ describe("S13 R3.6 BUDGET_ALERT_EMAIL", () => {
   // Where it goes (bin/app.ts → buildApp → TennisAccount's budget) is checked in app.test.ts.
   it("is winseyjro@googlemail.com", () => {
     expect(BUDGET_ALERT_EMAIL).toBe("winseyjro@googlemail.com");
+  });
+});
+
+// S16 R8.1: the support inbox's addresses live in config.ts, on the hosted zone's apex, and mail is forwarded to the
+// same personal address the budget uses (S16 Q2).
+describe("S16 R8.1 support inbox addresses", () => {
+  it("SUPPORT_ADDRESS is help@courtping.net, on HOSTED_ZONE", () => {
+    expect(SUPPORT_ADDRESS).toBe("help@courtping.net");
+    expect(isAddressInDomain(SUPPORT_ADDRESS, HOSTED_ZONE.zoneName)).toBe(true);
+  });
+
+  it("FORWARDING_ADDRESS is forwarding@courtping.net, on HOSTED_ZONE", () => {
+    expect(FORWARDING_ADDRESS).toBe("forwarding@courtping.net");
+    expect(isAddressInDomain(FORWARDING_ADDRESS, HOSTED_ZONE.zoneName)).toBe(true);
+  });
+
+  it("SUPPORT_FORWARD_TO equals BUDGET_ALERT_EMAIL", () => {
+    expect(SUPPORT_FORWARD_TO).toBe(BUDGET_ALERT_EMAIL);
   });
 });

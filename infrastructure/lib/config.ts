@@ -54,6 +54,14 @@ export const REGION = "eu-west-2";
 export const HOSTED_ZONE = { hostedZoneId: "Z06216701Z8B7HOAH2L28", zoneName: "courtping.net" } as const;
 // TennisAccount's budget emails the owner (S13 Q7, R3.6). Account-wide, so it sits outside the stage list.
 export const BUDGET_ALERT_EMAIL = "winseyjro@googlemail.com";
+// The support inbox (S16) is account-wide for the same reason: SES allows one active receipt rule set per region per
+// account, and the apex isn't a stage's domain. Committed here so lib/ never hard-codes an address (R8.1).
+// FORWARDING_ADDRESS is the From of every forwarded copy, apart from SUPPORT_ADDRESS, so a copy can't be mistaken for
+// mail sent as help@ (S16 D3). SUPPORT_FORWARD_TO reuses the budget address: it's already committed, so it exposes
+// nothing new (S16 Q2).
+export const SUPPORT_ADDRESS = `help@${HOSTED_ZONE.zoneName}`;
+export const FORWARDING_ADDRESS = `forwarding@${HOSTED_ZONE.zoneName}`;
+export const SUPPORT_FORWARD_TO = BUDGET_ALERT_EMAIL;
 
 // Each stage's siteOrigins holds its own site origin, which turns CORS on in prod (S09 D14); dev also allows Vite's
 // default dev server (S07 D21). Only prod's apex gets the www redirect: a www.dev. name is pointless (S09 Q1). The

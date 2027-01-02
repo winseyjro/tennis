@@ -1,3 +1,4 @@
+import { S3Client } from "@aws-sdk/client-s3";
 import { SESv2Client } from "@aws-sdk/client-sesv2";
 import { SQSClient } from "@aws-sdk/client-sqs";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
@@ -10,6 +11,7 @@ import { createDocumentClient } from "../adapters/dynamodb/documentClient";
 let sharedDocumentClient: DynamoDBDocumentClient | undefined;
 let sharedSqsClient: SQSClient | undefined;
 let sharedSesClient: SESv2Client | undefined;
+let sharedS3Client: S3Client | undefined;
 
 export function documentClient(): DynamoDBDocumentClient {
   sharedDocumentClient ??= createDocumentClient();
@@ -24,4 +26,9 @@ export function sqsClient(): SQSClient {
 export function sesClient(): SESv2Client {
   sharedSesClient ??= new SESv2Client({});
   return sharedSesClient;
+}
+
+export function s3Client(): S3Client {
+  sharedS3Client ??= new S3Client({});
+  return sharedS3Client;
 }

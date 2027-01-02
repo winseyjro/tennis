@@ -20,7 +20,7 @@ import type { CloudAssembly } from "aws-cdk-lib/cx-api";
 import { AwsSolutionsChecks } from "cdk-nag";
 import { buildApp, type BuiltApp } from "../lib/app";
 import { RequireRetention } from "../lib/aspects/RequireRetention";
-import { BUDGET_ALERT_EMAIL, stages, type StageConfig, type StageName } from "../lib/config";
+import { BUDGET_ALERT_EMAIL, FORWARDING_ADDRESS, SUPPORT_ADDRESS, SUPPORT_FORWARD_TO, stages, type StageConfig, type StageName } from "../lib/config";
 import { DataTables } from "../lib/constructs/DataTables";
 import { AppStack } from "../lib/stacks/AppStack";
 import { type Acknowledgement, acknowledgements, newCliLikeApp, synthViolations } from "./helpers/cdkApp";
@@ -591,7 +591,12 @@ describe("buildApp(config.ts stages): CourtAvailability in StatefulStack", () =>
 
   beforeAll(() => {
     const app: App = newCliLikeApp();
-    built = buildApp(app, stages, { budgetAlertEmail: BUDGET_ALERT_EMAIL });
+    built = buildApp(app, stages, {
+      budgetAlertEmail: BUDGET_ALERT_EMAIL,
+      supportAddress: SUPPORT_ADDRESS,
+      forwardingAddress: FORWARDING_ADDRESS,
+      supportForwardTo: SUPPORT_FORWARD_TO,
+    });
     assembly = app.synth();
   });
 
@@ -682,7 +687,12 @@ describe("buildApp(config.ts stages): CourtAvailability in StatefulStack", () =>
     // type. A scratch app keeps the app under test unchanged.
     const scratch: App = newCliLikeApp();
     const prod = stages.find((s: StageConfig) => s.stage === "prod") as StageConfig;
-    const { stateful, edge } = buildApp(scratch, stages, { budgetAlertEmail: BUDGET_ALERT_EMAIL }).stages.prod;
+    const { stateful, edge } = buildApp(scratch, stages, {
+      budgetAlertEmail: BUDGET_ALERT_EMAIL,
+      supportAddress: SUPPORT_ADDRESS,
+      forwardingAddress: FORWARDING_ADDRESS,
+      supportForwardTo: SUPPORT_FORWARD_TO,
+    }).stages.prod;
     const appStack = new AppStack(scratch, "AppProbe", {
       env: prod.env,
       config: prod,

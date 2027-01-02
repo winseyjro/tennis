@@ -14,3 +14,12 @@ describe("backend layer folders (SOFTWARE_ARCHITECTURE.md §8)", () => {
     expect(existsSync(dir) && statSync(dir).isDirectory()).toBe(true);
   });
 });
+
+// S16 R6.5: the layer rules match folders by path, so the new entry and adapter folders must exist where they expect.
+const SUBFOLDERS: readonly string[] = ["entrypoints/mail", "adapters/s3", "adapters/ses"];
+describe("S16 R6.5 backend layer sub-folders", () => {
+  it.each(SUBFOLDERS)("has src/%s", (folder: string) => {
+    const dir = path.join(SRC, folder);
+    expect(existsSync(dir) && statSync(dir).isDirectory()).toBe(true);
+  });
+});

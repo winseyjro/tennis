@@ -9,7 +9,7 @@
 import type { Stack } from "aws-cdk-lib";
 import { Template } from "aws-cdk-lib/assertions";
 import { buildApp } from "../lib/app";
-import { BUDGET_ALERT_EMAIL, stages } from "../lib/config";
+import { BUDGET_ALERT_EMAIL, FORWARDING_ADDRESS, SUPPORT_ADDRESS, SUPPORT_FORWARD_TO, stages } from "../lib/config";
 import { newCliLikeApp } from "./helpers/cdkApp";
 
 const ANALYTICS_PLACEHOLDER = "<aws-cdk-lib analytics string, masked>";
@@ -55,7 +55,12 @@ function maskVolatile(template: Record<string, unknown>): Record<string, unknown
 describe("R8.4 stack template snapshots", () => {
   test.each(STACKS)("%s", (stackId, pick) => {
     // A fresh app per stack: Template.fromStack synthesises the whole app.
-    const stack = pick(buildApp(newCliLikeApp(), stages, { budgetAlertEmail: BUDGET_ALERT_EMAIL }));
+    const stack = pick(buildApp(newCliLikeApp(), stages, {
+      budgetAlertEmail: BUDGET_ALERT_EMAIL,
+      supportAddress: SUPPORT_ADDRESS,
+      forwardingAddress: FORWARDING_ADDRESS,
+      supportForwardTo: SUPPORT_FORWARD_TO,
+    }));
     expect(stack.stackName).toBe(stackId);
     const template = Template.fromStack(stack).toJSON() as Record<string, unknown>;
     expect(maskVolatile(template)).toMatchSnapshot();

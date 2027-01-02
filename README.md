@@ -96,6 +96,7 @@ tennis_app/
 │   │                        #   queues), SES (SesEmailSender, PacedEmailSender), clock
 │   │                        # entrypoints/engine: orchestrator, worker, stream-handler, subscription-sync,
 │   │                        #   notifier
+│   │                        # entrypoints/mail: forward-support-email (S16)
 │   │                        # entrypoints/api: get-preferences, put-preferences, list-notifications,
 │   │                        #   their three create*Handler factories, mappers.ts
 │   │                        # entrypoints/shared: auth, httpErrors, observability
@@ -134,7 +135,8 @@ tennis_app/
 │       │   ├── EmailSending.ts        # SES configuration set, bounces and complaints to the ops topic, the send grant (AppStack)
 │       │   ├── NotificationEngine.ts  # schedule, orchestrator, queues, worker, stream handler, subscription sync,
 │       │   │                          #   user-notification queue, notifier (AppStack)
-│       │   └── CostGuardrails.ts      # $6 monthly budget with three email alerts (AccountStack, S13)
+│       │   ├── CostGuardrails.ts      # $6 monthly budget with three email alerts (AccountStack, S13)
+│       │   └── SupportInbox.ts       # help@ receive-only inbox: apex SES identity, MX, S3, receipt rule, forwarder (AccountStack, S16)
 │       └── aspects/RequireRetention.ts   # fails synth on unretained logs or prod tables
 ├── legacy/
 │   ├── infrastructure/      # live CDK app (TennisNotifierStack)

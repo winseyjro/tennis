@@ -58,6 +58,13 @@ export const NotifierEnv = z.object({
 });
 export type NotifierEnv = z.infer<typeof NotifierEnv>;
 
+// The support-inbox Forwarder (S16 R6.2). Addresses aren't format-checked here: the CDK stack sets them from config.ts.
+export const SupportForwarderEnv = z.object({
+  INBOUND_BUCKET: z.string().min(1),
+  FORWARD_TO: z.string().min(1),
+  FORWARDING_ADDRESS: z.string().min(1),
+});
+export type SupportForwarderEnv = z.infer<typeof SupportForwarderEnv>;
 /**
  * Parses `env` (process.env by default) with `schema`, once at cold start. Throws a ValidationError naming each bad
  * variable. The message holds only variable names and Zod's issue text, never a value, because it reaches the

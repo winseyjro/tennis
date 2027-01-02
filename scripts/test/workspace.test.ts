@@ -51,6 +51,8 @@ const BACKEND_RUNTIME_DEPENDENCIES: readonly string[] = [
   "@aws-sdk/client-sqs",
   // S06 R15.12: the notifier's email sender.
   "@aws-sdk/client-sesv2",
+  // S16 R4.3: the support inbox's Forwarder reads the raw message from S3.
+  "@aws-sdk/client-s3",
   "@aws-lambda-powertools/logger",
   "@aws-lambda-powertools/batch",
   "zod",

@@ -1,0 +1,46 @@
+{
+  "Records": [
+    {
+      "eventSource": "aws:ses",
+      "eventVersion": "1.0",
+      "ses": {
+        "receipt": {
+          "timestamp": "2027-01-02T10:15:30.123Z",
+          "processingTimeMillis": 574,
+          "recipients": ["help@example.com"],
+          "spamVerdict": { "status": "PASS" },
+          "virusVerdict": { "status": "PASS" },
+          "spfVerdict": { "status": "PASS" },
+          "dkimVerdict": { "status": "PASS" },
+          "dmarcVerdict": { "status": "PASS" },
+          "action": {
+            "type": "Lambda",
+            "functionArn": "arn:aws:lambda:eu-west-2:123456789012:function:TennisAccount-ForwardSupportEmail",
+            "invocationType": "Event"
+          }
+        },
+        "mail": {
+          "timestamp": "2027-01-02T10:15:29.000Z",
+          "source": "sender@example.org",
+          "messageId": "o3vrnil0e2ic28trm7dfhrc2v0clambda4nbp0g1",
+          "destination": ["help@example.com"],
+          "headersTruncated": false,
+          "headers": [
+            { "name": "Return-Path", "value": "<sender@example.org>" },
+            { "name": "From", "value": "Sam Sender <sender@example.org>" },
+            { "name": "To", "value": "help@example.com" },
+            { "name": "Subject", "value": "Question about alerts" }
+          ],
+          "commonHeaders": {
+            "returnPath": "sender@example.org",
+            "from": ["Sam Sender <sender@example.org>"],
+            "date": "Sat, 02 Jan 2027 10:15:28 +0000",
+            "to": ["help@example.com"],
+            "messageId": "<CAExample123@mail.example.org>",
+            "subject": "Question about alerts"
+          }
+        }
+      }
+    }
+  ]
+}

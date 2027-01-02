@@ -26,6 +26,8 @@
 > S14 (`14-welcome-email`) made `SubscriptionSync` a producer on `UserNotificationQueue` (one environment variable and
 > one `sqs:SendMessage` grant), added the Notifier's welcome path, cut the send interval to 150 ms (§6.4, §7), and
 > deployed `TennisDev-App` (§10).
+> S16 (`16-support-inbox`) gave `courtping.net` an SES identity, an MX record and a receive-only support inbox in
+> `AccountStack` (§6.9, §7), and deployed `TennisAccount` (§10).
 > Each section marks what is built; everything else is still the proposed plan.
 > **Last updated:** December 2026
 > Goes with [`component-architecture.drawio`](./component-architecture.drawio) (what runs where),
@@ -45,7 +47,7 @@ when the code is written.
 | Area | Decision |
 |---|---|
 | CDK version | `aws-cdk-lib ^2.279`. The CLI `aws-cdk` is pinned exactly (2.1152.x); it's now versioned separately from the library. The current 2.172 is missing props this plan needs. |
-| Stacks | `StatefulStack` (Cognito, DynamoDB, the SES identity and its DNS records), `EdgeStack` (the site's certificate and web ACL, in us-east-1, S09) and `AppStack` (everything else) per stage, plus an `AccountStack` deployed once (budget) |
+| Stacks | `StatefulStack` (Cognito, DynamoDB, the SES identity and its DNS records), `EdgeStack` (the site's certificate and web ACL, in us-east-1, S09) and `AppStack` (everything else) per stage, plus an `AccountStack` deployed once (budget, and since S16 the support inbox) |
 | Cross-stack references | Typed stack props, one direction only (Stateful → App and Edge → App), weak references by default (`@aws-cdk/core:defaultCrossStackReferences: "weak"`). Edge → App crosses regions through `Fn::GetStackOutput` with `Region: us-east-1`, with no `crossRegionReferences` (S09). |
 | Physical names | None hard-coded. Generated names reach Lambdas through environment variables. |
 | Stateful protection | Termination protection on `StatefulStack`. `deletionProtection: true` and `RETAIN` on every table and the user pool. Tests lock their logical IDs. |
@@ -203,6 +205,9 @@ export interface StageConfig {
 }
 export const HOSTED_ZONE = { hostedZoneId: "Z06216701Z8B7HOAH2L28", zoneName: "courtping.net" } as const;
 export const BUDGET_ALERT_EMAIL = "winseyjro@googlemail.com"; // TennisAccount's budget notifications (S13)
+export const SUPPORT_ADDRESS = `help@${HOSTED_ZONE.zoneName}`;       // the one address the inbox receives for (S16)
+export const FORWARDING_ADDRESS = `forwarding@${HOSTED_ZONE.zoneName}`; // From of every forwarded copy (S16)
+export const SUPPORT_FORWARD_TO = BUDGET_ALERT_EMAIL;                // where forwarded copies go (S16)
 ```
 
 The built `StageConfig` holds `stage`, `env`, `alarms` and `retainData`, plus `siteOrigins` and `adminPasswordAuth`
@@ -277,6 +282,7 @@ The S06 fields (S06 design D5, D6, D40, D41):
   | `www.courtping.net` | 301 redirect to `https://courtping.net` (A and AAAA aliases to prod's distribution) | S09 (§6.6), in `TennisProd-App`; created by the first prod deploy (S11) |
   | `dev.courtping.net` | dev website (A and AAAA aliases to dev's distribution) | S09 (§6.6), in `TennisDev-App`; deployed (§10) |
   | `mail.courtping.net` | prod SES identity, MAIL FROM `bounce.mail.courtping.net` | S06, in `TennisProd-Stateful`; created by the first prod deploy (S11) |
+  | `courtping.net` (MX), `_dmarc.courtping.net` (TXT), three DKIM CNAMEs, `bounce.courtping.net` (MX and SPF TXT) | the support inbox's receiving and sending records; no TXT on the apex itself (S16 D5) | S16 (§6.9), in `TennisAccount`; deployed (§10) |
   | `mail.dev.courtping.net` | dev SES identity, MAIL FROM `bounce.mail.dev.courtping.net` | S06, in `TennisDev-Stateful`; deployed and verified (§10) |
 
 - **`opsEmail`** may be `null`, and a `null` stage gets the ops topic with no subscription, so no placeholder address
@@ -366,7 +372,7 @@ infrastructure/
 │   │   ├── StatefulStack.ts           # DataTables, UserAuth, SendingDomain
 │   │   ├── EdgeStack.ts               # SiteEdge, in us-east-1 (CLOUDFRONT_REGION); built in S09
 │   │   ├── AppStack.ts                # NotificationEngine, PreferencesApi, EmailSending, WebHosting, Monitoring
-│   │   └── AccountStack.ts            # CostGuardrails
+│   │   └── AccountStack.ts            # CostGuardrails, SupportInbox
 │   ├── constructs/
 │   │   ├── TennisFunction.ts          # shared Lambda defaults (§5)
 │   │   ├── DataTables.ts              # four TableV2s (§6.1); S02 built CourtAvailability, S04 the other three
@@ -379,7 +385,8 @@ infrastructure/
 │   │   ├── WebHosting.ts              # bucket, OAC, distribution, routing function, records, deployments, Free plan (§6.6); built in S09
 │   │   ├── webContent.ts              # pure functions: routing function source, CSP, rendered HTML, robots.txt, config.json (§6.6); S09, extended in S10
 │   │   ├── Monitoring.ts              # ops topic (S06) + the failure-queue alarm (S08) (§6.7)
-│   │   └── CostGuardrails.ts          # CfnBudget (§6.8)
+│   │   ├── CostGuardrails.ts          # CfnBudget (§6.8)
+│   │   └── SupportInbox.ts            # apex SES identity, MX and DMARC, inbound bucket, receipt rule, Forwarder (§6.9); built in S16
 │   └── aspects/
 │       └── RequireRetention.ts        # synth fails on a log group without retention or a table without RETAIN in prod
 └── test/                              # one test file per construct (§9)
@@ -1526,6 +1533,49 @@ eu-west-2) holds one construct, `CostGuardrails`, and one resource:
   **Expect the same alarms every December, when the domain renews**; they clear in January. A December alarm whose
   Cost Explorer breakdown is the registrar and its tax isn't a running-cost problem (§11).
 
+### 6.9 SupportInbox (AccountStack)
+Built in S16. `help@courtping.net` is shown in the app (S10 D31) and now receives mail. It's receive only: you reply from
+your personal mailbox, so the sender sees that address (S16 Q9). Everything is in `TennisAccount` (eu-west-2) because
+SES allows one active receipt rule set per region per account, and dev and prod share the account (S16 D1).
+```mermaid
+flowchart LR
+    S[Sender] -->|MX courtping.net| SES[SES inbound eu-west-2]
+    SES -->|store raw| B[(S3 inbound/)]
+    SES -->|invoke, Event| F[Forwarder]
+    F -->|GetObject| B
+    F -->|SendRawEmail from forwarding@| G[Owner's mailbox]
+```
+| Part | Settings |
+|---|---|
+| SES identity `courtping.net` | Easy DKIM RSA 2048 (three CNAMEs in the hosted zone), MAIL FROM `bounce.courtping.net` (its own MX and SPF TXT). Separate from both stage identities, so `mail.` and `mail.dev.` keep their own reputation (D2). `RETAIN`. |
+| DNS records | Apex `MX` `10 inbound-smtp.eu-west-2.amazonaws.com` (one value). `_dmarc.courtping.net` TXT `v=DMARC1; p=none`. No TXT on the apex itself, so S11's SPF and Search Console can share it (D5). All `RETAIN`. |
+| Receipt rule set `courtping-support` | L1 `CfnReceiptRuleSet`. One rule, recipients exactly `help@courtping.net`, `ScanEnabled` true, `TlsPolicy` `Require`. Actions in order: S3 (bucket, prefix `inbound/`), then Lambda (the Forwarder, `Event`). Mail to any other address on the domain matches no rule, so SES blocks it and nobody receives it (R2.6). |
+| Activation | An `AwsCustomResource` calls `SetActiveReceiptRuleSet` with the set's name on create and update, and with no name on delete, so a stack delete deactivates it first. Its provider singleton runs on `nodejs26.x`, with its own role and a retained one-month log group. |
+| Inbound bucket | Private, SSE-S3 (no KMS key, D4), SSL enforced, 30-day expiry, `RETAIN`. One hand-written SES statement: `s3:PutObject` on `inbound/*` for `ses.amazonaws.com`, with `aws:SourceAccount` and `aws:SourceArn` (this rule set's rules) (D8). |
+| Forwarder | `TennisFunction`, `entrypoints/mail/forward-support-email.ts`, 512 MB, 30 s. Environment `INBOUND_BUCKET`, `FORWARD_TO`, `FORWARDING_ADDRESS`. Invocable only by `ses.amazonaws.com` from this account. |
+**Forwarding rules** (`ForwardSupportEmail` and `rewriteForForwarding`). A virus `FAIL` drops the message. A message
+that already has `X-CourtPing-Forwarded: 1` is dropped (loop guard). Otherwise the Forwarder sends the stored bytes
+with a rewritten header block: `From: "<name> via CourtPing" <forwarding@courtping.net>`, `Reply-To` the original
+`Reply-To` or else the original `From`, `Return-Path`, `Sender`, `DKIM-Signature` and `Message-ID` removed, the marker
+added, and the body untouched. A spam `FAIL` prefixes the subject with `[Suspected spam] `. It logs only `messageId`,
+the two verdicts and the outcome (`forwarded`, `dropped-virus` or `dropped-loop`), never an address or subject (D7).
+A failed S3 read or send throws, and Lambda retries the `Event` invocation twice; the raw message stays in S3 for
+30 days.
+- **Why L1 rules.** The CDK `S3` receipt action adds its own `s3:PutObject` statement conditioned on `aws:SourceAccount`
+  only. That is weaker than the `aws:SourceArn` one, so the rule's actions are written by hand (S16 R3.3).
+- **Why `ses:SendRawEmail`.** SESv2 `SendEmail` with `Content.Raw` is authorised as `ses:SendRawEmail`, not
+  `ses:SendEmail`. The first deploy granted `ses:SendEmail` and the first real message failed `AccessDenied`; fixed and
+  redeployed on 2027-01-01. `ses:FromAddress` applies to both actions, so the condition holds.
+- **Retention and privacy.** Raw support mail holds senders' personal data and is kept 30 days (Q4). The privacy notice
+  (S18) must say so.
+- **Deployed and evidenced by the user on 2027-01-01** (§10; S16 task 11). The identity's verification, DKIM
+  (`RSA_2048`) and MAIL FROM status were `SUCCESS`, and the active rule set matched the table. A forwarded message
+  arrived with correct From, Reply-To, To and authentication results; mail to `nobody@courtping.net` arrived nowhere.
+  `cdk diff` output wasn't pasted, so the diff check rests on the deployed resources matching. The test sender was an
+  SES identity with a `Reply-To` set, so the path that adds `Reply-To` from `From` is covered by unit tests only.
+- **Known follow-up.** `TennisFunction` bundles with `minify` and no `keepNames`, so `errorType` in error logs is a
+  mangled name (for example `zx`); the message text is intact.
+- **Not built:** replying as `help@` (Gmail "Send mail as" through SES SMTP), alarms on forwarding failures (S08).
 ---
 
 ## 7. IAM: least privilege per function
@@ -1547,6 +1597,8 @@ from `SqsDlq`.
 | put-preferences | UserPreferences: `UpdateItem` | none |
 | list-notifications | NotificationHistory: `Query` | none |
 | list-courts (S10) | none | none |
+| support forwarder (S16, `TennisAccount`) | none | `s3:GetObject` on `<inbound bucket>/inbound/*`; `ses:SendRawEmail` on the apex identity (`identity/courtping.net`) with `StringEquals` `ses:FromAddress` = `forwarding@courtping.net`. Nothing broader. |
+| SES receipt-rule activation (S16, custom resource) | none | `ses:SetActiveReceiptRuleSet` on `*` (the action has no resource-level permission), on the provider's own role with `AWSLambdaBasicExecutionRole` |
 
 Every function also gets CloudWatch Logs write access and the X-Ray write actions. The log access comes from the AWS
 managed policy `AWSLambdaBasicExecutionRole` on each function role (acknowledged as `AwsSolutions-IAM4`, §8). That
@@ -1843,7 +1895,7 @@ The npm scripts run from the repo root, and the `npx cdk` commands from `infrast
 | Deploy (dev) | `aws-vault exec tennis -- npx cdk deploy TennisDev-Stateful TennisDev-Edge TennisDev-App` | First run in S01 with the empty stacks: both reached `CREATE_COMPLETE`. S02 deployed the table and the engine, S04 the three new tables, S05 the polling changes, S07 the user pool, the API and subscription-sync, and S06 the email path: both stacks reached `UPDATE_COMPLETE` each time (below). S09 added `TennisDev-Edge` (`CREATE_COMPLETE`) and the site. S13 changed the pool's email and the notifier (below). The CLI deploys the three in this order. |
 | Free plan check | `aws-vault exec tennis -- aws pricing-plan-manager get-subscription --arn <subscription ARN> --region us-east-1 --query 'subscription.[planFamily,planTier,status,resourceArns]'` | After every deploy that creates or replaces `WebHosting/FreePlan`: expect `CloudFront`, `FREE`, `ACTIVE` and exactly the distribution's and web ACL's ARNs. `SYNC_IN_PROGRESS`: wait 5 minutes and repeat. Not `ACTIVE` 10 minutes after the deploy: find out why before leaving the stacks deployed, because the web ACL bills meanwhile (§11). The ARN is `WebHostingFreePlanBD73FED5`'s physical ID in `describe-stack-resources`. |
 | Deploy | `aws-vault exec tennis -- npx cdk deploy TennisProd-Stateful TennisProd-Edge TennisProd-App` | Run by the user only (S11) |
-| Deploy (account) | `aws-vault exec tennis -- npx cdk diff TennisAccount`, then `aws-vault exec tennis -- npx cdk deploy TennisAccount` | Run by the user only. First deployed in S13 with the budget (§6.8). |
+| Deploy (account) | `aws-vault exec tennis -- npx cdk diff TennisAccount`, then `aws-vault exec tennis -- npx cdk deploy TennisAccount` | Run by the user only. First deployed in S13 with the budget (§6.8); redeployed in S16 for the support inbox (§6.9). |
 | App teardown | `aws-vault exec tennis -- aws s3 rm s3://<bucket> --recursive --region eu-west-2`, then `aws-vault exec tennis -- npx cdk destroy TennisDev-App` | The web bucket has no `autoDeleteObjects` (S09 D10), so the destroy fails while it holds files; empty it first. `<bucket>` is `WebHostingBucket99388AAB`'s physical ID. The destroy deletes `FreePlan` first (a Free plan cancels at once), then the distribution. Destroy an App stack before its Edge stack: ACM and WAF refuse to delete a certificate or web ACL that a distribution still uses. |
 | Dev loop | `aws-vault exec tennis -- npx cdk watch TennisDev-App` or `deploy --hotswap-fallback` | **Dev stage only.** Hotswap creates drift on purpose, and `cdk deploy --revert-drift` fixes it. Never use hotswap or `--express` against prod. |
 | Drift check | `aws-vault exec tennis -- npx cdk drift TennisProd-Stateful --fail` | After any console change |
@@ -2377,6 +2429,7 @@ prices weren't checked separately.
 | S3 | ~$0 | A few MB of SPA assets. Invalidations: two paths per deploy, inside the plan (and the first 1,000 paths a month are free). |
 | CloudWatch | ~$0 | One alarm counting 5 alarm metrics (10 free). Logs within 5 GB. X-Ray within 100,000 traces. |
 | Budgets | $0 | One budget, no actions (S13, §6.8) |
+| Support inbox (S16) | ~$0 | SES receiving $0.10 per 1,000 messages plus $0.09 per 1,000 incoming 256 KB chunks, sending $0.10 per 1,000, a few MB of S3 for 30 days, Forwarder inside the Lambda free tier, no KMS key (§6.9) |
 | **Total** | **≈ $1.50 a month** | Up to about $2.75 at the top of every range, under the $6 (about £5) budget. Since S06 the hosted zone is a running cost, not a deferred one. S09's hosting adds about $0 while each stage's Free plan is `ACTIVE`. Measured in December 2026: about $0.75 of running cost month to date (Route 53 $0.50, DynamoDB $0.13, S3 $0.10, SES $0.01; S13 task 11). |
 
 **The domain registration isn't in the monthly total.** `courtping.net` costs $17 a year through Route 53 Domains,

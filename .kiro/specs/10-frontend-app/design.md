@@ -1128,6 +1128,7 @@ receiving"; AWS Messaging blog, "Forward incoming email to an external destinati
 tier. For a help inbox that's **about $0 a month**. WorkMail, at about $4 a user a month, was rejected because it
 would use most of the £5 budget on its own.
 
+**Closed by S16** (2027-01-01): the inbox is built and deployed as receive only; replying as `help@` was left out (S16 Q9).
 **Until then:** the SPA shows `help@courtping.net`, and mail sent to it bounces, because no MX record exists. That's
 acceptable in dev; S11 shouldn't launch until the inbox works.
 
@@ -1137,6 +1138,7 @@ Deferred at your request ("not for the moment, but note it"). Recorded so it isn
 - **Why it's needed:** UK GDPR's personal-use exemption covers only purely personal or household activity. CourtPing
   stores the email addresses of people who sign up, so it needs privacy information at the point of sign-up, hobby or
   not. It has almost no effect on ranking.
+- **Raw support mail (S16 Q4):** messages sent to `help@courtping.net` are stored unchanged in a private S3 bucket and deleted after 30 days, and a copy is forwarded to the owner's personal mailbox. The notice should say so.
 - **What it would say:** who runs CourtPing and how to contact them (`help@courtping.net`); what's stored (email,
   optional first name, alert choices, alert history) and why; how long (NotificationHistory items expire by TTL;
   preferences and the Cognito account stay until deleted); that nothing is shared or sold; and how to ask for
