@@ -71,6 +71,36 @@ describe("S15 R1.1–R1.3, R3.1–R3.5 the footer shows the Coffee_Line", () => 
   });
 });
 
+const PRIVACY_LINK_NAME: string = "Privacy notice";
+const PRIVACY_PAGES: readonly { readonly path: string; readonly title: RegExp }[] = [
+  ...COFFEE_PAGES,
+  { path: "/privacy", title: /^Privacy notice · CourtPing$/ },
+];
+
+describe("S18 R3.3, R3.4, R3.6 the footer shows the Privacy_Link", () => {
+  it.each(PRIVACY_PAGES)("on $path, between the support link and the Coffee_Line", async ({ path, title }) => {
+    renderAuthApp(path, { auth: new FakeAuthService() });
+    await waitFor(() => expect(document.title).toMatch(title));
+    await screen.findByRole("heading", { level: 1 });
+    const footer: HTMLElement = await screen.findByRole("contentinfo");
+    const links: HTMLElement[] = within(footer).getAllByRole("link", { name: PRIVACY_LINK_NAME });
+    expect(links).toHaveLength(1);
+    const link: HTMLElement = links[0] as HTMLElement;
+    expect(link).toHaveAttribute("href", "/privacy");
+    expect(link).not.toHaveAttribute("target");
+    // Its own paragraph, so the existing paragraphs keep their text (R3.4).
+    expect(link.closest("p")?.textContent).toBe(PRIVACY_LINK_NAME);
+    const support: HTMLElement = within(footer).getByRole("link", { name: SUPPORT_ADDRESS });
+    const coffee: HTMLElement = within(footer).getByRole("link", { name: COFFEE_LINK_NAME });
+    expect(support.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(link.compareDocumentPosition(coffee) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(footer).getByText(INDEPENDENCE_LINE)).toBeInTheDocument();
+    expect(support.closest("p")?.textContent).toBe(`Questions or problems? Email ${SUPPORT_ADDRESS}.`);
+    expect(coffee.closest("p")?.textContent).toBe(COFFEE_LINE);
+    await expectNoAxeViolations();
+  });
+});
+
 describe("R19.2 the footer shows the Support_Address", () => {
   it.each(PUBLIC_SCREENS)("on $path, as a mailto: link in the page footer", async ({ path, title }) => {
     renderAuthApp(path, { auth: new FakeAuthService() });

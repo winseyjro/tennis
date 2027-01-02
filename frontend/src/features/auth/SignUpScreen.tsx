@@ -84,6 +84,18 @@ export function SignUpScreen(): ReactElement {
           onChange={setFirstName}
         />
         <SubmitButton submitting={submitting}>Create account</SubmitButton>
+        {/* Why a new tab: the notice must be readable at the point of sign-up without losing the typed form (S18 D5). */}
+        <p className="text-ink-muted">
+          How we use your details:{" "}
+          <a
+            href="/privacy"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-6 items-center font-semibold text-grass underline"
+          >
+            Privacy notice<span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        </p>
       </AuthForm>
       <p className="text-ink-muted">
         Already have an account? <TextLink href="/sign-in">Sign in</TextLink>

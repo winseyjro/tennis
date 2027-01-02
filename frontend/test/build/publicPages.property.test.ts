@@ -101,7 +101,9 @@ describe("Property 10: every public page is complete", () => {
         expect([...description.trim()].length).toBeGreaterThanOrEqual(70);
         expect([...description.trim()].length).toBeLessThanOrEqual(155);
         expect(onlyAttribute(page, 'link[rel="canonical"]', "href")).toBe(`${PROD_ORIGIN}${entry.path}`);
-        expect(jsonLdProblems(page)).toEqual([]);
+        // The structured data describes the product (WebSite, SoftwareApplication), so it belongs to the landing page;
+        // the privacy notice (S18) carries none.
+        if (entry.path === "/") expect(jsonLdProblems(page)).toEqual([]);
         expect(unresolvedInternalLinks(page, entry.path, manifest)).toEqual([]);
       }),
       { numRuns: 100 },

@@ -1081,7 +1081,7 @@ The current code is `legacy/lambda/src/*`, deployed by `legacy/infrastructure/li
    **Answered (S04 D10, Q2): no.** PITR is off on NotificationHistory, CourtSubscription and CourtAvailability, and on
    for UserPreferences in every stage. On the dev deploy of 2026-12-27, `describe-continuous-backups` showed PITR
    enabled on UserPreferences and disabled on CourtSubscription and NotificationHistory.
-4. **Account deletion.** No flow yet. When it exists, deleting the UserPreferences item removes the subscription rows
+4. **Account deletion.** A manual runbook, `docs/development/ACCOUNT_DELETION.md` (S18); no in-app flow yet. When one exists, deleting the UserPreferences item removes the subscription rows
    through the stream (desired set = empty). History expires through TTL, or needs a delete job.
 5. **Half-hour slots.** `10:30` is matched to hour `10`. If a window is 10:00–11:00, should a 10:30 slot that runs
    until 11:30 count?

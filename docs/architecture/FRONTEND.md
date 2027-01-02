@@ -275,6 +275,7 @@ RootLayout                     React Aria ↔ router link-up, focus on <h1> afte
 | `/alerts` | `features/alerts/AlertsScreen.tsx` | The Court_Finder (§8.1), court cards, same-times or per-day times, presets, Court_Hours meter, Save bar, discard guard (R16). The Save bar's "Unsaved changes" text is a "Discard changes" button (S17): it appears only with unsaved changes, resets to the last saved preferences with no confirm, and moves focus to the `<h1>`. Setup is unchanged. |
 | `/history` | `features/history/HistoryScreen.tsx` | Notifications grouped by London day, booking links for slots still to come, bounce banner, "Load more" (R18). |
 | `/account` | `features/account/AccountScreen.tsx` | Token email, change password, sign out, sign out everywhere, the support address (R19). |
+| `/privacy` | `features/privacy/PrivacyPage.tsx` | Public, prerendered privacy notice; text from `content/privacy.ts`; lazy chunk (S18). |
 | `*` | `app/NotFound.tsx` | Client-side Not Found; on a page load the routing function's 404 answers first (§12). |
 
 **Fixed chrome (S17).** The banner (`AppShell`, `PublicLayout`) is `sticky top-0 z-40`. The tablet top bar and the laptop
@@ -434,7 +435,7 @@ Design "Search and discovery" (D33 to D42) has the reasoning; this section is wh
 a checked date for every fact and no prices. `test/content/landing.drift.test.ts` fails if its court list differs from
 the backend catalogue (`backend/src/domain/courts/courts.ts`), which is ten courts since S17: all Better (the three
 Islington courts and seven more). The five ClubSpark courts are commented out in the catalogue until ClubSpark allows
-CourtPing's requests, so the page doesn't list them. A privacy page and per-court pages are hand-offs.
+CourtPing's requests, so the page doesn't list them. `/privacy` is a second prerendered public page (S18, text in `src/content/privacy.ts`, lazy chunk). Per-court pages are a hand-off.
 
 **Prerendering (D35, R30.1).** `npm run build -w frontend` runs `vite build`, then `NODE_ENV=production tsx
 scripts/prerender.ts`, which reads Vite's `dist/index.html` as the template and:
@@ -572,8 +573,7 @@ as they are):
 **Hand-offs (R29.6, recorded in SPEC_IMPLEMENTATION_PLAN.md at close-out).** The support inbox; account deletion
 (needs a backend delete route first); "Manage alerts" and "Pause" links in the alert email (S06's wording; the app
 already supports `/alerts` and `/home?pause=1`; S13 added one footer link, "Change or pause these alerts", to
-`/alerts`, and no `/home?pause=1` link); two-step sign-in; passkeys; the privacy notice and the ICO fee check
-(design "Hand-off: privacy notice"); Google Search Console, with its TXT value in the same record as S11's apex SPF
+`/alerts`, and no `/home?pause=1` link); two-step sign-in; passkeys; Google Search Console, with its TXT value in the same record as S11's apex SPF
 record (D39); per-court pages and more venues (D41, design "Hand-off: court pages for search"). Root `SPEC.md` still
 lists a web UI as a non-goal and FR4 says there are no public endpoints; both are now contradicted by what's built
 (Q-R1), and S00's rewrite fixes them.

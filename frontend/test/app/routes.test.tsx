@@ -27,6 +27,7 @@ const LANDING_PROMISE: RegExp = /Get an email the moment a London court opens up
 type Session = "visitor" | "saved" | "firstRun";
 const R13_1_PATHS: readonly string[] = [
   "/",
+  "/privacy",
   "/home",
   "/sign-in",
   "/sign-up",

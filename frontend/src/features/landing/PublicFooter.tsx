@@ -1,6 +1,7 @@
 // The footer of every public page: the Landing_Page, the auth screens and Not Found (S10 R19.2, R20.9). It sits
 // outside <main>, so it is the page's contentinfo landmark rather than part of one screen.
 import type { ReactElement } from "react";
+import { Link } from "react-router";
 
 export const SUPPORT_ADDRESS: string = "help@courtping.net";
 
@@ -22,6 +23,12 @@ export function PublicFooter(): ReactElement {
             {SUPPORT_ADDRESS}
           </a>
           .
+        </p>
+        <p>
+          {/* A router Link: the notice is a page of this app and opens in the same tab (S18 R3.3). */}
+          <Link to="/privacy" className="font-semibold text-grass underline">
+            Privacy notice
+          </Link>
         </p>
         <p>
           Like CourtPing?{" "}

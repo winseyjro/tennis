@@ -260,6 +260,7 @@ Order the tasks test-first:
 
 | | |
 |---|---|
+| Order | S18 first (the privacy notice goes to prod with this deploy). |
 | Implements | INFRASTRUCTURE.md §10, cut-over from the current stack |
 | Scope | You run the prod deploy (gate 6): `TennisProd-Stateful`, `TennisProd-Edge`, `TennisProd-App`, and a check that prod's CloudFront Free plan subscription (created by `TennisProd-App`, S09 D6) is `ACTIVE`. Check end to end with a test user. Pause the old schedule, then destroy the old stack (you approve and run it). Delete `legacy/`. Delete the old users table by hand once it's no longer needed. |
 | Must not change | Written as "SHALL CONTINUE TO" criteria: users keep getting emails for matching slots throughout the cut-over. The schedule keeps running between 07:00 and 23:45 London time. |
@@ -353,7 +354,7 @@ Order the tasks test-first:
 ### S18 · `18-privacy-notice`
 | | |
 |---|---|
-| Status | **Draft** (2027-01-01), waiting on gate 1 (design Q1–Q5). |
+| Status | **Done** (2027-01-02): deployed to dev (`TennisDev-App`) and reviewed by the owner. Prod comes with S11. |
 | Order | Its own branch from `main`, after S16 is deployed (the notice names the `help@` inbox) and before S11. |
 | Implements | S10's hand-off "privacy notice". UK GDPR Articles 13 and 14: privacy information where people sign up. The ICO self-assessment says no fee is due. |
 | Scope | A public, prerendered `/privacy` page (lazy chunk, text in `content/privacy.ts`); a "Privacy notice" link in the public footer and under the sign-up form's submit button (new tab); a manual account-deletion runbook, tried once on a dev test user. |
@@ -361,7 +362,7 @@ Order the tasks test-first:
 | Key criteria | See `requirements.md` R1–R8. |
 | Verification | Content, component, prerender and manifest tests. Dev evidence: `/privacy` signed out, both links, and the deletion runbook run on a test user. |
 | Deploy | Dev (gate 5): `TennisDev-App` (web content, and the routing function if it embeds the manifest). Prod comes with S11. |
-| Scope changes | None yet. |
+| Scope changes | • The notice names no person.<br/>• After the dev review the owner removed "Who else holds it", the AWS service names, the lawful-basis wording, the ICO complaint line, the backups line and "Changes" (a hobby app). This is an accepted UK GDPR Art. 13 gap, to revisit.<br/>• The password line says only a hash is stored.<br/>• An IP address line was added.<br/>• `loadLazyMatches.ts` resolves the lazy route for prerender and hydration.<br/>• The owner waived the dev deletion trial (task 7.2) and the `npm run verify` checkpoint (task 8). |
 
 **Region (confirmed in S01).** The old stack, `TennisNotifierStack`, is deployed in eu-west-2 (London), account
 `711801599713`, with the aws-vault profile `tennis`. Everything new goes there too, with two exceptions that AWS
@@ -394,7 +395,7 @@ protection on. S09 bootstrapped us-east-1 on 2026-12-29 with the default qualifi
 | S15 | 8 | One link in two places; no backend or infrastructure change |
 | S16 | 12 | Done in 12; receive-only support inbox in `TennisAccount`: a forwarding Lambda, a receipt rule and DNS; one deploy, plus a redeploy for the `ses:SendRawEmail` fix |
 | S17 | 16 | A finder with postcode search (first), then seven Better courts; two dev deploys |
-| S18 | 11 | A static `/privacy` page, two links and a manual deletion runbook; one dev deploy |
+| S18 | 11 | Done in 11; a static `/privacy` page, two links and a manual deletion runbook; one dev deploy |
 
 Each task should be a diff you can review in a few minutes. If a task's diff is larger than about 300 changed lines
 (not counting generated files and fixtures), split it.
