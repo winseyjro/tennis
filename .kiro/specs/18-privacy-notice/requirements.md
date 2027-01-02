@@ -63,7 +63,7 @@ with the facts.
 5. THE Notice_Copy SHALL list the rights in design "Notice text", the one-month reply time and the ICO complaint
    route.
 6. THE Notice_Copy SHALL list "Your IP address, in our server logs, for one month." under what is kept.
-6. IF task 1 finds a Stored_Fact the design doesn't list, THEN the agent SHALL stop and ask before task 2.
+7. IF task 1 finds a Stored_Fact the design doesn't list, THEN the agent SHALL stop and ask before task 2.
 
 ### Requirement 3: The notice is found at sign-up
 
