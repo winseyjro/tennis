@@ -24,7 +24,7 @@ deploy, and prod in S11.
 
 | Q | Question | Recommended | If you disagree |
 |---|---|---|---|
-| Q1 | **Who does the notice name as running CourtPing?** UK GDPR says the notice must identify you. | Your name and `help@courtping.net`: "CourtPing is run by `<name>`, an individual." | Say what to write. A trading name alone isn't enough for a sole trader. |
+| Q1 | **Who does the notice name as running CourtPing?** UK GDPR says the notice must identify you. | **Decided (gate 1): no personal name.** The notice says "CourtPing" and gives `help@courtping.net` only. | Name yourself later. UK GDPR Art. 13(1)(a) asks a notice to identify the controller, and a trading name alone may not do that for a sole trader. Accepted risk, to revisit. |
 | Q2 | The sign-up link opens in a new tab so the form keeps what's typed. | Yes | Same tab; the form state is lost on Back. |
 | Q3 | Add a "Privacy notice" link to the signed-in Account_Page too? | No: the footer and sign-up cover it, and S10's Account_Page stays as is. | Yes: one more line and test on `/account`. |
 | Q4 | Deletion commitment wording. | "within one month", which is the UK GDPR limit. | A shorter promise you can keep. |
@@ -41,9 +41,9 @@ result. Rows marked *check* are from the docs and not yet seen in code.
 | UserPreferences holds `email`, `name`, `courts`, `dayTimeWindows`, `active`, `createdAt`, `updatedAt`; kept until deleted; PITR on. | DATA_MODEL.md §3.1 | docs |
 | CourtSubscription rows hold `userId` keyed by court, day and hour; rebuilt from preferences and cleared by the stream on a delete. | DATA_MODEL.md §3.2 | docs |
 | NotificationHistory holds `userId`, `sentAt`, slot IDs, count, delivery status and SES message ID, with a TTL of 90 days. | DATA_MODEL.md §3.4; the docs note code and docs differ elsewhere | check the value in `backend/src/` |
-| Lambda logs and the API access log keep for 1 month. They may hold a `userId` and an IP address, and possibly an email. | INFRASTRUCTURE.md §3, §6.3 | check what is logged |
+| Lambda logs and the API access log keep for 1 month. The API access log holds the `sub` and the visitor's IP address; no log holds an email. | INFRASTRUCTURE.md §3, §6.3; `PreferencesApi.ts` `ACCESS_LOG_FIELDS` | checked in task 1 |
 | SES sends alerts and account emails; bounces and complaints go to the ops topic. | INFRASTRUCTURE.md §6.5 | docs |
-| Emails to `help@courtping.net` are kept as raw messages in a private S3 bucket for 30 days and forwarded to the owner's Gmail. | S16 requirements | S16 not yet deployed |
+| Emails to `help@courtping.net` are kept as raw messages in a private S3 bucket for 30 days and forwarded to the owner's Gmail. | S16 requirements | S16 deployed and evidenced; the bucket keeps messages 30 days (`SupportInbox.ts`) |
 | The browser keeps Cognito tokens in its own storage to stay signed in; no analytics, advertising or cookie banner. | FRONTEND.md D16 | check the storage the auth library uses |
 | Everything is in `eu-west-2` (London), except CloudFront and its certificate, which are global. | README.md, INFRASTRUCTURE.md | docs |
 | No marketing email: every email is an alert, a welcome, or an account code. | S13, S14 | docs |
@@ -132,14 +132,14 @@ stays in the same tab.
 
 ## Notice text
 
-Exact text for `PRIVACY`. Square brackets are filled by the owner at gate 1 (Q1).
+Exact text for `PRIVACY`. Square brackets are filled in at task 2 from task 1's checks. Q1 is decided: the notice carries no personal name.
 
 **Title (h1):** Privacy notice
 
 **Last updated:** `<date of the edit>`
 
 **h2 Who runs CourtPing**
-CourtPing is run by [name], an individual, and isn't affiliated with any court operator. For anything in this notice,
+CourtPing is an independent service and isn't affiliated with any court operator. For anything in this notice,
 email help@courtping.net.
 
 **h2 What we keep**
@@ -148,6 +148,7 @@ email help@courtping.net.
 - Your alert choices: which courts, days and times, and whether alerts are on or paused.
 - A record of the alerts we emailed you: when, which slots, and whether the email was delivered.
 - Anything you write to help@courtping.net.
+- Your IP address, in our server logs, for one month.
 
 **h2 Why we keep it**
 We use it to email you when a court opens at a time you chose, and to answer your questions. That is the service you
@@ -189,7 +190,7 @@ route manifest test (task 4) fails at build.
 
 - `test/content/privacy.test.ts`: `S18 R1.2, R1.3, R2.3–R2.5`. `PRIVACY`'s h2 headings equal the list above, in order;
   "Last updated" is a real date not in the future; the text holds `help@courtping.net`, `eu-west-2` or "London",
-  "one month", `ico.org.uk`, and no analytics or advertising script name; the `SUPPORT_ADDRESS` equals the footer's.
+  "one month", the IP-address line, `ico.org.uk`, no personal name, and no analytics or advertising script name; the `SUPPORT_ADDRESS` equals the footer's.
 - `test/features/privacy/PrivacyPage.test.tsx`: `S18 R1.1–R1.5`. One `<h1>`, each `<h2>` in order, the footer present,
   no network call, axe passes.
 - `test/features/landing/PublicFooter.test.tsx`: `S18 R3.3, R3.4`. For each Public_Page plus Not Found: one link named
@@ -223,5 +224,5 @@ No property tests: the input is static text.
 ## Not legal advice
 
 The notice covers what the ICO's guidance asks a small operator to say, in plain words, and matches what the code
-stores. It isn't legal advice. If you want certainty about the lawful bases or your own name on the page, the ICO's
+stores. It isn't legal advice. If you want certainty about the lawful bases or a named controller on the page, the ICO's
 "Right to be informed" guidance and its free helpline are the places to check.

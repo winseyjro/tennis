@@ -353,7 +353,7 @@ Order the tasks test-first:
 ### S18 · `18-privacy-notice`
 | | |
 |---|---|
-| Status | **Draft** (2027-01-01), waiting on gate 1 (design Q1–Q5). |
+| Status | **In progress** (2027-01-01): gate 1 answered, task 1 (fact check) recorded in `.kiro/specs/18-privacy-notice/tasks.md`. |
 | Order | Its own branch from `main`, after S16 is deployed (the notice names the `help@` inbox) and before S11. |
 | Implements | S10's hand-off "privacy notice". UK GDPR Articles 13 and 14: privacy information where people sign up. The ICO self-assessment says no fee is due. |
 | Scope | A public, prerendered `/privacy` page (lazy chunk, text in `content/privacy.ts`); a "Privacy notice" link in the public footer and under the sign-up form's submit button (new tab); a manual account-deletion runbook, tried once on a dev test user. |
@@ -394,7 +394,7 @@ protection on. S09 bootstrapped us-east-1 on 2026-12-29 with the default qualifi
 | S15 | 8 | One link in two places; no backend or infrastructure change |
 | S16 | 12 | Done in 12; receive-only support inbox in `TennisAccount`: a forwarding Lambda, a receipt rule and DNS; one deploy, plus a redeploy for the `ses:SendRawEmail` fix |
 | S17 | 16 | A finder with postcode search (first), then seven Better courts; two dev deploys |
-| S18 | 11 | A static `/privacy` page, two links and a manual deletion runbook; one dev deploy |
+| S18 | 11 | In progress; a static `/privacy` page, two links and a manual deletion runbook; one dev deploy |
 
 Each task should be a diff you can review in a few minutes. If a task's diff is larger than about 300 changed lines
 (not counting generated files and fixtures), split it.
