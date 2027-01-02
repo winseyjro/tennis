@@ -1,4 +1,5 @@
 // The sign-up screen at /sign-up (S10 R8.1 to R8.3, R8.7, R23.5), through the real routes with the Fake_Auth_Service.
+import { screen } from "@testing-library/react";
 import { AUTH_ERROR_MESSAGES, AuthError } from "../../../src/lib/auth/AuthService";
 import { expectNoAxeViolations } from "../../support/expectNoAxeViolations";
 import {
@@ -112,6 +113,38 @@ describe("R23.5 a failed submit on sign-up", () => {
     await expectErrorSummary([VALIDATION.newPassword]);
     expectFieldError(LABELS.password, VALIDATION.newPassword);
     expect(auth.callsTo("signUp")).toEqual([]);
+  });
+});
+
+describe("S18 R3.1, R3.2 the sign-up form links to the privacy notice", () => {
+  const LINK_NAME: string = "Privacy notice (opens in a new tab)";
+
+  it("shows 'How we use your details:' and one link to /privacy under the submit button", async () => {
+    renderAuthApp("/sign-up");
+    await expectScreen(HEADING);
+    const link: HTMLElement = screen.getByRole("link", { name: LINK_NAME });
+    expect(link).toHaveAttribute("href", "/privacy");
+    expect(link).toHaveTextContent("Privacy notice");
+    const line: HTMLElement | null = link.closest("p");
+    expect(line).not.toBeNull();
+    expect(line).toHaveTextContent(/^How we use your details:\s*Privacy notice/);
+    // The line comes after the submit button in document order.
+    expect(button(BUTTONS.signUp).compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("opens in a new tab with rel noopener noreferrer, so the typed form is kept", async () => {
+    renderAuthApp("/sign-up");
+    await expectScreen(HEADING);
+    const link: HTMLElement = screen.getByRole("link", { name: LINK_NAME });
+    expect(link).toHaveAttribute("target", "_blank");
+    const rel: string[] = (link.getAttribute("rel") ?? "").split(/\s+/);
+    expect(rel).toEqual(expect.arrayContaining(["noopener", "noreferrer"]));
+  });
+
+  it("passes axe with the link shown", async () => {
+    renderAuthApp("/sign-up");
+    await expectScreen(HEADING);
+    await expectNoAxeViolations();
   });
 });
 
