@@ -84,11 +84,15 @@ function logSavedResult(logger: LogSink, result: SendSavedResult): void {
     return;
   }
   if (result.outcome === "failed") {
-    // warn and a successful record: a retry can't change the provider's answer (S13 D12). Nothing is recorded.
+    // warn and a successful record: a retry can't change the provider's answer (S13 D12).
     logger.warn("saved email rejected", { userId: result.userId, slotCount: result.slotCount, error: result.error });
     return;
   }
   logger.info("saved email sent", { userId: result.userId, slotCount: result.slotCount, sesMessageId: result.messageId });
+  // Like the welcome, a saved email with no slots records nothing by design, so only one with slots can be unrecorded.
+  if (result.slotCount > 0 && !result.recorded) {
+    logger.warn("notification not recorded", { userId: result.userId, sesMessageId: result.messageId });
+  }
 }
 function logResult(logger: LogSink, result: NotifyUserResult): void {
   if (result.outcome === "skipped") {

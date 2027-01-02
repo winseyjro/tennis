@@ -211,12 +211,14 @@ describe("S19 R3.1 buildNotifier's saved-email use case", () => {
   it.each([
     ["preferences", DynamoPreferencesRepository, ENV.USER_PREFERENCES_TABLE],
     ["slots", DynamoSlotRepository, ENV.COURT_AVAILABILITY_TABLE],
+    ["notifications", DynamoNotificationRepository, ENV.NOTIFICATION_HISTORY_TABLE],
   ] as const)("passes it the %s repository on its own table", (field, type, tableName: string) => {
     const repository: unknown = buildNotifier(ENV).sendSavedEmail[field];
     expect(repository).toBeInstanceOf(type);
     expect((repository as { table: { tableName: string } }).table.tableName).toBe(tableName);
   });
-  it("holds no NotificationHistory repository (Q2, Q3)", () => {
-    expect(buildNotifier(ENV).sendSavedEmail).not.toHaveProperty("notifications");
+  it("shares the alert's NotificationHistory repository (S19 task 14)", () => {
+    const { notifyUser, sendSavedEmail } = buildNotifier(ENV);
+    expect(sendSavedEmail["notifications"]).toBe(notifyUser["notifications"]);
   });
 });

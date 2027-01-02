@@ -59,8 +59,8 @@ export function buildNotifier(env: NotifierEnv = loadEnv(NotifierEnv)): Notifier
   return {
     notifyUser: new NotifyUser(preferences, slots, notifications, sender, composer, systemClock, limits),
     sendWelcomeEmail: new SendWelcomeEmail(preferences, slots, notifications, sender, composer, systemClock, limits),
-    // No NotificationRepository: the saved email neither reads nor writes History (S19 Q2, Q3).
-    sendSavedEmail: new SendSavedEmail(preferences, slots, sender, composer, systemClock, limits),
+    // Only AP-08: the saved email records a notification when it lists slots, and never reads History (S19 task 14).
+    sendSavedEmail: new SendSavedEmail(preferences, slots, notifications, sender, composer, systemClock, limits),
   };
 }
 /** The alert use case alone, for callers that don't send welcomes. */

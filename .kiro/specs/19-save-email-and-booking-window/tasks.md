@@ -238,7 +238,7 @@ Conventions:
     except the historical S17 figure "10 courts × 7 dates × 69 runs = 4,830" in INFRASTRUCTURE.md, kept as a labelled
     before-figure. `6 days` has no match. Historical S-spec task records mentioning "7 dates" (test evidence) are
     left as history.
-- [-] 10. Checkpoint
+- [x] 10. Checkpoint
   - Run `npm run verify` and paste its summary. If a test fails, fix it before task 11
   - State the cost arithmetic (R10.3): Part A adds at most a few SES emails a day at $0.0001 each; Part B removes about
     560 of 4,830 requests a day
@@ -254,6 +254,32 @@ Conventions:
     - **Cost (R10.3):** Part A adds at most a few saved emails a day at $0.0001 each (SES), well under £0.01 a month.
       Part B removes 600 of 4,830 Better requests a day (4,230 after; task 9 corrected the design's estimate of 560).
       No new resources, so no new monthly cost. Under the £5 threshold.
+- [x] 14. Record saved emails in NotificationHistory (scope change, user decision 2027-01-02)
+  - Reason: in the first dev test (2027-01-02 12:55 and 12:56 UTC) saved emails were sent but didn't show in History
+    or Home's latest alert. The user chose to record them and count them towards the daily cap, and accepts that the
+    duplicate check (AP-07) then skips an alert for the same slot set
+  - Decisions: (1) record only a saved email that lists slots. The no-courts form records nothing, as the welcome
+    does (S14), so History never shows an empty alert. (2) The saved email is not blocked by the daily cap (no AP-11
+    read, the simpler choice). It still counts towards the cap because the cap counts `sent` items
+  - Tests first: `SendSavedEmail` with slots records one `sent` Notification listing those slots with the send's
+    `sentAt`, and returns `recorded`; the no-courts form records nothing; a `PermanentEmailRejection` with slots
+    records a `failed` Notification (as NotifyUser does) and with no slots records nothing; a record error
+    propagates so SQS retries; it never calls `latestFor` or `listFor`. The integration test in
+    `notificationPath.test.ts` expects one History item for a saved email with slots and none for the no-courts form.
+    `buildNotifier().sendSavedEmail` shares the notifications repository
+  - Then implement by following `SendWelcomeEmail`'s record pattern (`Pick<NotificationRepository, "record">`),
+    wire it in `composition/notifyUser.ts`, and log `recorded` on the "saved email sent" line if the welcome does
+  - Update R4.4 and R5.2 in requirements.md, the design (Q2, Q3 and the SendSavedEmail section), R11.3's and task 12
+    step 4's expected result (one History item per saved email that listed slots), DATA_MODEL.md, SPEC.md FR3 and
+    ARCHITECTURE.md. No infra change: the Notifier already has write access to NotificationHistory
+  - Run `npm run verify`; the snapshot will change only in Lambda `S3Key`s
+  - _Requirements: 4.4, 5.2, 11.3_
+  - **Task 14 record (agent, 2027-01-02):** Tests first (19 failing), then `SendSavedEmail` takes
+    `Pick<NotificationRepository, "record">` as its third argument and returns `recorded`; the handler logs `notification
+    not recorded` (warn) for a saved email with slots that wasn't stored; `buildNotifier` passes the shared
+    notifications repository. Docs updated: requirements R3.4, R3.5, R5.2, R11.3, design (Q2, Q3, use case, tests),
+    task 12 step 4, DATA_MODEL.md, SPEC.md FR3, ARCHITECTURE.md, README.md. Snapshot diff was one Notifier `S3Key` per
+    app stack; regenerated. `npm run verify`: all 9 steps passed.
 - [~] 11. Dev deploy (gate 5, USER-RUN)
   - Build first, then show the diff: `aws-vault exec tennis -- npx cdk diff TennisDev-App`. It must show only new
     `S3Key`s on Lambda functions (R11.1). If it shows anything else, stop and ask
@@ -267,7 +293,8 @@ Conventions:
     2. Save again with nothing changed (send the same `PUT` with `curl` and the user's token, since the UI disables
        Save). Expect no email and no "saved email" line
     3. Pause on Home. Expect no email. Resume. Expect one saved email
-    4. Query NotificationHistory for the user: no item for any of the above (R5.2)
+    4. Query NotificationHistory for the user: one `sent` item for each saved email that listed slots, and none for a
+       no-courts one or for the unchanged save and the pause (R4.4, R5.2, task 14)
     5. Create a second dev user, first save. Expect exactly one welcome and no saved email
   - Before 22:00 London: read the worker's `court checked` line for one court and paste it (6 dates, R7.4). After the
     22:00 run: paste the same line (7 dates, R7.5). Commands: `aws-vault exec tennis -- aws logs filter-log-events

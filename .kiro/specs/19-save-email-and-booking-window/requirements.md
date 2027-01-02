@@ -56,9 +56,12 @@ open the site to find out.
 2. THE use case SHALL read the user's current preferences (AP-05) and skip with `no-preferences` or `inactive`, then
    skip with `recipient-not-allowed` when S13's allow-list is set and lacks the address, in that order.
 3. THE use case SHALL read Current_Slots and send one email listing them, or the no-courts form when there are none.
-4. THE use case SHALL NOT read or write NotificationHistory, and SHALL NOT apply the daily cap or AP-07.
-5. WHEN SES refuses the address for good (`PermanentEmailRejection`), THE use case SHALL return `failed` and record
-   nothing. WHEN the send fails for another reason, THE use case SHALL rethrow, so SQS retries.
+4. THE use case SHALL NOT read NotificationHistory (no `latestFor`, no `listFor`), and SHALL NOT apply the daily cap or
+   AP-07. WHEN the email lists at least one slot, THE use case SHALL record one Notification (AP-08) after the send,
+   `sent` with the SES message ID and the slots listed, as `SendWelcomeEmail` does. THE no-courts form SHALL record
+   nothing. (Amended by S19 task 14, user decision 2027-01-02.)
+5. WHEN SES refuses the address for good (`PermanentEmailRejection`), THE use case SHALL return `failed`, record a
+   `failed` Notification when the email would have listed slots and nothing when it would not. WHEN the send fails for another reason, THE use case SHALL rethrow, so SQS retries.
 6. THE Notifier SHALL log the result with the lines in design "Notifier handler and composition", with no email address
    or name in any line.
 7. `NotifyUser`, `SendWelcomeEmail` and their existing tests SHALL pass unchanged, apart from the tests R1.3 and R5.3
@@ -74,7 +77,8 @@ open the site to find out.
 #### Acceptance Criteria
 1. Part A SHALL add no table, attribute, queue, Lambda, IAM statement or environment variable, and SHALL NOT change any
    construct ID or logical ID.
-2. THE NotificationHistory table SHALL hold no item written by a Saved_Email.
+2. THE NotificationHistory table SHALL hold one item for each Saved_Email that lists slots, and none for the
+   no-courts form. Its tables, keys and attributes SHALL not change (amended by task 14).
 3. THE existing test "not queued for a MODIFY" SHALL be replaced by the R1.1 and R1.3 cases, and no other S14 test SHALL
    change.
 ### Requirement 6: Evidence for the booking window
@@ -143,6 +147,6 @@ rests on a measurement.
    changes (new `S3Key`s).
 2. THE Agent SHALL NOT deploy `TennisProd-*`, and SHALL NOT deploy without building first.
 3. THE dev evidence SHALL show: a save with changed choices delivers one Saved_Email; an unchanged save, a pause and
-   an INSERT deliver none (the INSERT delivers the welcome); NotificationHistory holds no item for the saved email; the
+   an INSERT deliver none (the INSERT delivers the welcome); NotificationHistory holds one item per saved email that listed slots and none for the no-courts form; the
    worker logs show 6 dates before 22:00 and 7 from 22:00.
 4. THE Agent SHALL add an S19 entry to SPEC_IMPLEMENTATION_PLAN.md §3 and §4.

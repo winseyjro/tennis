@@ -549,9 +549,10 @@ notification, so it shows in History and AP-07 won't email the same set again. A
 `welcome sent` (`userId`, `slotCount`, `sesMessageId`), `welcome skipped` (`reason`), `welcome rejected`.
 **The saved email (S19).** A message with `kind: "saved"` runs `SendSavedEmail`: AP-05 (skip `no-preferences` or `inactive`), the
 recipient guard (`recipient-not-allowed`), then AP-06 per court and date through the same `currentOpenSlots` step as the
-welcome, and sends the courts free now or a "none free" form. It reads no NotificationHistory item and writes none: no
-AP-07, no AP-08, no AP-11 daily cap, so it never shows in History or Home's alert count. Log lines: `saved email sent`
-(`userId`, `slotCount`, `sesMessageId`), `saved email skipped` (`reason`), `saved email rejected`.
+welcome, and sends the courts free now or a "none free" form. It reads no NotificationHistory item (no AP-07, no AP-11 daily cap), and like the welcome it writes one (AP-08) after the send when
+it lists courts: `sent`, or `failed` after a permanent rejection. The no-courts form writes none. So a saved email with courts shows in History and Home's
+alert count and counts towards the cap, and AP-07 then skips an alert for the same slot set. Log lines: `saved email sent`
+(`userId`, `slotCount`, `sesMessageId`), `saved email skipped` (`reason`), `saved email rejected`, and `notification not recorded` (warn) when a saved email with courts wasn't stored.
 As built in S06 (`createNotifierHandler`, `NotifyUser`). The notifier reads the user-notification queue in batches
 of up to 10, with at most 2 invocations at once. Within a batch it handles the records one after another (S06 D16),
 so a second message for the same user sees the first one's AP-08 write. It parses each body with

@@ -20,6 +20,7 @@ import { UserId } from "../../../../src/domain/shared/UserId";
 import { CourtSlot } from "../../../../src/domain/slots/CourtSlot";
 import { SlotId } from "../../../../src/domain/slots/SlotId";
 import { FixedClock } from "../../../fakes/FixedClock";
+import { InMemoryNotificationRepository } from "../../../fakes/InMemoryNotificationRepository";
 import { InMemoryPreferencesRepository } from "../../../fakes/InMemoryPreferencesRepository";
 import { InMemorySlotRepository } from "../../../fakes/InMemorySlotRepository";
 import { RecordingEmailSender } from "../../../fakes/RecordingEmailSender";
@@ -127,6 +128,7 @@ describe("Property 3: A saved email never lists a slot that has started, and lis
         const useCase: SendSavedEmail = new SendSavedEmail(
           new InMemoryPreferencesRepository({ initial: [preferences] }),
           new InMemorySlotRepository({ initial: specs.map(toSlot) }),
+          new InMemoryNotificationRepository(),
           sender,
           new EmailComposer(new CourtCatalogue([testCourt(COURT)]), "https://dev.courtping.net"),
           new FixedClock(now),

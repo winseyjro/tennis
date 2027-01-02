@@ -1,6 +1,7 @@
 import { type OutgoingEmail, PermanentEmailRejection } from "../../../../src/application/ports/EmailSender";
 import { EmailComposer } from "../../../../src/application/services/EmailComposer";
 import { SendSavedEmail, type SendSavedResult } from "../../../../src/application/use-cases/SendSavedEmail";
+import { Notification } from "../../../../src/domain/notifications/Notification";
 import { CourtCatalogue } from "../../../../src/domain/courts/CourtCatalogue";
 import { CourtId } from "../../../../src/domain/courts/CourtId";
 import { DayTimeWindow } from "../../../../src/domain/preferences/DayTimeWindow";
@@ -10,6 +11,7 @@ import { UserId } from "../../../../src/domain/shared/UserId";
 import { CourtSlot } from "../../../../src/domain/slots/CourtSlot";
 import { SlotId } from "../../../../src/domain/slots/SlotId";
 import { FixedClock } from "../../../fakes/FixedClock";
+import { InMemoryNotificationRepository } from "../../../fakes/InMemoryNotificationRepository";
 import { InMemoryPreferencesRepository } from "../../../fakes/InMemoryPreferencesRepository";
 import { InMemorySlotRepository } from "../../../fakes/InMemorySlotRepository";
 import { RecordingEmailSender } from "../../../fakes/RecordingEmailSender";
@@ -46,9 +48,17 @@ interface HarnessOptions {
   readonly preferences?: readonly Preferences[];
   readonly slots?: readonly CourtSlot[];
   readonly allowedRecipients?: ReadonlySet<string> | null;
+  readonly failRecord?: boolean;
+}
+/** A notification repository whose record always fails, as DynamoDB does when it is down. */
+class FailingRecordRepository extends InMemoryNotificationRepository {
+  override record(): Promise<boolean> {
+    return Promise.reject(new Error("dynamo down"));
+  }
 }
 interface Harness {
   readonly journal: string[];
+  readonly notifications: InMemoryNotificationRepository;
   readonly sender: RecordingEmailSender;
   readonly composer: EmailComposer;
   readonly useCase: SendSavedEmail;
@@ -57,16 +67,19 @@ function harness(options: HarnessOptions = {}): Harness {
   const journal: string[] = [];
   const sender: RecordingEmailSender = new RecordingEmailSender({ journal });
   const composer: EmailComposer = new EmailComposer(CATALOGUE, "https://dev.courtping.net");
-  // No NotificationRepository is passed: the constructor takes none (design "SendSavedEmail").
+  const notifications: InMemoryNotificationRepository = options.failRecord === true
+    ? new FailingRecordRepository({ journal })
+    : new InMemoryNotificationRepository({ journal });
   const useCase: SendSavedEmail = new SendSavedEmail(
     new InMemoryPreferencesRepository({ journal, initial: options.preferences ?? [preferencesFor()] }),
     new InMemorySlotRepository({ journal, initial: options.slots ?? [...STARTED, ...KEPT] }),
+    notifications,
     sender,
     composer,
     new FixedClock(NOW),
     { allowedRecipients: options.allowedRecipients ?? null },
   );
-  return { journal, sender, composer, useCase };
+  return { journal, notifications, sender, composer, useCase };
 }
 function entriesStartingWith(journal: readonly string[], prefix: string): string[] {
   return journal.filter((entry: string) => entry.startsWith(prefix));
@@ -129,7 +142,7 @@ describe("S19 R3.3 the saved email lists the wanted open slots that haven't star
   it("drops started slots, keeps the rest, and sends the composed saved email to the user's address", async () => {
     const h: Harness = harness();
     const result: SendSavedResult = await h.useCase.execute(ALEX);
-    expect(result).toEqual({ userId: ALEX.value, outcome: "sent", slotCount: KEPT.length, messageId: "msg-1" });
+    expect(result).toEqual({ userId: ALEX.value, outcome: "sent", slotCount: KEPT.length, messageId: "msg-1", recorded: true });
     const email: OutgoingEmail | undefined = h.sender.sent[0];
     expect(email?.to).toBe(EMAIL);
     expect(email).toEqual(h.composer.composeSaved(preferencesFor(), KEPT));
@@ -143,7 +156,7 @@ describe("S19 R3.3 the saved email lists the wanted open slots that haven't star
   it("sends the no-courts form when nothing matches", async () => {
     const h: Harness = harness({ slots: [] });
     const result: SendSavedResult = await h.useCase.execute(ALEX);
-    expect(result).toEqual({ userId: ALEX.value, outcome: "sent", slotCount: 0, messageId: "msg-1" });
+    expect(result).toEqual({ userId: ALEX.value, outcome: "sent", slotCount: 0, messageId: "msg-1", recorded: false });
     expect(h.sender.sent[0]).toEqual(h.composer.composeSaved(preferencesFor(), []));
     expect(h.sender.sent[0]?.subject).toBe("🎾 Alerts saved");
   });
@@ -157,24 +170,72 @@ describe("S19 R3.3 the saved email lists the wanted open slots that haven't star
     expect(h.sender.sent[0]?.to).toBe("new-address@example.com");
   });
 });
-describe("S19 R3.4 / Q2 / Q3 the saved email never touches NotificationHistory", () => {
+describe("S19 R3.4 / Q3 the saved email never reads NotificationHistory", () => {
   it.each([
     ["a send with courts", {}],
     ["a send with no courts", { slots: [] }],
     ["a skip", { preferences: [] }],
-  ] as const)("makes no latestFor, listFor or record call on %s", async (_title: string, options: HarnessOptions) => {
+  ] as const)("makes no latestFor or listFor call on %s", async (_title: string, options: HarnessOptions) => {
     const h: Harness = harness(options);
     await h.useCase.execute(ALEX);
     expect(entriesStartingWith(h.journal, "latestFor ")).toEqual([]);
     expect(entriesStartingWith(h.journal, "listFor ")).toEqual([]);
+  });
+  it("sends even when the user already has notifications, with no already-emailed check", async () => {
+    const h: Harness = harness();
+    await h.notifications.record(
+      Notification.create({
+        userId: ALEX,
+        sentAt: new Date("2026-06-14T09:00:00.000Z"),
+        slotIds: [SlotId.parse("court-a#2026-06-14#10:00")],
+        deliveryStatus: "sent",
+        messageId: "earlier-message",
+      }),
+    );
+    expect((await h.useCase.execute(ALEX)).outcome).toBe("sent");
+  });
+});
+describe("S19 R4.4 / S19 task 14 a saved email with slots is recorded, after the send", () => {
+  it("records one sent Notification listing the kept slots with the send's sentAt, and returns recorded true", async () => {
+    const h: Harness = harness();
+    const result: SendSavedResult = await h.useCase.execute(ALEX);
+    expect(result).toMatchObject({ outcome: "sent", slotCount: KEPT.length, recorded: true });
+    const sendAt: number = h.journal.findIndex((entry: string) => entry.startsWith("send "));
+    const recordAt: number = h.journal.findIndex((entry: string) => entry.startsWith("record "));
+    expect(sendAt).toBeGreaterThanOrEqual(0);
+    expect(recordAt).toBeGreaterThan(sendAt);
+    expect(entriesStartingWith(h.journal, "record ")).toHaveLength(1);
+    const stored: Notification | null = await h.notifications.latestFor(ALEX);
+    expect(stored?.deliveryStatus).toBe("sent");
+    expect(stored?.messageId).toBe("msg-1");
+    expect(stored?.sentAt).toEqual(NOW);
+    expect(stored?.slotIds.map((id: SlotId) => id.toString()).sort()).toEqual(
+      KEPT.map((s: CourtSlot) => s.id.toString()).sort(),
+    );
+  });
+  it("records nothing for the no-courts form, and returns recorded false", async () => {
+    const h: Harness = harness({ slots: [] });
+    expect(await h.useCase.execute(ALEX)).toMatchObject({ outcome: "sent", slotCount: 0, recorded: false });
     expect(entriesStartingWith(h.journal, "record ")).toEqual([]);
   });
-  it("is constructed without a NotificationRepository", () => {
-    expect(SendSavedEmail.length).toBe(6);
+  it("returns recorded false when the repository reports the item already existed", async () => {
+    const h: Harness = harness();
+    await h.useCase.execute(ALEX);
+    // The same clock instant gives the same key, so the second record is refused.
+    expect(await h.useCase.execute(ALEX)).toMatchObject({ outcome: "sent", recorded: false });
+  });
+  it("rethrows a record error so SQS retries", async () => {
+    const h: Harness = harness({ failRecord: true });
+    await expect(h.useCase.execute(ALEX)).rejects.toThrow("dynamo down");
+  });
+  it("skips record for a skip outcome", async () => {
+    const h: Harness = harness({ preferences: [preferencesFor().pause()] });
+    await h.useCase.execute(ALEX);
+    expect(entriesStartingWith(h.journal, "record ")).toEqual([]);
   });
 });
 describe("S19 R3.5 a permanent rejection", () => {
-  it("returns failed with the slot count and the rejection's message, and records nothing", async () => {
+  it("returns failed and records a failed Notification with no message ID when there are slots", async () => {
     const h: Harness = harness();
     h.sender.failNext(new PermanentEmailRejection("address rejected"));
     expect(await h.useCase.execute(ALEX)).toEqual({
@@ -183,10 +244,16 @@ describe("S19 R3.5 a permanent rejection", () => {
       reason: "rejected",
       slotCount: KEPT.length,
       error: "address rejected",
+      recorded: true,
     });
-    expect(entriesStartingWith(h.journal, "record ")).toEqual([]);
+    const stored: Notification | null = await h.notifications.latestFor(ALEX);
+    expect(stored?.deliveryStatus).toBe("failed");
+    expect(stored?.messageId).toBeUndefined();
+    expect(stored?.slotIds.map((id: SlotId) => id.toString()).sort()).toEqual(
+      KEPT.map((s: CourtSlot) => s.id.toString()).sort(),
+    );
   });
-  it("returns failed with slotCount 0 when there were no courts", async () => {
+  it("returns failed with slotCount 0 and records nothing when there were no courts", async () => {
     const h: Harness = harness({ slots: [] });
     h.sender.failNext(new PermanentEmailRejection("address rejected"));
     expect(await h.useCase.execute(ALEX)).toEqual({
@@ -195,7 +262,9 @@ describe("S19 R3.5 a permanent rejection", () => {
       reason: "rejected",
       slotCount: 0,
       error: "address rejected",
+      recorded: false,
     });
+    expect(entriesStartingWith(h.journal, "record ")).toEqual([]);
   });
 });
 describe("S19 R3.5 any other send error is rethrown so SQS retries", () => {
@@ -205,6 +274,7 @@ describe("S19 R3.5 any other send error is rethrown so SQS retries", () => {
       const failure: Error = new Error("SES throttled");
       h.sender.failNext(failure);
       await expect(h.useCase.execute(ALEX)).rejects.toBe(failure);
+      expect(entriesStartingWith(h.journal, "record ")).toEqual([]);
     }
   });
   it("doesn't treat an error that is merely named like a rejection as permanent", async () => {

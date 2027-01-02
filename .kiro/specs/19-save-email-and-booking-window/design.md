@@ -38,8 +38,8 @@ settles.
 | Q | Question | Recommended answer and why |
 |---|---|---|
 | Q1 | **Which saves send the email?** (a) every save with alerts on whose choices differ from the previous save; (b) every save with alerts on, even an identical one; (c) also a pause. | **(a).** "Every save" in practice: the Alerts screen disables Save until something changes, so (a) covers every save the UI can make, plus resume. It also makes an identical `PUT` (a script, a retry) send nothing, which is the only cheap limit on repeat emails without new state. A pause (c) would email courts free for someone who just turned alerts off, so no. |
-| Q2 | **Record saved emails in NotificationHistory?** (a) no; (b) yes, when they list courts, as the welcome does. | **(a).** Recording would add one "alert" to Home's "N alerts in the last 30 days" per save. It would also make AP-07 compare later alerts with the saved email's set, which hides a slot that re-opens within that set (S06 §8 Q7's gap) more often, and count each save against the 20-a-day cap. Not recording leaves alerts, History and the cap exactly as they are. |
-| Q3 | **Does the daily cap apply to saved emails?** | **No.** They're user-triggered and aren't recorded, so there's nothing to count. The bound is Q1 (a), the API's throttle (2 requests a second stage-wide) and the user having to be signed in. The cost is in D7. |
+| Q2 | **Record saved emails in NotificationHistory?** (a) no; (b) yes, when they list courts, as the welcome does. | **Amended by task 14 (2027-01-02, user decision): (b).** In the first dev test saved emails didn't show in History or Home's latest alert, so the user chose to record them, count them towards the cap, and accept that AP-07 then skips an alert for the same slot set. Original reasoning for (a), now superseded:  Recording would add one "alert" to Home's "N alerts in the last 30 days" per save. It would also make AP-07 compare later alerts with the saved email's set, which hides a slot that re-opens within that set (S06 §8 Q7's gap) more often, and count each save against the 20-a-day cap. Not recording leaves alerts, History and the cap exactly as they are. |
+| Q3 | **Does the daily cap apply to saved emails?** | **No, not as a block (no AP-11 read).** They're user-triggered. Since task 14 they are recorded, so a saved email with slots still counts towards the cap for later alerts, because the cap counts `sent` items. The bound is Q1 (a), the API's throttle (2 requests a second stage-wide) and the user having to be signed in. The cost is in D7. |
 | Q4 | **Change the frontend toast?** "Saved" on Alerts and "We'll email you when a court opens up" on Setup don't mention the new email. | **No change** (S14 Q5 said the same). Say so if you want "Saved. We'll email you what's free now." |
 | Q5 | **What does the 22:00 release do for guests (H1 or H2)?** | **H2**, from the worker logs (see the findings table). Task 1's live captures now only confirm the release minute. |
 | Q6 | **When does the extra date start being fetched?** | **22:00 London.** The `null`-status entries before 22:00 can't be booked (S06 D1), so fetching earlier finds nothing. If task 1 sees a `BOOK` entry earlier, use that minute. |
@@ -143,7 +143,8 @@ flowchart LR
       `inactive`.
    2. S13's guard: skip `recipient-not-allowed`.
    3. `currentOpenSlots(preferences, slots, clock)`: AP-06 over the week, `wants`, minus slots that have started.
-   4. Compose (courts or none) and send. Record nothing (Q2).
+   4. Compose (courts or none) and send. With slots, record one Notification (AP-08): `sent` with the message ID, or
+      `failed` after a `PermanentEmailRejection`. The no-courts form records nothing (task 14).
 6. Save to inbox should be a few seconds, as the welcome.
 What the sync reads has no new dependency: the handler compares two decoded images it already receives.
 ### Guest window (Part B, under H2)
@@ -204,18 +205,22 @@ slot, S14 D9).
 ```ts
 export type SavedSkipReason = "no-preferences" | "inactive" | "recipient-not-allowed";
 export type SendSavedResult =
-  | { userId; outcome: "sent"; slotCount; messageId }
+  | { userId; outcome: "sent"; slotCount; messageId; recorded: boolean }
   | { userId; outcome: "skipped"; reason: SavedSkipReason }
-  | { userId; outcome: "failed"; reason: "rejected"; slotCount; error: string };
+  | { userId; outcome: "failed"; reason: "rejected"; slotCount; error: string; recorded: boolean };
 export class SendSavedEmail {
   constructor(preferences: PreferencesRepository, slots: Pick<SlotRepository, "listOpenForCourtDay">,
-              sender: EmailSender, composer: EmailComposer, clock: Clock, limits: NotifyUserLimits);
+              notifications: Pick<NotificationRepository, "record">, sender: EmailSender, composer: EmailComposer, clock: Clock, limits: NotifyUserLimits);
   execute(userId: UserId): Promise<SendSavedResult>;
 }
 ```
-It takes no `NotificationRepository`: it neither reads the history (no `already-emailed`, no cap) nor writes it (Q2,
-Q3). A `PermanentEmailRejection` becomes `failed` and nothing is recorded, so the next save tries again. Any other send
-error is rethrown, so SQS retries, as for the welcome.
+It takes `Pick<NotificationRepository, "record">` only: it never reads the history (no `already-emailed`, no cap;
+Q3) and writes it as `SendWelcomeEmail` does (Q2, task 14). It sends first, then records, so a failed send leaves no
+item. With slots, a sent email records a `sent` Notification and a `PermanentEmailRejection` records a `failed` one
+(`failed` result); the no-courts form records nothing either way (`recorded: false`). Any other send error, and any
+record error, is rethrown, so SQS retries, as for the welcome. The Notifier logs `notification not recorded` at warn
+when a saved email with slots was not stored (the repository says the item existed). No infrastructure change: the
+Notifier already writes NotificationHistory.
 ### `EmailComposer.composeSaved`
 `composeSaved(recipient, slots)`, with the same greeting, grouping, slot lines, styles, escaping and footer as the
 alert and the welcome. Text below.
@@ -311,7 +316,7 @@ Test first, as in every spec. New tests are prefixed `S19` and name their requir
   welcome's bytes unchanged; `saved` sends `{"userId":…,"kind":"saved"}`; a rejected entry throws
   `UserNotificationQueueError`. The message schema accepts `saved` and rejects other kinds.
 - **Application:** `QueueSavedEmail`; `currentOpenSlots` (moved tests from the welcome); `SendSavedEmail` (each skip and
-  its order, started-slot filter, with and without courts, **no read or write of NotificationHistory**, rejection,
+  its order, started-slot filter, with and without courts, **no `latestFor` or `listFor`; one record with slots, none without**, rejection (`failed` record with slots),
   rethrow); `SendWelcomeEmail` and `NotifyUser` suites unchanged.
 - **Entrypoint:** `createSubscriptionSyncHandler`: INSERT active → welcome only; MODIFY active changed → saved only;
   MODIFY unchanged, paused, REMOVE, stale, no creation time, null `previous`, failed decode or sync → nothing; enqueue
@@ -324,7 +329,7 @@ Test first, as in every spec. New tests are prefixed `S19` and name their requir
   `sameChoicesAs` is an equivalence relation and agrees with equality of `subscriptionKeys()` sets plus `active`.
   Property 3, a saved email never lists a slot that has started, and lists every other wanted open slot.
 - **Integration** (DynamoDB Local, `notificationPath.test.ts`): a save with a free matching slot sends one saved
-  email listing it, and NotificationHistory is unchanged; a save with none sends the no-courts form.
+  email listing it and stores one History item; a save with none sends the no-courts form and stores none.
 - **Infrastructure:** `NotificationEngine.test.ts` unchanged. Snapshots change only in `S3Key`s.
 ### Part B
 - **Domain:** `datesToCheck`: 21:59 and 22:00 London on a GMT day and a BST day; the clock-change days (last Sunday of

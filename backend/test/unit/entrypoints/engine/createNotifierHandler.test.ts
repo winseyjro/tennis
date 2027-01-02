@@ -735,8 +735,8 @@ describe("S19 R3.1 a saved body runs the saved-email use case for its user", () 
   });
 });
 describe("S19 R3.6 a sent saved email logs `saved email sent`", () => {
-  it("logs info with userId, slotCount and sesMessageId, and never `notification not recorded`", async () => {
-    const h: S19Harness = s19Harness({ userId: ALEX, outcome: "sent", slotCount: 2, messageId: "msg-7" });
+  it("logs info with userId, slotCount and sesMessageId, and nothing else when it was recorded", async () => {
+    const h: S19Harness = s19Harness({ userId: ALEX, outcome: "sent", slotCount: 2, messageId: "msg-7", recorded: true });
     const response: SQSBatchResponse = await h.handler(
       sqsEvent(sqsRecord("s-1", savedBody(ALEX))),
       lambdaContext(CONTEXT_NAME),
@@ -747,8 +747,20 @@ describe("S19 R3.6 a sent saved email logs `saved email sent`", () => {
     expect(line.level).toBe("info");
     expect(line.attributes).toStrictEqual({ userId: ALEX, slotCount: 2, sesMessageId: "msg-7" });
   });
+  it("also logs warn `notification not recorded` when slotCount is above 0 and recorded is false", async () => {
+    const h: S19Harness = s19Harness({ userId: ALEX, outcome: "sent", slotCount: 2, messageId: "msg-7", recorded: false });
+    const response: SQSBatchResponse = await h.handler(
+      sqsEvent(sqsRecord("s-1", savedBody(ALEX))),
+      lambdaContext(CONTEXT_NAME),
+    );
+    expect(response).toStrictEqual({ batchItemFailures: [] });
+    expect(messages(h.logger)).toEqual(["saved email sent", "notification not recorded"]);
+    const line: LogEntry = onlyLine(h.logger, "notification not recorded");
+    expect(line.level).toBe("warn");
+    expect(line.attributes).toStrictEqual({ userId: ALEX, sesMessageId: "msg-7" });
+  });
   it("logs the same line for a saved email with no courts", async () => {
-    const h: S19Harness = s19Harness({ userId: ALEX, outcome: "sent", slotCount: 0, messageId: "msg-8" });
+    const h: S19Harness = s19Harness({ userId: ALEX, outcome: "sent", slotCount: 0, messageId: "msg-8", recorded: false });
     await h.handler(sqsEvent(sqsRecord("s-1", savedBody(ALEX))), lambdaContext(CONTEXT_NAME));
     expect(messages(h.logger)).toEqual(["saved email sent"]);
   });
@@ -778,6 +790,7 @@ describe("S19 R3.6 a rejected saved email logs `saved email rejected` and the re
     reason: "rejected",
     slotCount: 1,
     error: REJECTION_ERROR,
+    recorded: true,
   };
   it("logs warn with userId, slotCount and error, and reports no batch item failure", async () => {
     const h: S19Harness = s19Harness(REJECTION);

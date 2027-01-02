@@ -96,7 +96,7 @@ Build a serverless notification system that:
 - Alert emails are capped at 20 per user in any 24 hours (S13)
 - A user's first save with alerts on sends one welcome email (S14), with the courts free now at their times, or saying
   that none are free and they'll be emailed when one opens
-- A later save with alerts on and changed choices (courts, times or a resume) sends one "alerts saved" email (S19) with the courts free now, or saying none are. Pauses and saves that change nothing send none. It is not recorded in notification history and is not counted in the daily cap
+- A later save with alerts on and changed choices (courts, times or a resume) sends one "alerts saved" email (S19) with the courts free now, or saying none are. Pauses and saves that change nothing send none. When it lists courts it is recorded in notification history like other alerts and counts towards the daily cap, though the cap never blocks it; the no-courts form is not recorded
 
 ### FR4: Infrastructure
 - Single AWS account deployment

@@ -553,8 +553,8 @@ The notification path in dev:
    with the courts free now at the user's times, or says none are free. It is skipped if the user has been emailed
    before (`already-emailed`).
    A later save with alerts on and changed choices (courts, times or a resume) queues one "alerts saved" email (S19,
-   `kind: "saved"`), sent by `SendSavedEmail` with the courts free now, or saying none are. It is not recorded in
-   NotificationHistory and doesn't count towards the daily cap. A pause or an unchanged save sends nothing.
+   `kind: "saved"`), sent by `SendSavedEmail` with the courts free now, or saying none are. When it lists courts it is recorded in
+   NotificationHistory like the welcome (the no-courts form is not) and counts towards the daily cap, but the cap never blocks it. A pause or an unchanged save sends nothing.
 4. If SES refuses the email for good (`MessageRejected`), the notifier records a `failed` item, logs
    `notification rejected` and doesn't retry. Any other failure is received again after 180 s and moves to
    `UserNotificationDlq` after 5 receives (`notification failed` each time). Bounces and complaints go to the ops

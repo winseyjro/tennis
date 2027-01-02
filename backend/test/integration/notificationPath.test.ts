@@ -172,6 +172,9 @@ function preferencesRepository(): DynamoPreferencesRepository {
   return new DynamoPreferencesRepository(new DynamoTable(client, preferencesTable));
 }
 
+function notificationRepository(): DynamoNotificationRepository {
+  return new DynamoNotificationRepository(new DynamoTable(client, historyTable));
+}
 function slotRepository(): DynamoSlotRepository {
   return new DynamoSlotRepository(new DynamoTable(client, availabilityTable));
 }
@@ -443,8 +446,8 @@ describe("S14 R3.1, R8.1 a first save's welcome message on DynamoDB Local", () =
   });
 });
 
-// S19 R3.1, R3.3, R5.2: a saved message on the same repositories. Rune has a free matching slot; Skye wants a court and
-// day with none. Neither has been emailed, and the saved email must leave NotificationHistory empty.
+// S19 R3.1, R3.3, R4.4, R5.2: a saved message on the same repositories. Rune has a free matching slot; Skye wants a court and
+// day with none. Neither has been emailed. A saved email that lists slots is recorded (task 14); the no-courts form is not.
 const RUNE: string = randomUUID();
 const SKYE: string = randomUUID();
 const RUNE_PREFERENCES: Preferences = examplePreferences({
@@ -476,6 +479,7 @@ function notifySaved(
   const sendSavedEmail: SendSavedEmail = new SendSavedEmail(
     preferencesRepository(),
     slotRepository(),
+    notificationRepository(),
     emailSender,
     COMPOSER,
     new FixedClock(SENT_AT),
@@ -494,12 +498,12 @@ function notifySaved(
     lambdaContext("TennisDev-App-Notifier"),
   );
 }
-describe("S19 R3.1, R3.3, R5.2 a save's saved message on DynamoDB Local", () => {
+describe("S19 R3.1, R3.3, R4.4, R5.2 a save's saved message on DynamoDB Local", () => {
   beforeAll(async () => {
     await preferencesRepository().save(RUNE_PREFERENCES, PREFERENCES_SAVED_AT);
     await preferencesRepository().save(SKYE_PREFERENCES, PREFERENCES_SAVED_AT);
   });
-  it("with a matching open slot sends one saved email that lists it, and leaves NotificationHistory empty", async () => {
+  it("with a matching open slot sends one saved email that lists it, and records one sent History item", async () => {
     const savedSender: RecordingEmailSender = new RecordingEmailSender();
     const logger: RecordingLogSink = new RecordingLogSink();
     expect(await notifySaved(savedSender, logger, [RUNE])).toStrictEqual({ batchItemFailures: [] });
@@ -507,13 +511,23 @@ describe("S19 R3.1, R3.3, R5.2 a save's saved message on DynamoDB Local", () => 
     expect(logger.withMessage("saved email sent").map((entry: LogEntry) => entry.attributes)).toEqual([
       { userId: RUNE, slotCount: 1, sesMessageId: "msg-1" },
     ]);
-    expect(await historyFor(RUNE)).toEqual([]);
+    expect(await historyFor(RUNE)).toStrictEqual([
+      {
+        userId: RUNE,
+        sentAt: SENT_AT.toISOString(),
+        slotIds: ["highbury-tennis#2027-01-02#10:00"],
+        slotCount: 1,
+        deliveryStatus: "sent",
+        sesMessageId: "msg-1",
+        ttl: Math.floor(SENT_AT.getTime() / 1000) + TTL_SECONDS,
+      },
+    ]);
   });
-  it("sent again, sends again, because nothing was recorded to skip on", async () => {
+  it("sent again, sends again (no already-emailed check) and stores no second item for the same instant", async () => {
     const savedSender: RecordingEmailSender = new RecordingEmailSender();
     expect(await notifySaved(savedSender, new RecordingLogSink(), [RUNE])).toStrictEqual({ batchItemFailures: [] });
     expect(savedSender.sent).toHaveLength(1);
-    expect(await historyFor(RUNE)).toEqual([]);
+    expect(await historyFor(RUNE)).toHaveLength(1);
   });
   it("with no matching open slot sends the no-courts form and leaves NotificationHistory empty", async () => {
     const savedSender: RecordingEmailSender = new RecordingEmailSender();

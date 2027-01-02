@@ -228,7 +228,7 @@ No authentication required. Required headers: `Accept: application/json`, `Origi
   minute was not measured live. A date Better hasn't opened answers 422, which the client treats as zero slots
 - The EventBridge schedule includes runs at 22:00 and 22:05 to catch the newest date
 - A later save with changed choices sends one "alerts saved" email (S19): `SubscriptionSync` queues `kind: "saved"`,
-  and the Notifier's `SendSavedEmail` sends the courts free now. It is not recorded in NotificationHistory
+  and the Notifier's `SendSavedEmail` sends the courts free now. It is recorded in NotificationHistory when it lists courts, as the welcome is (the no-courts form is not), and is never blocked by the daily cap
 
 ---
 
