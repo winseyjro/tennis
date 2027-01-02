@@ -16,6 +16,7 @@ import type { RouteObject } from "react-router";
 import { PUBLIC_PAGES, publicPageElement, publicPageHead, type PublicPage } from "../src/app/publicPage";
 import { LANDING } from "../src/content/landing";
 import type { RouteHandle } from "../src/app/routeHandle";
+import { loadLazyMatches } from "../src/app/loadLazyMatches";
 import { routes } from "../src/app/routes";
 
 const DIST_DIR: string = join(__dirname, "..", "dist");
@@ -87,6 +88,7 @@ function publicPageTags(path: string, head: RouteHandle): string[] {
 }
 
 async function renderPublicPage(template: string, page: PublicPage): Promise<string> {
+  await loadLazyMatches(routes, page.path);
   const { prelude } = await prerender(publicPageElement(page.path));
   const markup: string = await new Response(prelude).text();
   const head: RouteHandle = publicPageHead(page.path);

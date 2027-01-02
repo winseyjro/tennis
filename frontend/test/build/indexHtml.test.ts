@@ -264,9 +264,9 @@ describe("R25.3 one font file", () => {
 });
 
 describe("R25.4 what frontend/dist holds", () => {
-  it(`holds only index.html, app.html, ${ROUTE_MANIFEST_FILE} and assets/`, () => {
+  it(`holds only index.html, app.html, privacy.html, ${ROUTE_MANIFEST_FILE} and assets/`, () => {
     if (!existsSync(DIST_DIR)) throw new Error(`frontend/dist is missing: ${BUILD_HINT}`);
-    expect(readdirSync(DIST_DIR).sort()).toEqual(["app.html", "assets", "index.html", ROUTE_MANIFEST_FILE].sort());
+    expect(readdirSync(DIST_DIR).sort()).toEqual(["app.html", "assets", "index.html", "privacy.html", ROUTE_MANIFEST_FILE].sort());
   });
 
   it("names every JS, CSS and font file under assets/ with a content hash, and every other file hashed or versioned", () => {
