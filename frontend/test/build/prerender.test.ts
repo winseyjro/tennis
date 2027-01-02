@@ -6,6 +6,7 @@
 import type { RouteObject } from "react-router";
 import { routes } from "../../src/app/routes";
 import { LANDING } from "../../src/content/landing";
+import { PRIVACY } from "../../src/content/privacy";
 import { SOFTWARE_APPLICATION, WEBSITE } from "../../src/features/landing/structuredData";
 import {
   BUILD_HINT,
@@ -148,6 +149,56 @@ describe("S15 R7.6 index.html names no provider", () => {
   });
 });
 
+describe("S18 R1.1, R5.1 privacy.html holds the prerendered privacy notice", () => {
+  const canonical: string = `${PROD_ORIGIN}/privacy`;
+
+  it("exists in dist (otherwise: " + BUILD_HINT + ")", () => {
+    expect(distFileExists("privacy.html")).toBe(true);
+  });
+
+  it("has the notice's one <h1>, its <h2> sections inside #root, and the footer, before the JS loads", () => {
+    const page: Document = readDistHtml("privacy.html");
+    const root: Element | null = page.getElementById("root");
+    expect(root).not.toBeNull();
+    const h1s: Element[] = Array.from(page.querySelectorAll("h1"));
+    expect(h1s.map(text)).toEqual([PRIVACY.title]);
+    expect(root?.contains(h1s[0] as Element)).toBe(true);
+    expect(Array.from(root?.querySelectorAll("main h2") ?? []).map(text)).toEqual(
+      PRIVACY.sections.map((section) => section.heading),
+    );
+    expect(root?.querySelector("footer")).not.toBeNull();
+  });
+
+  it("has a title, a description and a canonical link once each, and the Open Graph url", () => {
+    const page: Document = readDistHtml("privacy.html");
+    expect(Array.from(page.querySelectorAll("title"))).toHaveLength(1);
+    expect(text(page.querySelector("title")).length).toBeGreaterThan(0);
+    expect(metaContent(page, 'meta[name="description"]') ?? "").not.toBe("");
+    expect(onlyAttribute(page, 'link[rel="canonical"]', "href")).toBe(canonical);
+    expect(metaContent(page, 'meta[property="og:url"]')).toBe(canonical);
+  });
+
+  it("is indexable: no robots noindex", () => {
+    const robots: string[] = Array.from(readDistHtml("privacy.html").querySelectorAll('meta[name="robots"]')).map(
+      (meta: Element) => meta.getAttribute("content") ?? "",
+    );
+    expect(robots.filter((content: string) => /noindex/i.test(content))).toEqual([]);
+  });
+
+  it("loads the same entry script and stylesheet as index.html", () => {
+    expect(entryAssets(readDistHtml("privacy.html"))).toEqual(entryAssets(readDistHtml("index.html")));
+  });
+});
+
+describe("S18 R5.4 index.html is unchanged by the privacy page", () => {
+  it("keeps the landing title and description, and holds no notice heading", () => {
+    const page: Document = readDistHtml("index.html");
+    expect(Array.from(page.querySelectorAll("title")).map(text)).toEqual([LANDING.title]);
+    expect(metaContent(page, 'meta[name="description"]')).toBe(LANDING.description);
+    expect(Array.from(page.querySelectorAll("h1")).map(text)).not.toContain(PRIVACY.title);
+  });
+});
+
 describe("R30.1 app.html is the App_Shell", () => {
   it("has robots noindex once", () => {
     expect(metaContent(readDistHtml("app.html"), 'meta[name="robots"]')).toBe("noindex");
@@ -191,8 +242,11 @@ describe("R30.7 the Route_Manifest", () => {
     ]);
   });
 
-  it("lists the public page / with its file index.html, and no other", () => {
-    expect(readRouteManifest().publicPages).toEqual([{ path: "/", file: "index.html" }]);
+  it("lists the public pages / (index.html) and /privacy (privacy.html), and no other", () => {
+    expect(readRouteManifest().publicPages).toEqual([
+      { path: "/", file: "index.html" },
+      { path: "/privacy", file: "privacy.html" },
+    ]);
   });
 
   it("lists exactly the app routes defined in the router, once each", () => {

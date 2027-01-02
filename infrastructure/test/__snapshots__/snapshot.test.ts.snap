@@ -3519,6 +3519,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
           "/app.html",
           "/config.json",
           "/index.html",
+          "/privacy.html",
           "/robots.txt",
         ],
         "OutputObjectKeys": true,
@@ -3628,7 +3629,7 @@ exports[`R8.4 stack template snapshots TennisDev-App 1`] = `
         "AutoPublish": true,
         "FunctionCode": "var CANONICAL_HOST = "dev.courtping.net";
 var REDIRECT_HOSTS = [];
-var ROUTES = {"/":"/index.html","/account":"/app.html","/alerts":"/app.html","/confirm":"/app.html","/forgot-password":"/app.html","/history":"/app.html","/home":"/app.html","/reset-password":"/app.html","/setup":"/app.html","/sign-in":"/app.html","/sign-up":"/app.html"};
+var ROUTES = {"/":"/index.html","/privacy":"/privacy.html","/account":"/app.html","/alerts":"/app.html","/confirm":"/app.html","/forgot-password":"/app.html","/history":"/app.html","/home":"/app.html","/reset-password":"/app.html","/setup":"/app.html","/sign-in":"/app.html","/sign-up":"/app.html"};
 var NOT_FOUND = "<!doctype html>\\n<html lang=\\"en-GB\\">\\n<head>\\n<meta charset=\\"utf-8\\">\\n<meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\">\\n<title>Page not found</title>\\n</head>\\n<body>\\n<h1>Page not found</h1>\\n<p>There's no page at this address.</p>\\n<p><a href=\\"/\\">Go to the home page</a></p>\\n</body>\\n</html>\\n";
 function known(path) { return Object.prototype.hasOwnProperty.call(ROUTES, path); }
 function redirect(target) {
@@ -7440,6 +7441,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
           "/app.html",
           "/config.json",
           "/index.html",
+          "/privacy.html",
           "/robots.txt",
         ],
         "OutputObjectKeys": true,
@@ -7549,7 +7551,7 @@ exports[`R8.4 stack template snapshots TennisProd-App 1`] = `
         "AutoPublish": true,
         "FunctionCode": "var CANONICAL_HOST = "courtping.net";
 var REDIRECT_HOSTS = ["www.courtping.net"];
-var ROUTES = {"/":"/index.html","/account":"/app.html","/alerts":"/app.html","/confirm":"/app.html","/forgot-password":"/app.html","/history":"/app.html","/home":"/app.html","/reset-password":"/app.html","/setup":"/app.html","/sign-in":"/app.html","/sign-up":"/app.html"};
+var ROUTES = {"/":"/index.html","/privacy":"/privacy.html","/account":"/app.html","/alerts":"/app.html","/confirm":"/app.html","/forgot-password":"/app.html","/history":"/app.html","/home":"/app.html","/reset-password":"/app.html","/setup":"/app.html","/sign-in":"/app.html","/sign-up":"/app.html"};
 var NOT_FOUND = "<!doctype html>\\n<html lang=\\"en-GB\\">\\n<head>\\n<meta charset=\\"utf-8\\">\\n<meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\">\\n<title>Page not found</title>\\n</head>\\n<body>\\n<h1>Page not found</h1>\\n<p>There's no page at this address.</p>\\n<p><a href=\\"/\\">Go to the home page</a></p>\\n</body>\\n</html>\\n";
 function known(path) { return Object.prototype.hasOwnProperty.call(ROUTES, path); }
 function redirect(target) {
