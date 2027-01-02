@@ -42,15 +42,35 @@ Conventions:
   - If the result is H1 or neither, stop before task 2 and ask (R6.3, R8.3)
   - _Requirements: 6.1 to 6.5, 8.3_
   - **Task 1 record (agent, 2027-01-02, session at 11:40 London):**
-    - **Live Captures: NOT MADE.** The session ran at 11:40 London, so the 21:30 to 22:30 window is not reachable.
-      No `/tmp` script was written and nothing was fabricated. Missing: every Capture line, the minute `today + 6`
-      first returned any entry and first returned a `BOOK` entry (R6.4), the `dates` endpoint's length before and
-      after 22:00, and the conclusion under the stated rule. The only evidence is the log-based H2 result in "Already
-      recorded" above. The stated rule needs the live 21:30 to 22:30 captures, so H1/H2/neither is **not concluded**.
-      Task 1 stays open until an evening session makes them (cut list: 21:55, 22:00, 22:02, 22:05 on one court, plus
-      a 21:30 422 baseline and a 22:30 `today + 7` check for both courts).
+    - **WAIVER (user decision, 2027-01-02): the live Captures are waived.** The user accepted the existing dev worker
+      `court checked` log evidence (27, 30 and 31 Dec, "Already recorded" above) as the basis for H2 and waived the
+      live 21:30 to 22:30 Captures. No `/tmp` script was written and nothing was fabricated. Not measured, and not
+      to be claimed: every Capture line, the minute `today + 6` first returned any entry and first returned a `BOOK`
+      entry (R6.4), the `dates` endpoint's length before and after 22:00, and the 21:30 422 baseline and 22:30
+      `today + 7` check for both courts.
+    - **Conclusion: H2, based on the log evidence only.** It was not reached by the stated Capture rule (which needs
+      the live captures), so it is a user-accepted conclusion, not a verified one. The logs show new slots appearing
+      in the 22:00 run (0 written at 21:45 on 31 Dec, 4 to 15 at 22:00; 13 to 15 at 22:00 on 27 Dec; 8 to 14 at
+      22:03 on 30 Dec), which bounds the release to between the 21:45 and 22:00 runs, in the poll schedule's
+      resolution. It does not show the exact minute, whether `today + 7` stays closed, or the `dates` length.
+    - **Spec consequences (tasks 6 to 9 must follow):**
+      - The design's "release at 22:00" (Q6) is **unverified** as an exact minute. The 22:00 switch in
+        `extraDayFrom` is still the right setting, since the 22:00 run is the first that saw the new day, and the
+        schedule polls at 22:00, 22:05, 15, 30, 45.
+      - Task 6: no change to the code plan. Keep `extraDayFrom: "22:00"`. Comments must say "from the 22:00 run" or
+        "observed in the worker logs", not "released at 22:00".
+      - Task 7.2: the rewritten 422 comments must not state a verified release minute.
+      - Task 8.2: the landing FAQ says new slots appear "around 10pm" (or "from about 10pm"), and the "How far ahead"
+        entry says 6 days, or 7 from about 10pm. It must not give a precise minute or say "at 22:00 exactly". The
+        `checked` date is the date of the log evidence, and the entry must not say it was tested live.
+      - Task 9: SPEC.md, ARCHITECTURE.md, README.md and the other docs use the same "about 10pm" wording and must
+        not claim a verified release minute. The R9.4 grep should also find no "exactly 22:00" or "at 22:00"
+        claims for the release.
+      - Task 12 (dev evidence) is the first live check. The 22:00 run's "court checked" line showing 7 dates
+        confirms the code, not the release minute.
     - **Q1 to Q7:** answered as recommended (design.md "Open questions", gate 1): Q1 (a), Q2 (a), Q3 no, Q4 no
-      change, Q5 H2 pending the captures, Q6 22:00, Q7 yes.
+      change, **Q5 H2 (log evidence only; live Captures waived by the user on 2027-01-02, release minute and `dates`
+      length unverified)**, Q6 22:00 (the switch point, not a verified release minute), Q7 yes.
     - **Branch:** `spec/19-save-email-and-booking-window` points at the same commit as `main` (e549f0b). The spec
       files (`design.md`, `requirements.md`, `tasks.md`) are the first commit. No `tasks.meta.json` is staged.
     - **Design "Confirmed facts" re-check against the code (all hold, no difference found):**
