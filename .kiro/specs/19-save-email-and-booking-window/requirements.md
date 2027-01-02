@@ -124,8 +124,9 @@ rests on a measurement.
 1. THE Landing_FAQ entry "When do new slots appear?" SHALL say that a new day opens at 10pm and slots come free on
    cancellations, SHALL name the 15-minute checks from 7am to midnight and the extra checks after 10pm, and SHALL NOT say
    "next day's slots".
-2. THE Landing_FAQ SHALL hold the new entry "How far ahead does CourtPing look?", with the text in design "Landing FAQ
-   text", unless the User answers Q7 no.
+2. THE Landing_FAQ SHALL hold the new entry "How far ahead does CourtPing look?", with the answer exactly
+   `CourtPing looks up to 5 days ahead.` (user decision, 2027-01-02, replacing the longer text in design "Landing FAQ
+   text", which also named the 6th day and the members' extra days).
 3. EACH changed FAQ entry SHALL keep a `source` that names a file holding the fact, and a `checked` date that is the date
    of task 1's Captures.
 4. THE words "next day's slots", "the following day" (about the 22:00 release), "up to 6 days ahead", "6 days" (as the

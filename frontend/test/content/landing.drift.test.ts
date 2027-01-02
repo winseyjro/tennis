@@ -143,12 +143,9 @@ describe("S19 R9.1 to R9.3 the booking-window FAQ entries", () => {
     expect(answer).not.toMatch(OVERCLAIM);
   });
 
-  it("S19 R9.2 answers how far ahead CourtPing looks, and that members' extra days are not seen", () => {
+  it("S19 R9.2 answers how far ahead CourtPing looks, with the user's exact wording", () => {
     const answer: string = entryFor("How far ahead does CourtPing look?")?.answer ?? "";
-    expect(answer).toMatch(/up to 5 days ahead/);
-    expect(answer).toMatch(/6th day from about 10pm/);
-    expect(answer).toMatch(/members can book 2 days earlier/i);
-    expect(answer).toMatch(/can't see/);
+    expect(answer).toBe("CourtPing looks up to 5 days ahead.");
     expect(answer).not.toMatch(OVERCLAIM);
   });
 

@@ -210,6 +210,9 @@ Conventions:
     "How far ahead does CourtPing look?" entry, their `source` files and `checked` date (R9.1 to R9.3)
   - [x] 8.2 Edit `frontend/src/content/landing.ts` (and nothing else under `frontend/`). Use task 1's numbers: if they
     differ from the design's text, edit the text to say what was measured
+    - **User change (2027-01-02):** the "How far ahead" answer is now exactly `CourtPing looks up to 5 days ahead.`
+      The 6th-day and members wording in the task 1 notes above and in the first version of 8.1/8.2 is superseded.
+      The R9.2 test expects that exact answer. "When do new slots appear?" is unchanged.
   - _Requirements: 9.1 to 9.3_
 - [x] 9. Docs
   - SPEC.md: FR1 (window and release), FR3 (the saved email line replaces "Later saves, pauses and resumes send none"),
@@ -280,13 +283,13 @@ Conventions:
     notifications repository. Docs updated: requirements R3.4, R3.5, R5.2, R11.3, design (Q2, Q3, use case, tests),
     task 12 step 4, DATA_MODEL.md, SPEC.md FR3, ARCHITECTURE.md, README.md. Snapshot diff was one Notifier `S3Key` per
     app stack; regenerated. `npm run verify`: all 9 steps passed.
-- [~] 11. Dev deploy (gate 5, USER-RUN)
+- [x] 11. Dev deploy (gate 5, USER-RUN)
   - Build first, then show the diff: `aws-vault exec tennis -- npx cdk diff TennisDev-App`. It must show only new
     `S3Key`s on Lambda functions (R11.1). If it shows anything else, stop and ask
   - `aws-vault exec tennis -- npx cdk deploy TennisDev-App`
   - The agent prepares the commands and checks the output. `TennisProd-*` is not deployed
   - _Requirements: 11.1, 11.2_
-- [~] 12. Dev evidence (USER-RUN, the agent checks)
+- [x] 12. Dev evidence (USER-RUN, the agent checks)
   - Use a dev user whose address is on the dev allow-list, with a first save done:
     1. Change one court in Alerts, save. Expect one "Alerts saved" email within about 10 seconds that lists the courts
        free now, and the Notifier line "saved email sent". Paste the `From`, `Subject` and the log line
@@ -301,12 +304,43 @@ Conventions:
     --region eu-west-2 --log-group-name <worker group> --filter-pattern '"court checked"' --start-time <epoch ms>`
   - Clean up the second dev user with S10's clean-up commands
   - _Requirements: 7.4, 7.5, 7.9, 11.3_
-- [~] 13. Close-out
+  - **Task 12 record (orchestrator, dev CloudWatch logs, 2027-01-02 UTC; user `e6a2f284-…2960`):**
+    - Evidenced, step 1 (first save and changed saves):
+      - 12:54:56 `PutPreferences` first save (2 courts, 5 windows). SubscriptionSync INSERT +40 and "welcome queued".
+        12:54:59 Notifier "welcome sent", slotCount 12.
+      - 12:55:24 save (1 court, 5 windows). SubscriptionSync MODIFY −20. 12:55:25 "saved email sent", slotCount 5.
+        Gmail filed it outside Primary; SES accepted it.
+      - 12:56:27 save (1 court, 2 windows). SubscriptionSync MODIFY +8/−20. 12:56:28 "saved email sent", slotCount 2.
+      - No "saved email not queued", skipped, rejected or "notification failed" lines.
+      - The 12:52 REMOVE −40 was clean-up of the earlier test user `460282a4-…`, not part of this test.
+    - Step 4 (History): the saved emails were not in NotificationHistory, as the user reported. That led to task 14.
+      After redeploying dev with task 14, the user confirmed the saved email now appears in History and in Home's
+      latest alert.
+    - Gaps, not separately evidenced in dev:
+      - Step 2 (unchanged `PUT` via curl), step 3 (pause and resume) and step 5 (second user, one welcome and no
+        saved email). The `From` and `Subject` were not pasted. Second-user clean-up is not applicable.
+      - Unchanged-save, pause and INSERT behaviour is covered by the unit, property and integration tests in
+        tasks 4 and 5.
+    - R7.4 and R7.5 (worker date counts) could NOT be evidenced in dev. Both dev schedules (Every15Minutes and
+      ReleaseWindow) are DISABLED, and the last dev worker event was 2027-01-01 ~21:30 UTC, before the S19 deploy.
+      **Decision:** R7.4 and R7.5 move to a post-prod-deploy check of the prod worker's "court checked" line: 6 dates
+      before 22:00 London, 7 dates from the 22:00 run.
+- [x] 13. Close-out
   - Update SPEC_IMPLEMENTATION_PLAN.md §3 and §4 to done, with scope changes and the task 1 result
   - Note S18's privacy notice: no change needed if it says only "alert emails". If it lists the emails CourtPing sends,
     add the saved email
   - Run `npm run verify` one last time
   - _Requirements: 11.4_
+  - **Task 13 record (agent, 2027-01-02):**
+    - Step 1, user copy change: FAQ answer for "How far ahead does CourtPing look?" is now exactly `CourtPing looks up
+      to 5 days ahead.` (source and `checked` kept). The R9.2 test expects it with `toBe`; the no-clock-time
+      (`OVERCLAIM`) check stays. requirements.md R9.2, design.md "Landing FAQ text" and the task 8 note are updated.
+      "When do new slots appear?" is unchanged.
+    - Step 2: SPEC_IMPLEMENTATION_PLAN.md §3 (S19 status "Done (dev); prod deploy pending", scope changes) and §4
+      (S19 row, 14 tasks) updated. Task 1 result: live Captures waived; H2 from the dev worker's logs only.
+    - S18 privacy notice (`frontend/src/content/privacy.ts`): it lists no email types. It says "the alerts we emailed
+      you" and "email you when a court opens at a time you chose". No change needed.
+    - Still open: R7.4 and R7.5 post-prod-deploy check; prod deploy.
 ## Notes
 - **Order for a quick win.** Tasks 6 to 8 can ship alone if Part A's questions aren't settled. Task 1 needs one evening
   (21:30 to 22:30 London) and no credentials, so start it first.

@@ -278,8 +278,10 @@ Question "When do new slots appear?" becomes:
 > A new day opens for booking at 10pm each evening, and slots come free whenever someone cancels. CourtPing checks
 > every 15 minutes from 7am to midnight, with extra checks just after 10pm.
 One new question (Q7): "How far ahead does CourtPing look?"
-> As far as Better shows the public: up to 5 days ahead, and a 6th day from 10pm. Better members can book 2 days
-> earlier than that, and CourtPing can't see those days.
+> CourtPing looks up to 5 days ahead.
+
+User decision, 2027-01-02: this shortened answer replaces the longer draft (which also gave the 6th day from about
+10pm and said members can book 2 days earlier and CourtPing can't see those days). Q7's members sentence is dropped.
 Under H1 both answers are rewritten from task 1's numbers (D1). Each FAQ entry keeps its `source` and `checked` fields,
 with `checked` set to the task 1 date.
 ## Decisions

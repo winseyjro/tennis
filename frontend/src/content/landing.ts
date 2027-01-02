@@ -188,7 +188,7 @@ export const LANDING: LandingContent = {
     {
       question: "How far ahead does CourtPing look?",
       answer:
-        "CourtPing looks up to 5 days ahead, and adds the 6th day from about 10pm. Members can book 2 days earlier than that at some courts, and CourtPing can't see those days.",
+        "CourtPing looks up to 5 days ahead.",
       source: "backend/src/domain/courts/courts.ts",
       checked: "2027-01-02",
     },
