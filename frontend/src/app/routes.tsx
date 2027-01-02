@@ -23,11 +23,19 @@ import { NotFound } from "./NotFound";
 import { PublicLayout } from "./PublicLayout";
 import { RootLayout } from "./RootLayout";
 import { RouteError } from "./RouteError";
-import { screenHandle, type RouteHandle } from "./routeHandle";
+import { screenHandle, screenTitle, type RouteHandle } from "./routeHandle";
 import { withScreenHead } from "./ScreenHead";
 
 /** The one public page's head data, which the prerender step also writes into index.html (R30.1). */
 const LANDING_HANDLE: RouteHandle = { title: LANDING.title, description: LANDING.description, canonical: SITE_URL };
+
+/** The notice's head data, which the prerender step writes into privacy.html (S18 R5.1). */
+const PRIVACY_HANDLE: RouteHandle = {
+  title: screenTitle("Privacy notice"),
+  description:
+    "What CourtPing keeps about you, why, who else holds it, how long it is kept, and how to ask for it to be deleted.",
+  canonical: `${SITE_URL}privacy`,
+};
 
 const signedInBranch = () => import("./signedInBranch");
 
@@ -120,6 +128,13 @@ export const routes: RouteObject[] = [
         element: <PublicLayout />,
         children: [
           { index: true, handle: LANDING_HANDLE, Component: withScreenHead(LandingRoute) },
+          // A lazy chunk (S18 D3, R6.2): the public pages' first load is React and the router only, and the notice's
+          // text is needed only by someone who opens it. Outside RequireSignedOut, so signed-in users can read it too.
+          {
+            path: "privacy",
+            handle: PRIVACY_HANDLE,
+            lazy: lazyScreen(async () => (await import("../features/privacy/PrivacyPage")).PrivacyPage),
+          },
           { element: <RequireSignedOut />, children: authRoutes },
           { path: "*", handle: screenHandle("Page not found"), Component: withScreenHead(NotFound) },
         ],

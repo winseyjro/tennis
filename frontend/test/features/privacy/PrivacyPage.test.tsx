@@ -115,7 +115,10 @@ describe("S18 R1.5 the page makes no API call and loads nothing third-party", ()
 
   it("loads no external script, stylesheet, image or frame", async () => {
     await openPrivacy();
-    const external: string[] = Array.from(document.querySelectorAll("script[src], link[href], img[src], iframe[src]"))
+    // `link[rel=canonical]` is left out: it names this page (R5.1) and loads nothing.
+    const external: string[] = Array.from(
+      document.querySelectorAll("script[src], link[href]:not([rel=canonical]), img[src], iframe[src]"),
+    )
       .map((element: Element) => element.getAttribute("src") ?? element.getAttribute("href") ?? "")
       .filter((url: string) => /^(https?:)?\/\//.test(url));
     expect(external).toEqual([]);
