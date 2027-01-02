@@ -364,6 +364,19 @@ Order the tasks test-first:
 | Deploy | Dev (gate 5): `TennisDev-App` (web content, and the routing function if it embeds the manifest). Prod comes with S11. |
 | Scope changes | • The notice names no person.<br/>• After the dev review the owner removed "Who else holds it", the AWS service names, the lawful-basis wording, the ICO complaint line, the backups line and "Changes" (a hobby app). This is an accepted UK GDPR Art. 13 gap, to revisit.<br/>• The password line says only a hash is stored.<br/>• An IP address line was added.<br/>• `loadLazyMatches.ts` resolves the lazy route for prerender and hydration.<br/>• The owner waived the dev deletion trial (task 7.2) and the `npm run verify` checkpoint (task 8). |
 
+### S19 · `19-save-email-and-booking-window`
+| | |
+|---|---|
+| Status | **In progress** (2027-01-02): task 1 started; the live booking-window captures are still to do (they need 21:30 to 22:30 London). |
+| Order | Its own branch, `spec/19-save-email-and-booking-window`, from `main`. Independent of S11. |
+| Implements | Part A: an "alerts saved" email after a later save with alerts on and changed choices. Part B: the worker asks Better only for dates a guest can book (5 days ahead, a 6th from 22:00), and the copy that says otherwise is corrected. |
+| Scope | Part A: `sameChoicesAs`, `previous` in the stream decoder, `kind: "saved"`, `SendSavedEmail`, `composeSaved`. Part B: `extraDayFrom` and `datesToCheck`, catalogue values, landing FAQ, docs. |
+| Must not change | Alerts, NotificationHistory, the welcome and its golden files, the Better 422 rule, the schedules (under H2), IAM and resource IDs. |
+| Key criteria | See `requirements.md`. |
+| Verification | Tests first; dev evidence in task 12. |
+| Deploy | Dev (gate 5): `TennisDev-App`. |
+| Scope changes | Recorded at close-out. |
+
 **Region (confirmed in S01).** The old stack, `TennisNotifierStack`, is deployed in eu-west-2 (London), account
 `711801599713`, with the aws-vault profile `tennis`. Everything new goes there too, with two exceptions that AWS
 requires in us-east-1 for CloudFront: the web ACL and the site's ACM certificate. S09 puts both in a per-stage Edge
@@ -396,6 +409,7 @@ protection on. S09 bootstrapped us-east-1 on 2026-12-29 with the default qualifi
 | S16 | 12 | Done in 12; receive-only support inbox in `TennisAccount`: a forwarding Lambda, a receipt rule and DNS; one deploy, plus a redeploy for the `ses:SendRawEmail` fix |
 | S17 | 16 | A finder with postcode search (first), then seven Better courts; two dev deploys |
 | S18 | 11 | Done in 11; a static `/privacy` page, two links and a manual deletion runbook; one dev deploy |
+| S19 | 13 | In progress; an "alerts saved" email and a corrected booking window; one dev deploy |
 
 Each task should be a diff you can review in a few minutes. If a task's diff is larger than about 300 changed lines
 (not counting generated files and fixtures), split it.
