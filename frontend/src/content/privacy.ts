@@ -7,8 +7,9 @@
 // - Logs (Lambda and API access, which includes the IP address) keep one month: TennisFunction.ts, PreferencesApi.ts.
 // - Raw support emails keep 30 days: INBOUND_RETENTION_DAYS in infrastructure/lib/constructs/SupportInbox.ts.
 // - The browser keeps the Cognito token in localStorage and sets no cookies: amazon-cognito-identity-js defaults.
-// - Backups of alert choices: DynamoDB point-in-time recovery (DataTables.ts), whose longest window is 35 days. Task 7
-//   (the Deletion_Runbook) must confirm this figure (R4.4).
+// - Backups of alert choices: DynamoDB point-in-time recovery on UserPreferences only (DataTables.ts, no
+//   recoveryPeriodInDays set, so DynamoDB's 35-day default). No other backup exists. Confirmed in S18 task 7.1 (R4.4);
+//   docs/development/ACCOUNT_DELETION.md lists the periods.
 // There is no personal name here by decision (S18 gate 1, Q1): the service is "CourtPing" and help@courtping.net.
 // Features don't import each other (FRONTEND.md section 3), so this module holds its own copy of the support address;
 // a test pins it equal to the footer's.
