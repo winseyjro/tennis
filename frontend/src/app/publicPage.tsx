@@ -19,7 +19,10 @@ export interface PublicPage {
 }
 
 /** Every public page, prerendered to its own file; every other router path is an app route served app.html. */
-export const PUBLIC_PAGES: readonly PublicPage[] = [{ path: "/", file: "index.html" }];
+export const PUBLIC_PAGES: readonly PublicPage[] = [
+  { path: "/", file: "index.html" },
+  { path: "/privacy", file: "privacy.html" },
+];
 
 /** What the session check hands over: the Auth_Service, and the data clients when it could build them. */
 export interface PublicSession {
