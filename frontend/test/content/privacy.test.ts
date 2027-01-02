@@ -12,11 +12,9 @@ const HEADINGS: readonly string[] = [
   "Who runs CourtPing",
   "What we keep",
   "Why we keep it",
-  "Who else holds it",
   "Cookies and storage",
   "How long we keep it",
   "Your rights",
-  "Changes",
 ];
 
 /** Every string the notice shows, so a phrase test doesn't care which section holds it. */
@@ -55,16 +53,17 @@ describe("S18 R1.3 the last-updated date", () => {
   });
 });
 
-describe("S18 R2.3 the host and the inbox", () => {
-  it("names Amazon Web Services and London", () => {
-    const held: string = section("Who else holds it");
-    expect(held).toContain("Amazon Web Services");
-    expect(held).toMatch(/London/);
-    expect(held).toContain("eu-west-2");
+describe("S18 R2.3 the notice names no provider and gives no lawful basis (owner's choice, dev review)", () => {
+  it("mentions no AWS service or region", () => {
+    expect(ALL_TEXT).not.toMatch(/Amazon|AWS|Cognito|eu-west-2|DynamoDB|\bSES\b/);
   });
 
-  it("says emails to help@ are passed to the owner's mailbox", () => {
-    expect(section("Who else holds it")).toMatch(/help@courtping\.net are passed to the owner's mailbox/);
+  it("has no lawful-basis or ICO wording", () => {
+    expect(ALL_TEXT).not.toMatch(/lawful basis|Article 6|ico\.org\.uk|Information Commissioner/i);
+  });
+
+  it("says raw support emails are forwarded to the owner's mailbox", () => {
+    expect(section("How long we keep it")).toMatch(/forwarded copy stays in the owner's mailbox/);
   });
 });
 
@@ -80,15 +79,13 @@ describe("S18 R2.4 no analytics, advertising or tracking", () => {
   });
 });
 
-describe("S18 R2.5 the rights, the reply time and the complaint route", () => {
-  it("lists the rights, the one-month reply and the ICO route", () => {
+describe("S18 R2.5 the rights and the reply time", () => {
+  it("lists the rights and the one-month reply", () => {
     const rights: string = section("Your rights");
     for (const right of ["see your data", "correct it", "delete it", "restrict or object", "move"]) {
       expect(rights).toContain(right);
     }
     expect(rights).toContain("We reply within one month");
-    expect(rights).toContain("ico.org.uk/make-a-complaint");
-    expect(rights).toContain("0303 123 1113");
     expect(rights).toContain(SUPPORT_ADDRESS);
   });
 });
@@ -98,8 +95,12 @@ describe("S18 what we keep and for how long", () => {
     expect(section("What we keep")).toContain("Your IP address, in our server logs, for one month.");
   });
 
-  it("says Cognito keeps only a scrambled password", () => {
-    expect(section("What we keep")).toMatch(/never seen by CourtPing/);
+  it("says only a hash of the password is stored", () => {
+    expect(section("What we keep")).toMatch(/A hash of your password, never the password itself/);
+  });
+
+  it("doesn't mention backups", () => {
+    expect(ALL_TEXT).not.toMatch(/backup/i);
   });
 
   it("gives the alert-history period as the 90 days the notifier's ttl sets", () => {

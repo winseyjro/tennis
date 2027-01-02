@@ -56,12 +56,12 @@ with the facts.
    task 1 checked against the code or the docs, and each Stored_Fact SHALL name its source.
 2. THE Notice_Copy SHALL state the alert-history period as the value of the `ttl` rule in the notifier code, not the
    value in the docs, if the two differ.
-3. THE Notice_Copy SHALL name Amazon Web Services as the host and the London region, and SHALL say that emails to
-   `help@courtping.net` are passed to the owner's mailbox.
+3. THE Notice_Copy SHALL name no hosting provider or AWS service, SHALL give no lawful basis, and SHALL say that
+   forwarded support emails stay in the owner's mailbox (owner's choice after the dev review: a hobby app).
 4. THE Notice_Copy SHALL say that CourtPing sets no advertising or analytics cookies and loads no analytics, and the
    frontend SHALL hold no such script (S10 D16).
-5. THE Notice_Copy SHALL list the rights in design "Notice text", the one-month reply time and the ICO complaint
-   route.
+5. THE Notice_Copy SHALL list the rights in design "Notice text" and the one-month reply time, and SHALL say that
+   only a hash of the password is stored.
 6. THE Notice_Copy SHALL list "Your IP address, in our server logs, for one month." under what is kept.
 7. IF task 1 finds a Stored_Fact the design doesn't list, THEN the agent SHALL stop and ask before task 2.
 
@@ -95,7 +95,8 @@ it first.
    `help@`.
 3. THE Deletion_Runbook SHALL say how long each kind of copy lasts after the steps: point-in-time recovery, logs and
    the support-inbox bucket.
-4. THE Notice_Copy's deletion wording SHALL match the Deletion_Runbook's result, including those periods.
+4. THE Notice_Copy's deletion wording SHALL match the Deletion_Runbook's result. The notice doesn't mention backups
+   (owner's choice after the dev review); the runbook still lists their periods.
 5. THE User SHALL run the Deletion_Runbook once against a dev test user and paste the evidence (task 7).
 
 ### Requirement 5: Search and crawling

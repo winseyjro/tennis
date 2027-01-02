@@ -144,22 +144,19 @@ email help@courtping.net.
 
 **h2 What we keep**
 - Your email address and, if you gave one, your first name.
-- Your password, which is never seen by CourtPing. Amazon Cognito keeps only a scrambled version of it.
+- A hash of your password, never the password itself. A hash is a one-way code: it can check your password when you
+  sign in, but it can't be turned back into your password.
 - Your alert choices: which courts, days and times, and whether alerts are on or paused.
 - A record of the alerts we emailed you: when, which slots, and whether the email was delivered.
 - Anything you write to help@courtping.net.
 - Your IP address, in our server logs, for one month.
 
 **h2 Why we keep it**
-We use it to email you when a court opens at a time you chose, and to answer your questions. That is the service you
-signed up for, and it is our lawful basis (UK GDPR Article 6(1)(b)). We keep your support emails because answering
-them is a legitimate interest (Article 6(1)(f)). We send no marketing, show no adverts and don't profile you.
+We use it to email you when a court opens at a time you chose, and to answer your questions. We send no marketing, show
+no adverts and don't profile you.
 
-**h2 Who else holds it**
-- Amazon Web Services hosts CourtPing in London (eu-west-2): sign-in, the database and the email sending. It handles your data only to run the service.
-- Emails to help@courtping.net are passed to the owner's mailbox, which is a Google Gmail account.
-- We don't sell your data or share it with anyone else. The "Buy me a coffee" link goes to another site with its own
-  policy.
+(Dev review, 2027-01-02: the owner removed the "Who else holds it" section, every AWS service name, the lawful-basis
+wording, the ICO complaint line, the backups line and the "Changes" section. CourtPing is a hobby app.)
 
 **h2 Cookies and storage**
 Your browser keeps a sign-in token so you stay signed in. That is all. CourtPing sets no advertising or analytics
@@ -170,16 +167,10 @@ cookies and runs no analytics.
 - The record of alerts we emailed you: [90 days, per task 1's check of the code].
 - Logs: one month.
 - Raw support emails: 30 days. The forwarded copy stays in the owner's mailbox until it is deleted.
-- Backups of your alert choices can last [N days after deletion, per the Deletion_Runbook].
 
 **h2 Your rights**
 You can ask to see your data, correct it, delete it, restrict or object to its use, or have a copy you can move. Email
 help@courtping.net. We reply within one month. To delete your account, email from the address you signed up with.
-If you're unhappy with how we handle your data, you can complain to the Information Commissioner's Office at
-ico.org.uk/make-a-complaint or on 0303 123 1113.
-
-**h2 Changes**
-When this notice changes, the date at the top changes too.
 
 ## Error handling
 
@@ -189,8 +180,9 @@ route manifest test (task 4) fails at build.
 ## Testing strategy
 
 - `test/content/privacy.test.ts`: `S18 R1.2, R1.3, R2.3–R2.5`. `PRIVACY`'s h2 headings equal the list above, in order;
-  "Last updated" is a real date not in the future; the text holds `help@courtping.net`, `eu-west-2` or "London",
-  "one month", the IP-address line, `ico.org.uk`, no personal name, and no analytics or advertising script name; the `SUPPORT_ADDRESS` equals the footer's.
+  "Last updated" is a real date not in the future; the text holds `help@courtping.net`, "one month", the IP-address
+  line and the password-hash line; it holds no personal name, no AWS service or region, no lawful-basis or ICO wording,
+  no backups line, and no analytics or advertising script name; the `SUPPORT_ADDRESS` equals the footer's.
 - `test/features/privacy/PrivacyPage.test.tsx`: `S18 R1.1–R1.5`. One `<h1>`, each `<h2>` in order, the footer present,
   no network call, axe passes.
 - `test/features/landing/PublicFooter.test.tsx`: `S18 R3.3, R3.4`. For each Public_Page plus Not Found: one link named

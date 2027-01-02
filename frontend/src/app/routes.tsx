@@ -33,7 +33,7 @@ const LANDING_HANDLE: RouteHandle = { title: LANDING.title, description: LANDING
 const PRIVACY_HANDLE: RouteHandle = {
   title: screenTitle("Privacy notice"),
   description:
-    "What CourtPing keeps about you, why, who else holds it, how long it is kept, and how to ask for it to be deleted.",
+    "What CourtPing keeps about you, why, how long it is kept, and how to ask for it to be deleted.",
   canonical: `${SITE_URL}privacy`,
 };
 

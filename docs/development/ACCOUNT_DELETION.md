@@ -167,5 +167,4 @@ There is no AWS Backup plan, no S3 versioning on the inbox or any data bucket, a
 `infrastructure/lib`. If a PITR restore is ever done to recover `UserPreferences`, restore into a new table and
 re-run step 3 for anyone deleted in the last 35 days before it is used.
 
-The privacy notice says backups of alert choices "can last up to 35 days after deletion". That matches the table above,
-and it is the notice's only backup line.
+The privacy notice doesn't mention backups (the owner's choice after the S18 dev review). The periods above still apply.
